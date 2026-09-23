@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from diva.bootstrap import build_telegram_application
+from diva.infrastructure.config import ConfigurationError, Settings
+
+PROJECT_ROOT = Path(__file__).parents[2]
+MIGRATIONS_DIR = PROJECT_ROOT / "migrations" / "versions"
+
+
+def settings(
+    tmp_path: Path,
+    *,
+    token: str | None = "123456:TEST_TOKEN",  # noqa: S107 - inert fixture
+) -> Settings:
+    return Settings("test", tmp_path / "var", "INFO", token)
+
+
+def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: Path) -> None:
+    application = build_telegram_application(settings(tmp_path), migrations_dir=MIGRATIONS_DIR)
+
+    assert (tmp_path / "var" / "diva.sqlite3").is_file()
+    assert len(application.dispatcher.sub_routers) == 1
+    asyncio.run(application.bot.session.close())
+
+
+def test_composition_root_supports_feature_flag(tmp_path: Path) -> None:
+    disabled = Settings("test", tmp_path / "var", "INFO", "123456:TEST_TOKEN", False)
+    application = build_telegram_application(disabled, migrations_dir=MIGRATIONS_DIR)
+
+    assert application.dispatcher.sub_routers == []
+    asyncio.run(application.bot.session.close())
+
+
+def test_composition_root_requires_token_before_creating_data(tmp_path: Path) -> None:
+    with pytest.raises(ConfigurationError, match="TELEGRAM_BOT_TOKEN"):
+        build_telegram_application(settings(tmp_path, token=None), migrations_dir=MIGRATIONS_DIR)
+
+    assert not (tmp_path / "var").exists()

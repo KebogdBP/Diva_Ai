@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID
+
+import pytest
+
+from diva.application.session_service import CancelOutcome, OperationSummary
+from diva.core.errors import (
+    CapabilityNotFoundError,
+    ConflictError,
+    DivaError,
+    DuplicateCapabilityError,
+    ForbiddenError,
+    InvalidOperationTransitionError,
+    NotFoundError,
+    TemporaryUnavailableError,
+    ValidationError,
+)
+from diva.core.identifiers import OperationId
+from diva.core.operations import OperationStatus
+from diva.interfaces.telegram.presenters import RussianPresenter
+
+
+def test_presenter_renders_shell_views() -> None:
+    presenter = RussianPresenter()
+    summary = OperationSummary(
+        OperationId(UUID("00000000-0000-4000-8000-000000000001")),
+        "video.trim",
+        OperationStatus.RUNNING,
+    )
+
+    assert "Diva_Ai" in presenter.start()
+    assert "обработка файлов" in presenter.help(()).lower()
+    assert "video.trim" in presenter.help(("video.trim",))
+    assert "нет операций" in presenter.status(None)
+    assert "выполняется" in presenter.status(summary)
+    assert "отменена" in presenter.cancel(CancelOutcome.CANCELLED)
+    assert "Нет активной" in presenter.cancel(CancelOutcome.NOTHING_TO_CANCEL)
+    assert "уже завершена" in presenter.cancel(CancelOutcome.ALREADY_FINISHED)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        DivaError(),
+        ValidationError(),
+        NotFoundError(),
+        ConflictError(),
+        ForbiddenError(),
+        InvalidOperationTransitionError(),
+        CapabilityNotFoundError(),
+        DuplicateCapabilityError(),
+        TemporaryUnavailableError(),
+    ],
+)
+def test_every_public_error_has_a_safe_localized_message(error: DivaError) -> None:
+    rendered = RussianPresenter().error(error)
+
+    assert rendered
+    assert error.detail not in rendered if error.detail else True
+
+
+def test_unexpected_error_contains_only_support_reference() -> None:
+    rendered = RussianPresenter().unexpected_error("incident-123")
+
+    assert "incident-123" in rendered
+    assert str(datetime.now(UTC)) not in rendered

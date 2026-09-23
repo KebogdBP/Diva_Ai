@@ -1,0 +1,85 @@
+"""Russian Telegram presentation without transport or business logic."""
+
+# ruff: noqa: RUF001 - user-facing text is intentionally Russian.
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+
+from diva.application.session_service import CancelOutcome, OperationSummary
+from diva.core.errors import DivaError, ErrorCode
+from diva.core.operations import OperationStatus
+
+_STATUS_LABELS: Mapping[OperationStatus, str] = MappingProxyType(
+    {
+        OperationStatus.PENDING: "ожидает запуска",
+        OperationStatus.QUEUED: "в очереди",
+        OperationStatus.RUNNING: "выполняется",
+        OperationStatus.DELIVERING: "отправляется",
+        OperationStatus.SUCCEEDED: "завершена",
+        OperationStatus.FAILED: "завершилась с ошибкой",
+        OperationStatus.CANCELLED: "отменена",
+    }
+)
+
+_ERROR_MESSAGES: Mapping[ErrorCode, str] = MappingProxyType(
+    {
+        ErrorCode.INTERNAL: "Не удалось выполнить запрос.",
+        ErrorCode.VALIDATION: "Проверьте данные запроса и попробуйте снова.",
+        ErrorCode.NOT_FOUND: "Запрошенный объект не найден.",
+        ErrorCode.CONFLICT: "Запрос уже обработан или состояние успело измениться.",
+        ErrorCode.FORBIDDEN: "У вас нет доступа к этой операции.",
+        ErrorCode.INVALID_OPERATION_TRANSITION: "Операция уже находится в другом состоянии.",
+        ErrorCode.CAPABILITY_NOT_FOUND: "Эта возможность пока недоступна.",
+        ErrorCode.DUPLICATE_CAPABILITY: "Возможность уже зарегистрирована.",
+        ErrorCode.TEMPORARY_UNAVAILABLE: "Сервис временно недоступен. Попробуйте позже.",
+    }
+)
+
+
+class RussianPresenter:
+    def start(self) -> str:
+        return (
+            "Привет! Я Diva_Ai. Помогу обработать видео и аудио. "
+            "Используйте /help, чтобы увидеть доступные команды."
+        )
+
+    def help(self, capabilities: Sequence[str]) -> str:
+        commands = (
+            "/start — начать работу\n"
+            "/help — показать помощь\n"
+            "/status — состояние последней операции\n"
+            "/cancel — отменить текущую операцию"
+        )
+        if not capabilities:
+            return (
+                f"Доступные команды:\n{commands}\n\nОбработка файлов появится на следующем этапе."
+            )
+        listed = "\n".join(f"• {capability}" for capability in capabilities)
+        return f"Доступные команды:\n{commands}\n\nВозможности:\n{listed}"
+
+    def status(self, summary: OperationSummary | None) -> str:
+        if summary is None:
+            return "У вас пока нет операций."
+        return (
+            f"Последняя операция: {summary.capability_id}\n"
+            f"Статус: {_STATUS_LABELS[summary.status]}\n"
+            f"ID: {summary.operation_id}"
+        )
+
+    def cancel(self, outcome: CancelOutcome) -> str:
+        messages = {
+            CancelOutcome.CANCELLED: "Операция отменена.",
+            CancelOutcome.NOTHING_TO_CANCEL: "Нет активной операции для отмены.",
+            CancelOutcome.ALREADY_FINISHED: (
+                "Операция уже завершена; повторная отмена не требуется."
+            ),
+        }
+        return messages[outcome]
+
+    def error(self, error: DivaError) -> str:
+        return _ERROR_MESSAGES[error.code]
+
+    def unexpected_error(self, correlation_id: str) -> str:
+        return f"Произошла внутренняя ошибка. Код обращения: {correlation_id}"
