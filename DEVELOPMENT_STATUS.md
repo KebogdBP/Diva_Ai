@@ -65,7 +65,7 @@
 - [x] Настроены property-based tests через Hypothesis.
 - [x] Создана локальная команда полной проверки. Evidence: `scripts/check.sh`.
 - [ ] Настроить GitHub Actions и branch protection.
-- [x] Подготовлены GitHub Actions CI и CodeQL, Dependabot для uv и Actions. Evidence: `.github/`.
+- [x] Подготовлены GitHub Actions CI и CodeQL, Dependabot для uv и Actions. CodeQL сохраняет SARIF artifact, поскольку GitHub Code Scanning недоступен для текущего приватного репозитория. Evidence: `.github/`.
 
 ## 5. Ближайший milestone
 
