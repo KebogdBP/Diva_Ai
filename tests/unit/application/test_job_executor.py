@@ -131,11 +131,12 @@ def test_executor_cancels_active_and_queued_work() -> None:
         await started.wait()
         assert executor.cancel(job_id(1))
         assert executor.cancel(job_id(2))
-        active_outcome, queued_outcome = await asyncio.gather(active, queued)
+        outcomes = await asyncio.gather(active, queued, return_exceptions=True)
         await asyncio.sleep(0)
 
-        assert active_outcome.status is ExecutionStatus.CANCELLED
-        assert queued_outcome.status is ExecutionStatus.CANCELLED
+        assert all(isinstance(outcome, asyncio.CancelledError) for outcome in outcomes)
+        assert active.cancelled()
+        assert queued.cancelled()
         assert not executor.cancel(job_id(99))
         assert executor.active_count == 0
 
@@ -152,10 +153,11 @@ def test_shutdown_cancels_all_tasks_and_empty_shutdown_is_safe() -> None:
         tasks = [executor.submit(job_id(index), ResourceClass.NETWORK, handler) for index in (1, 2)]
         await asyncio.sleep(0)
         await executor.shutdown()
-        outcomes = await asyncio.gather(*tasks)
+        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.sleep(0)
 
-        assert {outcome.status for outcome in outcomes} == {ExecutionStatus.CANCELLED}
+        assert all(isinstance(outcome, asyncio.CancelledError) for outcome in outcomes)
+        assert all(task.cancelled() for task in tasks)
         assert executor.active_count == 0
         await executor.shutdown()
 

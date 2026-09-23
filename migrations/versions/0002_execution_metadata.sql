@@ -27,10 +27,7 @@ CREATE TABLE jobs (
     updated_at TEXT NOT NULL,
     error_code TEXT,
     CHECK (updated_at >= created_at),
-    CHECK (
-        (status = 'failed' AND error_code IS NOT NULL AND length(error_code) > 0)
-        OR (status <> 'failed' AND error_code IS NULL)
-    )
+    CHECK ((status = 'failed') = (error_code IS NOT NULL AND length(error_code) > 0))
 );
 
 CREATE INDEX jobs_status_available_idx ON jobs(status, available_at, id);
@@ -55,4 +52,3 @@ CREATE TABLE artifacts (
 
 CREATE INDEX artifacts_operation_idx ON artifacts(operation_id, created_at, id);
 CREATE INDEX artifacts_expiry_idx ON artifacts(expires_at, id);
-

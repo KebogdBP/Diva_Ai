@@ -113,7 +113,7 @@ class Job:
             raise ConflictError("job is not available yet")
         if self.attempt >= self.max_attempts:
             raise ConflictError("job has exhausted its attempts")
-        return replace(
+        return replace(  # NOSONAR -- dataclasses.replace preserves the concrete Job type.
             self,
             status=JobStatus.RUNNING,
             attempt=self.attempt + 1,
@@ -135,7 +135,11 @@ class Job:
             return self
         if self.status not in {JobStatus.QUEUED, JobStatus.RUNNING}:
             raise ConflictError(f"cannot cancel job in {self.status} status")
-        return replace(self, status=JobStatus.CANCELLED, updated_at=normalized_at)
+        return replace(  # NOSONAR -- dataclasses.replace preserves the concrete Job type.
+            self,
+            status=JobStatus.CANCELLED,
+            updated_at=normalized_at,
+        )
 
     def retry(self, *, at: datetime, available_at: datetime) -> Job:
         normalized_at = self._transition_time(at)
@@ -146,7 +150,7 @@ class Job:
             raise ConflictError("job has exhausted its attempts")
         if normalized_available < normalized_at:
             raise ValidationError("job retry availability must not precede retry time")
-        return replace(
+        return replace(  # NOSONAR -- dataclasses.replace preserves the concrete Job type.
             self,
             status=JobStatus.QUEUED,
             available_at=normalized_available,
@@ -166,7 +170,12 @@ class Job:
             return self
         if self.status is not JobStatus.RUNNING:
             raise ConflictError(f"cannot finish job in {self.status} status")
-        return replace(self, status=target, updated_at=normalized_at, error_code=error_code)
+        return replace(  # NOSONAR -- dataclasses.replace preserves the concrete Job type.
+            self,
+            status=target,
+            updated_at=normalized_at,
+            error_code=error_code,
+        )
 
     def _transition_time(self, at: datetime) -> datetime:
         normalized_at = as_utc(at)

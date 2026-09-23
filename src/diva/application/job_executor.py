@@ -18,7 +18,6 @@ type JobHandler = Callable[[], Awaitable[None]]
 class ExecutionStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
-    CANCELLED = "cancelled"
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +73,7 @@ class InProcessJobExecutor:
         for task in tasks:
             task.cancel()
         if tasks:
-            await asyncio.gather(*tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run(
         self,
@@ -85,7 +84,7 @@ class InProcessJobExecutor:
             async with self._semaphores[resource_class]:
                 await handler()
         except asyncio.CancelledError:
-            return ExecutionOutcome(ExecutionStatus.CANCELLED)
+            raise
         except DivaError as error:
             return ExecutionOutcome(ExecutionStatus.FAILED, error.code)
         except Exception:
