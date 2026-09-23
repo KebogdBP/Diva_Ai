@@ -8,6 +8,7 @@ from enum import StrEnum
 class ErrorCode(StrEnum):
     """Machine-readable error codes safe to persist and expose to adapters."""
 
+    INTERNAL = "internal"
     VALIDATION = "validation"
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
@@ -21,7 +22,7 @@ class ErrorCode(StrEnum):
 class DivaError(Exception):
     """Base for expected failures that adapters can map without inspecting text."""
 
-    code: ErrorCode = ErrorCode.TEMPORARY_UNAVAILABLE
+    code: ErrorCode = ErrorCode.INTERNAL
     public_message = "The operation could not be completed."
     retryable = False
 

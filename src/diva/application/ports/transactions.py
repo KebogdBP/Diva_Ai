@@ -5,7 +5,13 @@ from __future__ import annotations
 from types import TracebackType
 from typing import Protocol, Self
 
-from diva.application.ports.repositories import OperationEventRepository, OperationRepository
+from diva.application.ports.repositories import (
+    ArtifactRepository,
+    JobRepository,
+    OperationEventRepository,
+    OperationRepository,
+    SessionRepository,
+)
 
 
 class UnitOfWork(Protocol):
@@ -16,6 +22,15 @@ class UnitOfWork(Protocol):
 
     @property
     def operation_events(self) -> OperationEventRepository: ...
+
+    @property
+    def sessions(self) -> SessionRepository: ...
+
+    @property
+    def jobs(self) -> JobRepository: ...
+
+    @property
+    def artifacts(self) -> ArtifactRepository: ...
 
     def __enter__(self) -> Self: ...
 

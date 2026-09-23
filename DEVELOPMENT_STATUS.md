@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-23  
-Текущая фаза: **Phase 2 — Core operation platform**
-Состояние продукта: **operation lifecycle сохраняется в SQLite и восстанавливается после перезапуска**
+Текущая фаза: **Phase 2 завершена; следующая — Phase 3 Telegram shell**
+Состояние продукта: **готово нейтральное persistent-ядро операций и bounded in-process execution**
 
 ## 1. Правила этого документа
 
@@ -26,7 +26,7 @@
 |---|---|---:|---|
 | 0. Product baseline | DONE | 10/10 | — |
 | 1. Engineering foundation | IN PROGRESS | 11/12 | Branch protection требует GitHub Pro либо публичный репозиторий |
-| 2. Core operation platform | IN PROGRESS | 8/11 | Sessions/jobs/artifacts repositories и executor |
+| 2. Core operation platform | DONE | 11/11 | — |
 | 3. Telegram shell | NOT STARTED | 0/9 | Core contracts |
 | 4. File intake/delivery | NOT STARTED | 0/10 | Artifact/workspace contracts |
 | 5. Video/Audio MVP | NOT STARTED | 0/12 | File platform |
@@ -76,31 +76,31 @@
 - [x] Создана typed error taxonomy со стабильными кодами и retry classification. Evidence: `src/diva/core/errors.py`.
 - [x] Созданы repository ports и unit-of-work boundary. Evidence: `src/diva/application/ports/`.
 - [x] Подключены SQLite и checksum-защищённые SQL-миграции. Evidence: `src/diva/infrastructure/database/`, `migrations/versions/`, ADR-0002.
-- [ ] Реализовать operations, events, sessions, jobs и artifacts repositories. Operations и append-only events готовы и проходят общий fake/SQLite contract suite; sessions, jobs и artifacts ещё не реализованы.
-- [ ] Реализовать in-process job executor с явными ограничениями.
+- [x] Реализованы operations, events, sessions, jobs и artifacts repositories. Evidence: `src/diva/infrastructure/database/repositories.py`, общий fake/SQLite contract suite.
+- [x] Реализован bounded in-process job executor с concurrency limits, cancellation и явным `durable = False`. Evidence: `src/diva/application/job_executor.py`.
 - [x] Реализованы structured audit events с immutable JSON-scalar payload и append-only repository. Evidence: `src/diva/core/events.py`.
-- [ ] Выполнить restart/recovery и полный repository contract suite для Definition of Done фазы. Restart/recovery операций проверен; полный suite будет закрыт после остальных repositories.
+- [x] Выполнены restart/recovery и полный repository contract suite. Новое SQLite connection восстанавливает operation, event, session, job и artifact metadata; все job/operation statuses классифицированы.
 
-Evidence текущей проверки: 192 теста, 100% line/branch coverage `diva.core` и `diva.application`, общий fake/SQLite repository contract suite, migration/restart integration tests, architecture tests, Ruff и strict mypy.
+Evidence завершения Phase 2: 265 тестов, 100% line/branch coverage `diva.core` и `diva.application`, общий fake/SQLite repository contract suite, migration/restart integration tests, architecture tests, Ruff и strict mypy.
 
 ## 6. Ближайший milestone
 
-**Milestone M2 — Complete core execution platform**
+**Milestone M3 — Telegram shell**
 
 Результат:
 
-- sessions, jobs и artifacts сохраняются через те же transaction boundaries;
-- все repositories проходят общий contract suite;
-- in-process executor честно моделирует concurrency, cancellation и отсутствие durability;
-- recovery классифицирует все незавершённые jobs и operations;
-- Phase 2 Definition of Done подтверждён полной проверкой.
+- composition root запускает и останавливает Telegram application;
+- `/start`, `/help`, `/status` и `/cancel` остаются тонкими adapters;
+- session state хранится в уже готовом repository;
+- callback codec защищён от повторных и устаревших событий;
+- публичные ошибки преобразуются в безопасные пользовательские сообщения.
 
 Следующие действия:
 
-1. Добавить Session, Job и Artifact repository ports и SQLite adapters.
-2. Расширить миграции и общий contract suite на новые repositories.
-3. Реализовать bounded in-process executor с cancellation и явной recovery policy.
-4. Закрыть полный Phase 2 restart/recovery suite.
+1. Выполнить dependency spike Telegram framework на Python 3.13 и Raspberry Pi ARM64.
+2. Создать composition root и lifecycle без бизнес-логики в handlers.
+3. Реализовать команды `/start`, `/help`, `/status`, `/cancel` через application services.
+4. Добавить middleware, callback codec, presenters и router registry.
 5. Включить branch protection для `main` после GitHub Pro либо осознанного перевода репозитория в public.
 
 ## 7. Активные решения
@@ -143,3 +143,6 @@ Evidence текущей проверки: 192 теста, 100% line/branch cover
 - Принят ADR-0002: SQLite за repository ports, последовательные SQL-миграции и checksum applied schema.
 - Реализованы Unit of Work, SQLite operation/event repositories, optimistic concurrency и DB-backed idempotency.
 - Добавлены общий fake/SQLite contract suite, migration rollback/checksum tests и restart/recovery integration test.
+- Добавлены Session и Job domain contracts, repositories для sessions/jobs/artifacts и schema migration 0002.
+- Реализован ограниченный in-process executor с resource-class concurrency и безопасной классификацией ошибок.
+- Phase 2 завершена: полный repository contract suite и restart восстановления всех metadata проходят.

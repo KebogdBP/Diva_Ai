@@ -9,7 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ArtifactId, JobId, OperationId, UserId
+from diva.core.identifiers import ArtifactId, ChatId, JobId, OperationId, UserId
 
 
 @given(st.uuids(version=4))
@@ -53,3 +53,14 @@ def test_user_id_must_be_positive_integer(value: int) -> None:
 
 def test_user_id_has_stable_string_form() -> None:
     assert str(UserId(99)) == "99"
+
+
+@pytest.mark.parametrize("value", [0, True])
+def test_chat_id_must_be_nonzero_integer(value: int) -> None:
+    with pytest.raises(ValidationError, match="non-zero integer"):
+        ChatId(value)
+
+
+@pytest.mark.parametrize("value", [42, -100123456])
+def test_chat_id_accepts_private_and_group_identifiers(value: int) -> None:
+    assert str(ChatId(value)) == str(value)
