@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-23  
-Текущая фаза: **Phase 1 — Engineering foundation**
-Состояние продукта: **создан и локально проверен минимальный Python-пакет**
+Текущая фаза: **Phase 2 — Core operation platform**
+Состояние продукта: **реализован первый чистый вертикальный срез доменного ядра**
 
 ## 1. Правила этого документа
 
@@ -26,7 +26,7 @@
 |---|---|---:|---|
 | 0. Product baseline | DONE | 10/10 | — |
 | 1. Engineering foundation | IN PROGRESS | 11/12 | Branch protection требует GitHub Pro либо публичный репозиторий |
-| 2. Core operation platform | NOT STARTED | 0/11 | Foundation |
+| 2. Core operation platform | IN PROGRESS | 5/11 | Repository ports и persistence |
 | 3. Telegram shell | NOT STARTED | 0/9 | Core contracts |
 | 4. File intake/delivery | NOT STARTED | 0/10 | Artifact/workspace contracts |
 | 5. Video/Audio MVP | NOT STARTED | 0/12 | File platform |
@@ -67,25 +67,43 @@
 - [ ] Настроить GitHub Actions и branch protection. Actions готовы; branch protection заблокирован тарифом приватного репозитория GitHub.
 - [x] Подготовлены GitHub Actions CI и CodeQL, Dependabot для uv и Actions. CodeQL сохраняет SARIF artifact, поскольку GitHub Code Scanning недоступен для текущего приватного репозитория. Evidence: `.github/`.
 
-## 5. Ближайший milestone
+## 5. Phase 2 checklist
 
-**Milestone M1 — Engineering foundation**
+- [x] Реализованы строго типизированные UUIDv4 IDs, `UserId`, инъецируемая генерация, UTC `Clock` и `Result`. Evidence: `src/diva/core/identifiers.py`, `time.py`, `result.py`.
+- [x] Реализованы `Operation`, полный набор статусов, единая таблица переходов и идемпотентный повтор состояния. Evidence: `src/diva/core/operations.py`.
+- [x] Реализованы неизменяемые `Artifact` и `Workspace` contracts с ownership, TTL, checksum и безопасными storage keys. Evidence: `src/diva/core/artifacts.py`.
+- [x] Создан декларативный capability registry без центрального `if/elif`. Evidence: `src/diva/core/capabilities.py`.
+- [x] Создана typed error taxonomy со стабильными кодами и retry classification. Evidence: `src/diva/core/errors.py`.
+- [ ] Создать repository ports и unit-of-work boundary.
+- [ ] Подключить SQLite и миграции.
+- [ ] Реализовать operations, events, sessions, jobs и artifacts repositories.
+- [ ] Реализовать in-process job executor с явными ограничениями.
+- [ ] Реализовать structured audit events.
+- [ ] Выполнить restart/recovery и полный repository contract suite для Definition of Done фазы.
+
+Evidence проверки первого среза: 143 теста, 100% line/branch coverage пакета `diva.core`, architecture tests, Ruff и strict mypy.
+
+## 6. Ближайший milestone
+
+**Milestone M2 — Persisted operation lifecycle**
 
 Результат:
 
-- чистый clone воспроизводит окружение через `uv sync --locked --all-groups`;
-- локальная и CI-команды запускают одинаковые format, lint, typing, tests и build;
-- startup configuration валидируется до внешних подключений;
-- main защищён обязательными проверками.
+- operation и связанные события сохраняются через нейтральные repository ports;
+- SQLite поднимается миграциями из пустой базы;
+- повторное создание по idempotency key не создаёт дубликат;
+- после рестарта metadata операции сохраняется и незавершённое состояние классифицируется;
+- fake и SQLite adapters проходят один repository contract suite.
 
 Следующие действия:
 
-1. Синхронизировать локальный репозиторий с `KebogdBP/Diva_Ai`.
-2. Запустить GitHub Actions на первом code commit.
-3. Включить branch protection для `main` после GitHub Pro либо осознанного перевода репозитория в public.
-4. Начать Phase 2 только после зелёного CI.
+1. Описать минимальные repository и unit-of-work ports в application layer.
+2. Зафиксировать SQLite-решение и migration policy в ADR-0002.
+3. Реализовать schema migrations и SQLite operation/event repositories.
+4. Добавить общий contract suite и restart/recovery integration tests.
+5. Включить branch protection для `main` после GitHub Pro либо осознанного перевода репозитория в public.
 
-## 6. Активные решения
+## 7. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -98,7 +116,7 @@
 | Durable queue technology | отложено до измерения | Phase 6 ADR |
 | Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
 
-## 7. Риски текущей фазы
+## 8. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -107,8 +125,10 @@
 | Документация устаревает | Status и docs входят в Definition of Done PR |
 | Выбор несовместимого Python/dependency stack | отдельный dependency spike на целевой среде |
 | Требование «всё покрыто» превращается в формальные тесты | branch + behavior + mutation/evaluation, а не только процент строк |
+| Контракты ядра начинают отражать детали SQLite | сначала application ports и общий contract suite, затем adapter |
+| Повторный запрос создаёт дубликат operation | уникальный idempotency key и одинаковые contract tests для fake/SQLite |
 
-## 8. Журнал обновлений
+## 9. Журнал обновлений
 
 ### 2026-09-23
 
@@ -117,3 +137,6 @@
 - Начат Phase 1: выбран Python 3.13, создан `src`-package, lockfile и полный локальный check.
 - Evidence локальной проверки: Ruff, strict mypy, 15 pytest tests, 98.68% coverage, wheel и sdist build.
 - Создан PR #1; CI и CodeQL зелёные. Branch protection недоступен для текущего приватного репозитория без GitHub Pro.
+- PR #1 объединён в `main`; начат Phase 2 в отдельной ветке `codex/core-operation-platform`.
+- Реализованы IDs/Clock/Result, operation state machine, Artifact/Workspace, capability registry и typed errors.
+- Добавлены exhaustive, boundary, negative, property-based и architecture tests; `diva.core` имеет 100% line/branch coverage.
