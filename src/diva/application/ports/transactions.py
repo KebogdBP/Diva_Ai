@@ -1,0 +1,31 @@
+"""Transaction boundary shared by application use cases."""
+
+from __future__ import annotations
+
+from types import TracebackType
+from typing import Protocol, Self
+
+from diva.application.ports.repositories import OperationEventRepository, OperationRepository
+
+
+class UnitOfWork(Protocol):
+    """Atomic boundary for repositories participating in one use case."""
+
+    @property
+    def operations(self) -> OperationRepository: ...
+
+    @property
+    def operation_events(self) -> OperationEventRepository: ...
+
+    def __enter__(self) -> Self: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None: ...
+
+    def commit(self) -> None: ...
+
+    def rollback(self) -> None: ...

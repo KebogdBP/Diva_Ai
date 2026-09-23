@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 CORE_ROOT = Path(__file__).parents[2] / "src" / "diva" / "core"
+APPLICATION_ROOT = Path(__file__).parents[2] / "src" / "diva" / "application"
 
 
 def imported_roots(path: Path) -> set[str]:
@@ -50,5 +51,27 @@ def test_core_never_imports_outside_its_own_package() -> None:
                     name.startswith("diva.") and not name.startswith("diva.core")
                 ):
                     violations.append(f"{path.name}: {name}")
+
+    assert violations == []
+
+
+def test_application_never_imports_infrastructure_or_interfaces() -> None:
+    violations: list[str] = []
+
+    for path in APPLICATION_ROOT.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = (alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = (node.module,)
+            else:
+                continue
+            for name in names:
+                if name == "diva" or (
+                    name.startswith("diva.")
+                    and not name.startswith(("diva.application", "diva.core"))
+                ):
+                    violations.append(f"{path.relative_to(APPLICATION_ROOT)}: {name}")
 
     assert violations == []
