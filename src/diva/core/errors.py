@@ -1,0 +1,84 @@
+"""Stable error taxonomy exposed by the domain and application layers."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class ErrorCode(StrEnum):
+    """Machine-readable error codes safe to persist and expose to adapters."""
+
+    VALIDATION = "validation"
+    NOT_FOUND = "not_found"
+    CONFLICT = "conflict"
+    FORBIDDEN = "forbidden"
+    INVALID_OPERATION_TRANSITION = "invalid_operation_transition"
+    CAPABILITY_NOT_FOUND = "capability_not_found"
+    DUPLICATE_CAPABILITY = "duplicate_capability"
+    TEMPORARY_UNAVAILABLE = "temporary_unavailable"
+
+
+class DivaError(Exception):
+    """Base for expected failures that adapters can map without inspecting text."""
+
+    code: ErrorCode = ErrorCode.TEMPORARY_UNAVAILABLE
+    public_message = "The operation could not be completed."
+    retryable = False
+
+    def __init__(self, detail: str | None = None) -> None:
+        self.detail = detail
+        super().__init__(detail or self.public_message)
+
+
+class ValidationError(DivaError):
+    """Input violates a domain contract."""
+
+    code = ErrorCode.VALIDATION
+    public_message = "The supplied data is invalid."
+
+
+class NotFoundError(DivaError):
+    """A requested entity does not exist."""
+
+    code = ErrorCode.NOT_FOUND
+    public_message = "The requested item was not found."
+
+
+class ConflictError(DivaError):
+    """A request conflicts with already persisted state."""
+
+    code = ErrorCode.CONFLICT
+    public_message = "The request conflicts with the current state."
+
+
+class ForbiddenError(DivaError):
+    """The actor is not allowed to access the requested entity."""
+
+    code = ErrorCode.FORBIDDEN
+    public_message = "Access is not allowed."
+
+
+class InvalidOperationTransitionError(ConflictError):
+    """An operation cannot move between the requested states."""
+
+    code = ErrorCode.INVALID_OPERATION_TRANSITION
+
+
+class CapabilityNotFoundError(NotFoundError):
+    """No capability is registered under the requested identifier."""
+
+    code = ErrorCode.CAPABILITY_NOT_FOUND
+
+
+class DuplicateCapabilityError(ConflictError):
+    """A registry already contains the requested capability identifier."""
+
+    code = ErrorCode.DUPLICATE_CAPABILITY
+
+
+class TemporaryUnavailableError(DivaError):
+    """A dependency failed transiently and the request may be retried."""
+
+    code = ErrorCode.TEMPORARY_UNAVAILABLE
+    public_message = "The service is temporarily unavailable."
+    retryable = True
