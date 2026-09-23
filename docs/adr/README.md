@@ -9,3 +9,4 @@ ADR фиксирует значимое решение, его контекст,
 - [ADR-0001: модульный монолит с портами и адаптерами](0001-modular-monolith.md)
 - [ADR-0002: SQLite с версионируемыми SQL-миграциями](0002-sqlite-and-migrations.md)
 - [ADR-0003: aiogram как Telegram transport adapter](0003-aiogram-telegram-adapter.md)
+- [ADR-0004: потоковый файловый контур и локальный ArtifactStore](0004-streamed-artifact-platform.md)

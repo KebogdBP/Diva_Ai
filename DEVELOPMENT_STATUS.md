@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
-Последнее обновление: 2026-09-23  
-Текущая фаза: **Phase 3 завершена; следующая — Phase 4 File intake, storage and delivery**
-Состояние продукта: **готова запускаемая Telegram shell поверх persistent operation platform**
+Последнее обновление: 2026-09-24
+Текущая фаза: **Phase 4 завершена; следующая — Phase 5 Video and Audio MVP**
+Состояние продукта: **готов безопасный потоковый файловый контур Telegram/HTTP → Artifact → delivery**
 
 ## 1. Правила этого документа
 
@@ -28,7 +28,7 @@
 | 1. Engineering foundation | IN PROGRESS | 11/12 | Branch protection требует GitHub Pro либо публичный репозиторий |
 | 2. Core operation platform | DONE | 11/11 | — |
 | 3. Telegram shell | DONE | 9/9 | — |
-| 4. File intake/delivery | NOT STARTED | 0/10 | Artifact/workspace contracts |
+| 4. File intake/delivery | DONE | 10/10 | — |
 | 5. Video/Audio MVP | NOT STARTED | 0/12 | File platform |
 | 6. Durable execution | NOT STARTED | 0/8 | MVP measurements |
 | 7. Transcription/exports | NOT STARTED | 0/10 | Media MVP + provider evaluation |
@@ -97,26 +97,41 @@ Evidence завершения Phase 2: 265 тестов, 100% line/branch covera
 
 Evidence завершения Phase 3: 318 тестов, 97.73% общей line/branch coverage, 100% `diva.core` и `diva.application`, Ruff, strict mypy, sdist/wheel build; Telegram `getMe` подтвердил локально настроенного `@idivaibot` без раскрытия токена. SQL-миграции проверены внутри wheel.
 
-## 7. Ближайший milestone
+## 7. Phase 4 checklist
 
-**Milestone M4 — File intake, storage and delivery**
+- [x] Реализован Telegram upload adapter для document/video/audio без полной буферизации файла в RAM.
+- [x] Реализован HTTP content source с total timeout, bounded redirects и классификацией 4xx/5xx/partial body.
+- [x] Добавлены magic-byte MIME detection, проверка заявленного MIME, zero-byte и hard size limits.
+- [x] HTTP streaming проверяет каждый redirect и фактический DNS result connector; private/loopback/link-local адреса запрещены.
+- [x] Реализован централизованный filesystem workspace/artifact store с безопасными keys, mode 0600/0700 и атомарной публикацией `.part`.
+- [x] SHA-256 считается во время записи; чтение и delivery повторно проверяют size/checksum и ownership.
+- [x] Реализован Telegram delivery adapter с обработкой обрыва отправки.
+- [x] Реализованы HMAC temporary links и HTTP download adapter для fallback крупных файлов.
+- [x] Реализованы TTL cleanup service и lifecycle worker; cleanup выполняется после expiry, ошибки и отмены.
+- [x] Добавлен контроль свободного диска и конфигурируемые лимиты 100 MiB / 500 MiB / 5 GiB watermark.
+
+Evidence завершения Phase 4: 439 тестов, 97.79% общей line/branch coverage, 100% `diva.core` и `diva.application`; общий fake/filesystem ArtifactStore contract, fake/Telegram Delivery contract, локальные HTTP integration tests без публичной сети, Ruff и strict mypy проходят. `aiohttp 3.14.3` и `aiofiles 25.1.0` импортируются на Raspberry Pi / Python 3.13.5; `/srv/apps/diva-ai` имеет 10,182,361,088 свободных bytes при watermark 5 GiB. Evidence: `src/diva/application/file_*`, `src/diva/infrastructure/{storage,intake,delivery}`, `tests/contract/test_file_ports_contract.py`, ADR-0004.
+
+## 8. Ближайший milestone
+
+**Milestone M5 — Video and Audio MVP**
 
 Результат:
 
-- единый безопасный путь приёма Telegram и HTTP-файлов;
-- workspace и artifact store централизуют файловое состояние;
-- delivery поддерживает Telegram и fallback на временную ссылку;
-- TTL cleanup не оставляет потерянных рабочих каталогов.
+- первые полезные video/audio capabilities через FFmpeg/FFprobe и yt-dlp;
+- отдельные Video и Audio services без взаимных imports;
+- cooperative subprocess cancellation и нормализованный progress;
+- E2E upload/link → processing → delivery на малых golden fixtures.
 
 Следующие действия:
 
-1. Создать storage, workspace и delivery ports с contract tests.
-2. Реализовать streaming intake с MIME/magic, size, timeout и redirect limits.
-3. Реализовать filesystem artifact store, checksum, TTL и cleanup service.
-4. Подключить Telegram upload/delivery adapters и локальный HTTP integration test.
-5. Включить branch protection для `main` после GitHub Pro либо осознанного перевода репозитория в public.
+1. Провести read-only аудит проверенной download/FFmpeg логики старого DIVA и переносить только нужные идеи с новыми contracts/tests.
+2. Создать общие FFprobe/FFmpeg/yt-dlp adapters без shell interpolation.
+3. Реализовать `video.inspect/download/convert/trim/gif` и модульный router.
+4. Реализовать `audio.inspect/download/extract/convert/compress/trim` и модульный router.
+5. Добавить cancellation, progress, capability flags, golden fixtures и E2E smoke.
 
-## 8. Активные решения
+## 9. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -126,11 +141,12 @@ Evidence завершения Phase 3: 318 тестов, 97.73% общей line/
 | AI provider abstraction | принято | Architecture |
 | SQLite на старте | принято | `docs/adr/0002-sqlite-and-migrations.md` |
 | Telegram framework | aiogram 3.31.0 | `docs/adr/0003-aiogram-telegram-adapter.md` |
+| File platform | streamed local ArtifactStore | `docs/adr/0004-streamed-artifact-platform.md` |
 | Production Python | Python 3.13 | `.python-version`, целевой Raspberry Pi 3.13.5 |
 | Durable queue technology | отложено до измерения | Phase 6 ADR |
 | Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
 
-## 9. Риски текущей фазы
+## 10. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -142,8 +158,9 @@ Evidence завершения Phase 3: 318 тестов, 97.73% общей line/
 | Контракты ядра начинают отражать детали SQLite | сначала application ports и общий contract suite, затем adapter |
 | Повторный запрос создаёт дубликат operation | уникальный idempotency key и одинаковые contract tests для fake/SQLite |
 | Недоверенный файл исчерпывает RAM или диск | streaming hard limits, magic validation, disk watermark и cleanup во всех исходах |
+| Media subprocess зависает или оставляет дочерние процессы | timeout, process groups, cooperative cancel и forced termination tests |
 
-## 10. Журнал обновлений
+## 11. Журнал обновлений
 
 ### 2026-09-23
 
@@ -165,3 +182,12 @@ Evidence завершения Phase 3: 318 тестов, 97.73% общей line/
 - Реализованы Telegram composition root/lifecycle, `/start`, `/help`, `/status`, `/cancel`, middleware, presenters, callback codec и feature-flagged router registry.
 - Токен остаётся только в локальном `.env`; Telegram `getMe` подтвердил бота `@idivaibot` без публикации секрета.
 - Phase 3 завершена: 318 тестов, 97.73% общей coverage, полный quality gate и wheel со встроенными SQL-миграциями проходят.
+
+### 2026-09-24
+
+- Принят ADR-0004: потоковый ArtifactStore, SSRF-safe HTTP intake, magic MIME и HMAC temporary links.
+- Telegram file updates создают идемпотентную operation, проходят streaming validation и сохраняются с SHA-256.
+- Добавлены filesystem storage, HTTP/Telegram content sources, Telegram delivery, signed download endpoint и TTL worker.
+- Failure-path tests подтверждают cleanup при oversize, partial body, persistence failure, отмене и expiry.
+- Новые async file dependencies проверены во временном virtualenv Raspberry Pi; доступно 10,182,361,088 bytes, выше watermark 5 GiB.
+- Phase 4 завершена: 439 тестов, 97.79% общей coverage, contract/integration suites и полный quality gate проходят.

@@ -484,3 +484,10 @@ class SQLiteArtifactRepository(ArtifactRepository):
             (_encode_time(at), limit),
         ).fetchall()
         return [_artifact_from_row(row) for row in rows]
+
+    def delete(self, artifact_id: ArtifactId, owner_user_id: UserId) -> bool:
+        cursor = self._connection.execute(
+            "DELETE FROM artifacts WHERE id = ? AND owner_user_id = ?",
+            (str(artifact_id), owner_user_id.value),
+        )
+        return cursor.rowcount == 1

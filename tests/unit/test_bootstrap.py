@@ -24,12 +24,22 @@ def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: 
     application = build_telegram_application(settings(tmp_path), migrations_dir=MIGRATIONS_DIR)
 
     assert (tmp_path / "var" / "diva.sqlite3").is_file()
-    assert len(application.dispatcher.sub_routers) == 1
+    assert [router.name for router in application.dispatcher.sub_routers] == [
+        "common",
+        "file_intake",
+    ]
     asyncio.run(application.bot.session.close())
 
 
 def test_composition_root_supports_feature_flag(tmp_path: Path) -> None:
-    disabled = Settings("test", tmp_path / "var", "INFO", "123456:TEST_TOKEN", False)
+    disabled = Settings(
+        "test",
+        tmp_path / "var",
+        "INFO",
+        "123456:TEST_TOKEN",
+        False,
+        False,
+    )
     application = build_telegram_application(disabled, migrations_dir=MIGRATIONS_DIR)
 
     assert application.dispatcher.sub_routers == []

@@ -212,7 +212,9 @@ name = "diva-ai"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiofiles" },
     { name = "aiogram" },
+    { name = "aiohttp" },
 ]
 
 [package.dev-dependencies]
@@ -226,7 +228,11 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "aiogram", specifier = "==3.31.0" }]
+requires-dist = [
+    { name = "aiofiles", specifier = "==25.1.0" },
+    { name = "aiogram", specifier = "==3.31.0" },
+    { name = "aiohttp", specifier = "==3.14.3" },
+]
 
 [package.metadata.requires-dev]
 dev = [
