@@ -25,7 +25,7 @@
 | Фаза | Статус | Прогресс | Блокирующий результат |
 |---|---|---:|---|
 | 0. Product baseline | DONE | 10/10 | — |
-| 1. Engineering foundation | IN PROGRESS | 11/12 | Включить branch protection после первой синхронизации GitHub |
+| 1. Engineering foundation | IN PROGRESS | 11/12 | Branch protection требует GitHub Pro либо публичный репозиторий |
 | 2. Core operation platform | NOT STARTED | 0/11 | Foundation |
 | 3. Telegram shell | NOT STARTED | 0/9 | Core contracts |
 | 4. File intake/delivery | NOT STARTED | 0/10 | Artifact/workspace contracts |
@@ -64,7 +64,7 @@
 - [x] Настроены line/branch coverage gates.
 - [x] Настроены property-based tests через Hypothesis.
 - [x] Создана локальная команда полной проверки. Evidence: `scripts/check.sh`.
-- [ ] Настроить GitHub Actions и branch protection.
+- [ ] Настроить GitHub Actions и branch protection. Actions готовы; branch protection заблокирован тарифом приватного репозитория GitHub.
 - [x] Подготовлены GitHub Actions CI и CodeQL, Dependabot для uv и Actions. CodeQL сохраняет SARIF artifact, поскольку GitHub Code Scanning недоступен для текущего приватного репозитория. Evidence: `.github/`.
 
 ## 5. Ближайший milestone
@@ -82,7 +82,7 @@
 
 1. Синхронизировать локальный репозиторий с `KebogdBP/Diva_Ai`.
 2. Запустить GitHub Actions на первом code commit.
-3. Включить branch protection для `main` после появления required checks.
+3. Включить branch protection для `main` после GitHub Pro либо осознанного перевода репозитория в public.
 4. Начать Phase 2 только после зелёного CI.
 
 ## 6. Активные решения
@@ -116,3 +116,4 @@
 - Завершён Phase 0: добавлены user flows, capability catalog, метрики/лимиты и ADR-0001.
 - Начат Phase 1: выбран Python 3.13, создан `src`-package, lockfile и полный локальный check.
 - Evidence локальной проверки: Ruff, strict mypy, 15 pytest tests, 98.68% coverage, wheel и sdist build.
+- Создан PR #1; CI и CodeQL зелёные. Branch protection недоступен для текущего приватного репозитория без GitHub Pro.
