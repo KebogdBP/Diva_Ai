@@ -32,3 +32,66 @@ def test_polling_failure_still_closes_bot_session() -> None:
         asyncio.run(application.run())
 
     bot.session.close.assert_awaited_once()
+
+
+def test_background_failure_stops_polling_and_closes_session() -> None:
+    bot = Mock()
+    bot.session.close = AsyncMock()
+    polling_cancelled = False
+
+    async def polling(current_bot: object) -> None:
+        nonlocal polling_cancelled
+        try:
+            await asyncio.Event().wait()
+        finally:
+            polling_cancelled = True
+
+    class FailingBackground:
+        async def run(self) -> None:
+            raise RuntimeError("cleanup failed")
+
+    dispatcher = Mock()
+    dispatcher.start_polling = polling
+    application = TelegramApplication(bot, dispatcher, (FailingBackground(),))
+
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        asyncio.run(application.run())
+
+    assert polling_cancelled
+    bot.session.close.assert_awaited_once()
+
+
+def test_external_cancellation_stops_all_lifecycle_tasks() -> None:
+    async def scenario() -> tuple[bool, bool]:
+        bot = Mock()
+        bot.session.close = AsyncMock()
+        polling_stopped = False
+        background_stopped = False
+
+        async def polling(current_bot: object) -> None:
+            nonlocal polling_stopped
+            try:
+                await asyncio.Event().wait()
+            finally:
+                polling_stopped = True
+
+        class Background:
+            async def run(self) -> None:
+                nonlocal background_stopped
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    background_stopped = True
+
+        dispatcher = Mock()
+        dispatcher.start_polling = polling
+        application = TelegramApplication(bot, dispatcher, (Background(),))
+        task = asyncio.create_task(application.run())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        bot.session.close.assert_awaited_once()
+        return polling_stopped, background_stopped
+
+    assert asyncio.run(scenario()) == (True, True)

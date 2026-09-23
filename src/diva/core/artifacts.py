@@ -92,6 +92,7 @@ class Artifact:
             or "\\" in filename
             or "\x00" in filename
             or filename in {".", ".."}
+            or any(ord(character) < 32 or ord(character) == 127 for character in filename)
         ):
             raise ValidationError("filename must be a plain non-empty filename")
         if mime_type.count("/") != 1 or any(not part for part in mime_type.split("/")):

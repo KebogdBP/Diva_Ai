@@ -22,6 +22,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0001-modular-monolith.md`](docs/adr/0001-modular-monolith.md).
 - [`docs/adr/0002-sqlite-and-migrations.md`](docs/adr/0002-sqlite-and-migrations.md).
 - [`docs/adr/0003-aiogram-telegram-adapter.md`](docs/adr/0003-aiogram-telegram-adapter.md).
+- [`docs/adr/0004-streamed-artifact-platform.md`](docs/adr/0004-streamed-artifact-platform.md).
 
 ## Границы проекта
 
@@ -49,7 +50,13 @@ set +a
 uv run diva --run-telegram
 ```
 
-Команды текущей оболочки: `/start`, `/help`, `/status`, `/cancel`. Запуск выполняет
-миграции SQLite до начала long polling и всегда закрывает HTTP-сессию бота при остановке.
+Команды текущей оболочки: `/start`, `/help`, `/status`, `/cancel`. Боту также можно отправить
+document, video или audio: файл будет потоково проверен, сохранён в приватный workspace и связан
+с идемпотентной operation. Запуск выполняет миграции SQLite до начала long polling, запускает TTL
+cleanup и всегда закрывает фоновые задачи и HTTP-сессию бота при остановке.
+
+Начальные файловые лимиты настраиваются переменными из `.env.example`: 100 MiB для Telegram,
+500 MiB для HTTP и минимальный резерв диска 5 GiB. Эти значения не следует увеличивать без
+измерений на Raspberry Pi.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).

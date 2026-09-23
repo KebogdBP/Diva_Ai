@@ -94,7 +94,10 @@ def test_artifact_rejects_unsafe_storage_key(
         )
 
 
-@pytest.mark.parametrize("filename", ["", "   ", "../x", "a/b", "a\\b", ".", "..", "a\x00b"])
+@pytest.mark.parametrize(
+    "filename",
+    ["", "   ", "../x", "a/b", "a\\b", ".", "..", "a\x00b", "line\nbreak", "del\x7f"],
+)
 def test_artifact_rejects_unsafe_filename(
     artifact_id: ArtifactId,
     operation_id: OperationId,

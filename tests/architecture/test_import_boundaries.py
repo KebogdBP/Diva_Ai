@@ -8,6 +8,7 @@ from pathlib import Path
 
 CORE_ROOT = Path(__file__).parents[2] / "src" / "diva" / "core"
 APPLICATION_ROOT = Path(__file__).parents[2] / "src" / "diva" / "application"
+INTERFACES_ROOT = Path(__file__).parents[2] / "src" / "diva" / "interfaces"
 
 
 def imported_roots(path: Path) -> set[str]:
@@ -73,5 +74,36 @@ def test_application_never_imports_infrastructure_or_interfaces() -> None:
                     and not name.startswith(("diva.application", "diva.core"))
                 ):
                     violations.append(f"{path.relative_to(APPLICATION_ROOT)}: {name}")
+
+    assert violations == []
+
+
+def test_interfaces_never_import_infrastructure() -> None:
+    violations: list[str] = []
+
+    for path in INTERFACES_ROOT.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = (alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = (node.module,)
+            else:
+                continue
+            for name in names:
+                if name.startswith("diva.infrastructure"):
+                    violations.append(f"{path.relative_to(INTERFACES_ROOT)}: {name}")
+
+    assert violations == []
+
+
+def test_telegram_routers_do_not_import_processing_or_io_implementations() -> None:
+    violations: list[str] = []
+    forbidden_roots = {"aiohttp", "sqlite3", "subprocess", "requests"}
+
+    for path in (INTERFACES_ROOT / "telegram").glob("*router.py"):
+        forbidden = imported_roots(path) & forbidden_roots
+        if forbidden:
+            violations.append(f"{path.name}: {sorted(forbidden)}")
 
     assert violations == []

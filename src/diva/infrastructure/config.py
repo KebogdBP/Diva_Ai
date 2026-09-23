@@ -28,6 +28,10 @@ class Settings:
     log_level: LogLevel
     telegram_bot_token: str | None
     telegram_common_enabled: bool = True
+    telegram_file_intake_enabled: bool = True
+    telegram_upload_max_bytes: int = 100 * 1024 * 1024
+    http_download_max_bytes: int = 500 * 1024 * 1024
+    minimum_free_disk_bytes: int = 5 * 1024 * 1024 * 1024
 
     def __repr__(self) -> str:
         token_state = "configured" if self.telegram_bot_token else "not configured"
@@ -37,7 +41,11 @@ class Settings:
             f"data_dir={self.data_dir!r}, "
             f"log_level={self.log_level!r}, "
             f"telegram_bot_token=<{token_state}>, "
-            f"telegram_common_enabled={self.telegram_common_enabled!r}"
+            f"telegram_common_enabled={self.telegram_common_enabled!r}, "
+            f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
+            f"telegram_upload_max_bytes={self.telegram_upload_max_bytes!r}, "
+            f"http_download_max_bytes={self.http_download_max_bytes!r}, "
+            f"minimum_free_disk_bytes={self.minimum_free_disk_bytes!r}"
             ")"
         )
 
@@ -52,6 +60,19 @@ def _parse_boolean(source: Mapping[str, str], key: str, *, default: bool) -> boo
     if normalized in {"0", "false", "no", "off"}:
         return False
     raise ConfigurationError(f"{key} must be a boolean")
+
+
+def _parse_positive_integer(source: Mapping[str, str], key: str, *, default: int) -> int:
+    raw = source.get(key)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ConfigurationError(f"{key} must be a positive integer") from error
+    if value <= 0:
+        raise ConfigurationError(f"{key} must be a positive integer")
+    return value
 
 
 def load_settings(
@@ -88,5 +109,25 @@ def load_settings(
             source,
             "DIVA_TELEGRAM_COMMON_ENABLED",
             default=True,
+        ),
+        telegram_file_intake_enabled=_parse_boolean(
+            source,
+            "DIVA_TELEGRAM_FILE_INTAKE_ENABLED",
+            default=True,
+        ),
+        telegram_upload_max_bytes=_parse_positive_integer(
+            source,
+            "DIVA_TELEGRAM_UPLOAD_MAX_BYTES",
+            default=100 * 1024 * 1024,
+        ),
+        http_download_max_bytes=_parse_positive_integer(
+            source,
+            "DIVA_HTTP_DOWNLOAD_MAX_BYTES",
+            default=500 * 1024 * 1024,
+        ),
+        minimum_free_disk_bytes=_parse_positive_integer(
+            source,
+            "DIVA_MINIMUM_FREE_DISK_BYTES",
+            default=5 * 1024 * 1024 * 1024,
         ),
     )

@@ -130,6 +130,13 @@ class MemoryArtifactRepository:
             key=lambda item: (item.expires_at, str(item.id)),
         )[:limit]
 
+    def delete(self, artifact_id: ArtifactId, owner_user_id: UserId) -> bool:
+        artifact = self.get(artifact_id)
+        if artifact is None or artifact.owner_user_id != owner_user_id:
+            return False
+        del self._items[artifact_id]
+        return True
+
 
 @dataclass(slots=True)
 class RepositoryBundle:
@@ -351,6 +358,20 @@ def test_artifact_storage_key_is_unique(repositories: RepositoryBundle) -> None:
 
     with pytest.raises(ConflictError, match="could not be created"):
         repositories.artifacts.add(artifact(2, storage_key=first.storage_key))
+
+
+def test_artifact_delete_enforces_owner_and_is_idempotent(
+    repositories: RepositoryBundle,
+) -> None:
+    add_parent(repositories)
+    item = artifact()
+    repositories.artifacts.add(item)
+
+    assert not repositories.artifacts.delete(item.id, UserId(99))
+    assert repositories.artifacts.get(item.id) == item
+    assert repositories.artifacts.delete(item.id, item.owner_user_id)
+    assert repositories.artifacts.get(item.id) is None
+    assert not repositories.artifacts.delete(item.id, item.owner_user_id)
 
 
 def test_artifact_lists_by_operation_and_expiry(repositories: RepositoryBundle) -> None:
