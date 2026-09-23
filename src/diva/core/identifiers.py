@@ -61,6 +61,20 @@ class EventId(_UuidIdentifier):
 
 
 @dataclass(frozen=True, slots=True, order=True)
+class ChatId:
+    """Telegram-compatible private, group or channel chat identifier."""
+
+    value: int
+
+    def __post_init__(self) -> None:
+        if isinstance(self.value, bool) or self.value == 0:
+            raise ValidationError("chat ID must be a non-zero integer")
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+
+@dataclass(frozen=True, slots=True, order=True)
 class UserId:
     """Stable internal representation of a Telegram-compatible user ID."""
 

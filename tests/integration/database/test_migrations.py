@@ -20,25 +20,31 @@ APPLIED_AT = datetime(2026, 9, 23, 18, tzinfo=UTC)
 def test_migrate_empty_database_and_repeat_safely(tmp_path: Path) -> None:
     connection = open_connection(tmp_path / "diva.sqlite3")
 
-    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 1
-    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 1
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 2
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 2
 
     tables = {
         str(row[0])
         for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
-    migration_row = connection.execute(
-        "SELECT version, name, applied_at FROM schema_migrations"
-    ).fetchone()
+    migration_rows = connection.execute(
+        "SELECT version, name, applied_at FROM schema_migrations ORDER BY version"
+    ).fetchall()
     foreign_keys = int(connection.execute("PRAGMA foreign_keys").fetchone()[0])
     connection.close()
 
-    assert {"schema_migrations", "operations", "operation_events"} <= tables
-    assert tuple(migration_row) == (
-        1,
-        "0001_operation_lifecycle.sql",
-        APPLIED_AT.isoformat(timespec="microseconds"),
-    )
+    assert {
+        "schema_migrations",
+        "operations",
+        "operation_events",
+        "sessions",
+        "jobs",
+        "artifacts",
+    } <= tables
+    assert [tuple(row) for row in migration_rows] == [
+        (1, "0001_operation_lifecycle.sql", APPLIED_AT.isoformat(timespec="microseconds")),
+        (2, "0002_execution_metadata.sql", APPLIED_AT.isoformat(timespec="microseconds")),
+    ]
     assert foreign_keys == 1
 
 
@@ -62,12 +68,12 @@ def test_migrate_rejects_database_newer_than_available_code(tmp_path: Path) -> N
     connection.execute(
         """
         INSERT INTO schema_migrations(version, name, checksum, applied_at)
-        VALUES (2, '0002_future.sql', 'future', ?)
+        VALUES (3, '0003_future.sql', 'future', ?)
         """,
         (APPLIED_AT.isoformat(timespec="microseconds"),),
     )
 
-    with pytest.raises(MigrationError, match="unknown migration versions: 2"):
+    with pytest.raises(MigrationError, match="unknown migration versions: 3"):
         migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT)
     connection.close()
 

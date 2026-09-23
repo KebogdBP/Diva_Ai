@@ -21,7 +21,7 @@ from diva.core.errors import (
 @pytest.mark.parametrize(
     ("error", "code", "retryable"),
     [
-        (DivaError(), ErrorCode.TEMPORARY_UNAVAILABLE, False),
+        (DivaError(), ErrorCode.INTERNAL, False),
         (ValidationError(), ErrorCode.VALIDATION, False),
         (NotFoundError(), ErrorCode.NOT_FOUND, False),
         (ConflictError(), ErrorCode.CONFLICT, False),

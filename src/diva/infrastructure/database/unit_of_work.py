@@ -9,8 +9,11 @@ from typing import Self
 from diva.application.ports.transactions import UnitOfWork
 from diva.infrastructure.database.connection import ConnectionFactory
 from diva.infrastructure.database.repositories import (
+    SQLiteArtifactRepository,
+    SQLiteJobRepository,
     SQLiteOperationEventRepository,
     SQLiteOperationRepository,
+    SQLiteSessionRepository,
 )
 
 
@@ -22,6 +25,9 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._connection: sqlite3.Connection | None = None
         self._operations: SQLiteOperationRepository | None = None
         self._operation_events: SQLiteOperationEventRepository | None = None
+        self._sessions: SQLiteSessionRepository | None = None
+        self._jobs: SQLiteJobRepository | None = None
+        self._artifacts: SQLiteArtifactRepository | None = None
         self._finished = False
 
     @property
@@ -36,6 +42,24 @@ class SQLiteUnitOfWork(UnitOfWork):
             raise RuntimeError("unit of work is not active")
         return self._operation_events
 
+    @property
+    def sessions(self) -> SQLiteSessionRepository:
+        if self._sessions is None:
+            raise RuntimeError("unit of work is not active")
+        return self._sessions
+
+    @property
+    def jobs(self) -> SQLiteJobRepository:
+        if self._jobs is None:
+            raise RuntimeError("unit of work is not active")
+        return self._jobs
+
+    @property
+    def artifacts(self) -> SQLiteArtifactRepository:
+        if self._artifacts is None:
+            raise RuntimeError("unit of work is not active")
+        return self._artifacts
+
     def __enter__(self) -> Self:
         if self._connection is not None:
             raise RuntimeError("unit of work is already active")
@@ -48,6 +72,9 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._connection = connection
         self._operations = SQLiteOperationRepository(connection)
         self._operation_events = SQLiteOperationEventRepository(connection)
+        self._sessions = SQLiteSessionRepository(connection)
+        self._jobs = SQLiteJobRepository(connection)
+        self._artifacts = SQLiteArtifactRepository(connection)
         self._finished = False
         return self
 
@@ -66,6 +93,9 @@ class SQLiteUnitOfWork(UnitOfWork):
             self._connection = None
             self._operations = None
             self._operation_events = None
+            self._sessions = None
+            self._jobs = None
+            self._artifacts = None
             self._finished = False
 
     def commit(self) -> None:

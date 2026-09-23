@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 
 from diva.application.recovery import RecoveryDisposition, classify_for_recovery
+from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
+from diva.core.capabilities import ResourceClass
 from diva.core.events import OperationEvent
-from diva.core.identifiers import EventId, OperationId, UserId
+from diva.core.identifiers import ArtifactId, ChatId, EventId, JobId, OperationId, UserId
+from diva.core.jobs import Job
 from diva.core.operations import Operation
+from diva.core.sessions import Session
 from diva.infrastructure.database.connection import connection_factory, open_connection
 from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
@@ -51,23 +55,75 @@ def sample_event(operation_id: OperationId) -> OperationEvent:
     )
 
 
+def sample_session() -> Session:
+    return Session(UserId(42), ChatId(-1001), "ready", {"locale": "ru"}, NOW)
+
+
+def sample_job(operation_id: OperationId) -> Job:
+    return Job.create(
+        job_id=JobId(UUID("4817b27d-13f9-44f4-bf0e-8c78348bd41e")),
+        operation_id=operation_id,
+        resource_class=ResourceClass.CPU_MEDIA,
+        queue="media_cpu",
+        max_attempts=2,
+        payload={"preset": "telegram"},
+        now=NOW,
+    )
+
+
+def sample_artifact(operation_id: OperationId) -> Artifact:
+    return Artifact(
+        id=ArtifactId(UUID("69f6886d-d966-48ae-b3a8-0a80ea592389")),
+        operation_id=operation_id,
+        owner_user_id=UserId(42),
+        kind=ArtifactKind.VIDEO,
+        role=ArtifactRole.RESULT,
+        storage_key="operations/one/result.mp4",
+        filename="result.mp4",
+        mime_type="video/mp4",
+        size_bytes=1024,
+        checksum="a" * 64,
+        created_at=NOW,
+        expires_at=NOW + timedelta(hours=1),
+        metadata={"codec": "h264"},
+    )
+
+
 def test_commit_survives_new_connection_and_supports_recovery(database_path: Path) -> None:
     factory = connection_factory(database_path)
     operation = sample_operation()
     event = sample_event(operation.id)
+    session = sample_session()
+    job = sample_job(operation.id)
+    artifact = sample_artifact(operation.id)
     with SQLiteUnitOfWork(factory) as unit_of_work:
+        assert unit_of_work.sessions is not None
+        assert unit_of_work.jobs is not None
+        assert unit_of_work.artifacts is not None
         unit_of_work.operations.get_or_add(operation)
         unit_of_work.operation_events.append(event)
+        unit_of_work.sessions.get_or_add(session)
+        unit_of_work.jobs.add(job)
+        unit_of_work.artifacts.add(artifact)
         unit_of_work.commit()
 
     with SQLiteUnitOfWork(factory) as restarted:
         restored = restarted.operations.get(operation.id)
         events = restarted.operation_events.list_for_operation(operation.id)
         unfinished = restarted.operations.list_unfinished()
+        restored_session = restarted.sessions.get(session.owner_user_id, session.chat_id)
+        restored_job = restarted.jobs.get(job.id)
+        restored_artifact = restarted.artifacts.get_for_owner(
+            artifact.id,
+            artifact.owner_user_id,
+        )
 
     assert restored == operation
     assert events == [event]
     assert unfinished == [operation]
+    assert restored_session == session
+    assert restored_job == job
+    assert restored_artifact == artifact
     assert classify_for_recovery(restored.status) is RecoveryDisposition.RESCHEDULE
 
 
@@ -114,6 +170,12 @@ def test_unit_of_work_rejects_access_outside_context(database_path: Path) -> Non
         _ = unit_of_work.operations
     with pytest.raises(RuntimeError, match="not active"):
         _ = unit_of_work.operation_events
+    with pytest.raises(RuntimeError, match="not active"):
+        _ = unit_of_work.sessions
+    with pytest.raises(RuntimeError, match="not active"):
+        _ = unit_of_work.jobs
+    with pytest.raises(RuntimeError, match="not active"):
+        _ = unit_of_work.artifacts
     with pytest.raises(RuntimeError, match="not active"):
         unit_of_work.commit()
 
