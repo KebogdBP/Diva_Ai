@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 
 from diva.cli import build_parser, main
@@ -41,3 +43,36 @@ def test_main_reports_invalid_configuration_without_secret(
 
     assert error.value.code == 2
     assert "must-not-leak" not in capsys.readouterr().err
+
+
+def test_main_rejects_conflicting_actions(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--check-config", "--run-telegram"])
+
+    assert error.value.code == 2
+    assert "cannot be used together" in capsys.readouterr().err
+
+
+def test_main_builds_and_runs_telegram_application(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    application = Mock()
+    application.run = AsyncMock()
+    build = Mock(return_value=application)
+    monkeypatch.setattr("diva.cli.build_telegram_application", build)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:TEST_TOKEN")
+
+    assert main(["--run-telegram"]) == 0
+    build.assert_called_once()
+    application.run.assert_awaited_once()
+
+
+def test_main_treats_keyboard_interrupt_as_clean_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    application = Mock()
+    application.run = AsyncMock(side_effect=KeyboardInterrupt)
+    monkeypatch.setattr("diva.cli.build_telegram_application", Mock(return_value=application))
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:TEST_TOKEN")
+
+    assert main(["--run-telegram"]) == 0

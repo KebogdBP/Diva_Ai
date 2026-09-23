@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-23  
-Текущая фаза: **Phase 2 завершена; следующая — Phase 3 Telegram shell**
-Состояние продукта: **готово нейтральное persistent-ядро операций и bounded in-process execution**
+Текущая фаза: **Phase 3 завершена; следующая — Phase 4 File intake, storage and delivery**
+Состояние продукта: **готова запускаемая Telegram shell поверх persistent operation platform**
 
 ## 1. Правила этого документа
 
@@ -27,7 +27,7 @@
 | 0. Product baseline | DONE | 10/10 | — |
 | 1. Engineering foundation | IN PROGRESS | 11/12 | Branch protection требует GitHub Pro либо публичный репозиторий |
 | 2. Core operation platform | DONE | 11/11 | — |
-| 3. Telegram shell | NOT STARTED | 0/9 | Core contracts |
+| 3. Telegram shell | DONE | 9/9 | — |
 | 4. File intake/delivery | NOT STARTED | 0/10 | Artifact/workspace contracts |
 | 5. Video/Audio MVP | NOT STARTED | 0/12 | File platform |
 | 6. Durable execution | NOT STARTED | 0/8 | MVP measurements |
@@ -83,27 +83,40 @@
 
 Evidence завершения Phase 2: 265 тестов, 100% line/branch coverage `diva.core` и `diva.application`, общий fake/SQLite repository contract suite, migration/restart integration tests, architecture tests, Ruff и strict mypy.
 
-## 6. Ближайший milestone
+## 6. Phase 3 checklist
 
-**Milestone M3 — Telegram shell**
+- [x] Выполнен dependency spike `aiogram 3.31.0` на Python 3.13.15 локально и Python 3.13.5 на Raspberry Pi ARM64 во временном virtualenv. Evidence: `pyproject.toml`, `uv.lock`, ADR-0003.
+- [x] Реализованы composition root и lifecycle long polling с гарантированным закрытием HTTP session. Evidence: `src/diva/bootstrap.py`, `interfaces/telegram/app.py`.
+- [x] Реализованы тонкие handlers `/start`, `/help`, `/status`, `/cancel` через typed application protocol. Evidence: `interfaces/telegram/common_router.py`.
+- [x] Добавлены correlation, user context и safe error boundary middleware. Evidence: `interfaces/telegram/middleware.py`.
+- [x] `/start` использует persistent Session repository с ключом user+chat; разные чаты одного пользователя и restart покрыты тестами.
+- [x] Реализован callback codec с 22-символьным operation token, строгим decode и лимитом Telegram 64 bytes.
+- [x] Реализован router registry с runtime feature flag `DIVA_TELEGRAM_COMMON_ENABLED`.
+- [x] Добавлены русские presenters для всех operation statuses, cancel outcomes и каждого публичного error code.
+- [x] Защищены повторные и устаревшие cancel callbacks через ownership и terminal-state checks; handlers, middleware, callback, lifecycle, DB restart и composition root покрыты тестами.
+
+Evidence завершения Phase 3: 318 тестов, 97.73% общей line/branch coverage, 100% `diva.core` и `diva.application`, Ruff, strict mypy, sdist/wheel build; Telegram `getMe` подтвердил локально настроенного `@idivaibot` без раскрытия токена. SQL-миграции проверены внутри wheel.
+
+## 7. Ближайший milestone
+
+**Milestone M4 — File intake, storage and delivery**
 
 Результат:
 
-- composition root запускает и останавливает Telegram application;
-- `/start`, `/help`, `/status` и `/cancel` остаются тонкими adapters;
-- session state хранится в уже готовом repository;
-- callback codec защищён от повторных и устаревших событий;
-- публичные ошибки преобразуются в безопасные пользовательские сообщения.
+- единый безопасный путь приёма Telegram и HTTP-файлов;
+- workspace и artifact store централизуют файловое состояние;
+- delivery поддерживает Telegram и fallback на временную ссылку;
+- TTL cleanup не оставляет потерянных рабочих каталогов.
 
 Следующие действия:
 
-1. Выполнить dependency spike Telegram framework на Python 3.13 и Raspberry Pi ARM64.
-2. Создать composition root и lifecycle без бизнес-логики в handlers.
-3. Реализовать команды `/start`, `/help`, `/status`, `/cancel` через application services.
-4. Добавить middleware, callback codec, presenters и router registry.
+1. Создать storage, workspace и delivery ports с contract tests.
+2. Реализовать streaming intake с MIME/magic, size, timeout и redirect limits.
+3. Реализовать filesystem artifact store, checksum, TTL и cleanup service.
+4. Подключить Telegram upload/delivery adapters и локальный HTTP integration test.
 5. Включить branch protection для `main` после GitHub Pro либо осознанного перевода репозитория в public.
 
-## 7. Активные решения
+## 8. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -112,11 +125,12 @@ Evidence завершения Phase 2: 265 тестов, 100% line/branch covera
 | Video/Audio перед Documents/Images | принято | Roadmap |
 | AI provider abstraction | принято | Architecture |
 | SQLite на старте | принято | `docs/adr/0002-sqlite-and-migrations.md` |
+| Telegram framework | aiogram 3.31.0 | `docs/adr/0003-aiogram-telegram-adapter.md` |
 | Production Python | Python 3.13 | `.python-version`, целевой Raspberry Pi 3.13.5 |
 | Durable queue technology | отложено до измерения | Phase 6 ADR |
 | Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
 
-## 8. Риски текущей фазы
+## 9. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -127,8 +141,9 @@ Evidence завершения Phase 2: 265 тестов, 100% line/branch covera
 | Требование «всё покрыто» превращается в формальные тесты | branch + behavior + mutation/evaluation, а не только процент строк |
 | Контракты ядра начинают отражать детали SQLite | сначала application ports и общий contract suite, затем adapter |
 | Повторный запрос создаёт дубликат operation | уникальный idempotency key и одинаковые contract tests для fake/SQLite |
+| Недоверенный файл исчерпывает RAM или диск | streaming hard limits, magic validation, disk watermark и cleanup во всех исходах |
 
-## 9. Журнал обновлений
+## 10. Журнал обновлений
 
 ### 2026-09-23
 
@@ -146,3 +161,7 @@ Evidence завершения Phase 2: 265 тестов, 100% line/branch covera
 - Добавлены Session и Job domain contracts, repositories для sessions/jobs/artifacts и schema migration 0002.
 - Реализован ограниченный in-process executor с resource-class concurrency и безопасной классификацией ошибок.
 - Phase 2 завершена: полный repository contract suite и restart восстановления всех metadata проходят.
+- Зафиксирован и проверен `aiogram 3.31.0` локально и на Raspberry Pi ARM64; принят ADR-0003.
+- Реализованы Telegram composition root/lifecycle, `/start`, `/help`, `/status`, `/cancel`, middleware, presenters, callback codec и feature-flagged router registry.
+- Токен остаётся только в локальном `.env`; Telegram `getMe` подтвердил бота `@idivaibot` без публикации секрета.
+- Phase 3 завершена: 318 тестов, 97.73% общей coverage, полный quality gate и wheel со встроенными SQL-миграциями проходят.

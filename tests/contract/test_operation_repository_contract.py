@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from diva.application.ports.repositories import OperationEventRepository, OperationRepository
-from diva.core.errors import ConflictError, NotFoundError
+from diva.core.errors import ConflictError, NotFoundError, ValidationError
 from diva.core.events import OperationEvent
 from diva.core.identifiers import EventId, OperationId, UserId
 from diva.core.operations import Operation, OperationStatus
@@ -64,6 +64,27 @@ class MemoryOperationRepository:
             (operation for operation in self._storage.values() if not operation.status.is_terminal),
             key=lambda operation: (operation.created_at, str(operation.id)),
         )
+
+    def list_for_owner(
+        self,
+        owner_user_id: UserId,
+        *,
+        limit: int,
+        unfinished_only: bool = False,
+    ) -> list[Operation]:
+        if limit <= 0:
+            raise ValidationError("operation list limit must be positive")
+        matching = (
+            operation
+            for operation in self._storage.values()
+            if operation.owner_user_id == owner_user_id
+            and (not unfinished_only or not operation.status.is_terminal)
+        )
+        return sorted(
+            matching,
+            key=lambda operation: (operation.created_at, str(operation.id)),
+            reverse=True,
+        )[:limit]
 
 
 class MemoryEventRepository:
@@ -161,6 +182,37 @@ def event(suffix: int, operation_id: OperationId, *, offset: int = 0) -> Operati
 def test_get_missing_operation(repositories: RepositoryBundle) -> None:
     assert repositories.operations.get(operation(1).id) is None
     assert repositories.operations.get_by_idempotency_key("missing") is None
+
+
+def test_list_for_owner_is_newest_first_filtered_and_bounded(
+    repositories: RepositoryBundle,
+) -> None:
+    older = operation(1, created_at=NOW)
+    terminal = operation(
+        2,
+        status=OperationStatus.SUCCEEDED,
+        created_at=NOW + timedelta(minutes=1),
+    )
+    newest = operation(3, created_at=NOW + timedelta(minutes=2))
+    other_owner = Operation.create(
+        operation_id=OperationId(UUID("00000000-0000-4000-8000-000000000004")),
+        owner_user_id=UserId(7),
+        capability_id="video.trim",
+        idempotency_key="other-owner",
+        now=NOW + timedelta(minutes=3),
+    )
+    for item in (older, terminal, newest, other_owner):
+        repositories.operations.get_or_add(item)
+
+    assert repositories.operations.list_for_owner(UserId(42), limit=2) == [newest, terminal]
+    assert repositories.operations.list_for_owner(UserId(42), limit=2, unfinished_only=True) == [
+        newest,
+        older,
+    ]
+    assert repositories.operations.list_for_owner(UserId(999), limit=1) == []
+
+    with pytest.raises(ValidationError, match="limit"):
+        repositories.operations.list_for_owner(UserId(42), limit=0)
 
 
 def test_get_or_add_is_idempotent_by_external_key(repositories: RepositoryBundle) -> None:

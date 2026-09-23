@@ -29,6 +29,14 @@ class OperationRepository(Protocol):
 
     def list_unfinished(self) -> Sequence[Operation]: ...
 
+    def list_for_owner(
+        self,
+        owner_user_id: UserId,
+        *,
+        limit: int,
+        unfinished_only: bool = False,
+    ) -> Sequence[Operation]: ...
+
 
 class OperationEventRepository(Protocol):
     """Append-only storage for structured operation audit events."""

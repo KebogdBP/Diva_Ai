@@ -27,6 +27,7 @@ class Settings:
     data_dir: Path
     log_level: LogLevel
     telegram_bot_token: str | None
+    telegram_common_enabled: bool = True
 
     def __repr__(self) -> str:
         token_state = "configured" if self.telegram_bot_token else "not configured"
@@ -35,9 +36,22 @@ class Settings:
             f"environment={self.environment!r}, "
             f"data_dir={self.data_dir!r}, "
             f"log_level={self.log_level!r}, "
-            f"telegram_bot_token=<{token_state}>"
+            f"telegram_bot_token=<{token_state}>, "
+            f"telegram_common_enabled={self.telegram_common_enabled!r}"
             ")"
         )
+
+
+def _parse_boolean(source: Mapping[str, str], key: str, *, default: bool) -> bool:
+    raw = source.get(key)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigurationError(f"{key} must be a boolean")
 
 
 def load_settings(
@@ -70,4 +84,9 @@ def load_settings(
         data_dir=Path(raw_data_dir),
         log_level=cast(LogLevel, raw_log_level),
         telegram_bot_token=raw_token or None,
+        telegram_common_enabled=_parse_boolean(
+            source,
+            "DIVA_TELEGRAM_COMMON_ENABLED",
+            default=True,
+        ),
     )

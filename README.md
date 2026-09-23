@@ -20,6 +20,8 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/product/capability-catalog.md`](docs/product/capability-catalog.md);
 - [`docs/product/metrics-and-limits.md`](docs/product/metrics-and-limits.md);
 - [`docs/adr/0001-modular-monolith.md`](docs/adr/0001-modular-monolith.md).
+- [`docs/adr/0002-sqlite-and-migrations.md`](docs/adr/0002-sqlite-and-migrations.md).
+- [`docs/adr/0003-aiogram-telegram-adapter.md`](docs/adr/0003-aiogram-telegram-adapter.md).
 
 ## Границы проекта
 
@@ -37,5 +39,17 @@ uv sync --all-groups
 uv run ./scripts/check.sh
 uv run python -m diva --check-config
 ```
+
+Локальный Telegram-процесс запускается с секретами из `.env`, который исключён из Git:
+
+```bash
+set -a
+. ./.env
+set +a
+uv run diva --run-telegram
+```
+
+Команды текущей оболочки: `/start`, `/help`, `/status`, `/cancel`. Запуск выполняет
+миграции SQLite до начала long polling и всегда закрывает HTTP-сессию бота при остановке.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
