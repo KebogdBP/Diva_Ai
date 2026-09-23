@@ -55,6 +55,11 @@ class JobId(_UuidIdentifier):
     """Globally unique execution job identifier."""
 
 
+@dataclass(frozen=True, slots=True)
+class EventId(_UuidIdentifier):
+    """Globally unique immutable audit event identifier."""
+
+
 @dataclass(frozen=True, slots=True, order=True)
 class UserId:
     """Stable internal representation of a Telegram-compatible user ID."""
