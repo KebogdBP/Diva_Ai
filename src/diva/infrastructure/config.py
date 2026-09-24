@@ -52,6 +52,7 @@ class Settings:
     gemini_language_model: str = "gemini-3.8-flash"
     groq_language_model: str = "openai/gpt-oss-20b"
     cloudflare_language_model: str = "@cf/openai/gpt-oss-20b"
+    cloudflare_image_model: str = "@cf/black-forest-labs/flux-1-schnell"
     transcription_enabled: bool = False
     transcription_model: str = "whisper-1"
     knowledge_enabled: bool = False
@@ -240,6 +241,9 @@ def load_settings(
     cloudflare_language_model = source.get(
         "DIVA_CLOUDFLARE_LANGUAGE_MODEL", "@cf/openai/gpt-oss-20b"
     ).strip()
+    cloudflare_image_model = source.get(
+        "DIVA_CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
+    ).strip()
     transcription_enabled = _parse_boolean(
         source,
         "DIVA_TRANSCRIPTION_ENABLED",
@@ -316,9 +320,11 @@ def load_settings(
         raise ConfigurationError(
             "Gemini, Groq, Cloudflare or OpenAI credentials are required for language AI"
         )
-    if image_ai_enabled and not (raw_replicate_api_token or raw_openai_api_key):
+    if image_ai_enabled and not (
+        raw_cloudflare_api_token or raw_replicate_api_token or raw_openai_api_key
+    ):
         raise ConfigurationError(
-            "REPLICATE_API_TOKEN or OPENAI_API_KEY is required when image AI is enabled"
+            "Cloudflare, Replicate or OpenAI credentials are required when image AI is enabled"
         )
     if bool(raw_cloudflare_api_token) != bool(raw_cloudflare_account_id):
         raise ConfigurationError(
@@ -340,6 +346,7 @@ def load_settings(
         ("DIVA_GEMINI_LANGUAGE_MODEL", gemini_language_model),
         ("DIVA_GROQ_LANGUAGE_MODEL", groq_language_model),
         ("DIVA_CLOUDFLARE_LANGUAGE_MODEL", cloudflare_language_model),
+        ("DIVA_CLOUDFLARE_IMAGE_MODEL", cloudflare_image_model),
         ("DIVA_REPLICATE_GENERATION_MODEL", replicate_generation_model),
         ("DIVA_REPLICATE_EDIT_MODEL", replicate_edit_model),
     ):
@@ -400,6 +407,7 @@ def load_settings(
         gemini_language_model=gemini_language_model,
         groq_language_model=groq_language_model,
         cloudflare_language_model=cloudflare_language_model,
+        cloudflare_image_model=cloudflare_image_model,
         transcription_enabled=transcription_enabled,
         transcription_model=transcription_model,
         knowledge_enabled=knowledge_enabled,

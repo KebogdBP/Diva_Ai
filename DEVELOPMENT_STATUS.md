@@ -245,6 +245,11 @@ OCR/document/image AI. После транскрипции доступны кн
 Тестовый режим без billing не требует entitlement. Production credentials остаются только во
 внешнем `.env`; секреты не записываются в Git.
 
+Server smoke 2026-09-25: Gemini, Groq и Cloudflare structured output отвечают валидным JSON;
+Groq Whisper вернул timestamped transcript; Cloudflare FLUX вернул JPEG; Replicate authentication
+валидна, но predictions заблокированы внешним `402 Insufficient credit`. Video 480p с FFmpeg trim
+и MP3 128 kbps прошли реальные YouTube download smokes через selective proxy.
+
 ## 16. Phase 13 checklist
 
 - [x] Определены измеримые 50 ms p95 thresholds для SQLite enqueue/claim/settle.

@@ -297,7 +297,7 @@ def test_enabled_document_ai_requires_language_provider() -> None:
 
 
 def test_enabled_image_ai_requires_image_provider() -> None:
-    with pytest.raises(ConfigurationError, match="REPLICATE_API_TOKEN"):
+    with pytest.raises(ConfigurationError, match="Cloudflare, Replicate or OpenAI"):
         load_settings({"DIVA_ADVANCED_IMAGE_AI_ENABLED": "true"})
     configured = load_settings(
         {"DIVA_ADVANCED_IMAGE_AI_ENABLED": "true", "REPLICATE_API_TOKEN": "secret"}

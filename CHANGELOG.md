@@ -9,7 +9,7 @@ All notable changes to Diva_Ai are documented here.
 - Кнопочный AI flow для OCR, анализа документов, обработки изображений и действий над готовым
   транскриптом без ручного ввода artifact/transcript ID.
 - Multi-provider routing: Gemini, Groq, Cloudflare Workers AI и OpenAI для structured language
-  tasks; Groq Whisper для транскрибации; Replicate/OpenAI для image AI.
+  tasks; Groq Whisper для транскрибации; Cloudflare FLUX/Replicate/OpenAI для image AI.
 - Выбор качества 480p/720p/1080p, полный файл или временной фрагмент для video URL downloads и
   обязательный выбор 128/192/320 kbps для MP3.
 

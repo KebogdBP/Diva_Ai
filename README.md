@@ -141,10 +141,13 @@ Phase 12 добавляет команды `/ocr`, `/docunderstand`, `/doccompar
 Poppler и Tesseract; document/image AI проходит versioned provider router с fallback только при
 временной недоступности. Все группы выключены по умолчанию (`DIVA_OCR_ENABLED`,
 `DIVA_ADVANCED_DOCUMENT_AI_ENABLED`, `DIVA_ADVANCED_IMAGE_AI_ENABLED`), а внешние группы требуют
-языковой provider (Gemini/Groq/Cloudflare/OpenAI) или image provider (Replicate/OpenAI).
+языковой provider (Gemini/Groq/Cloudflare/OpenAI) или image provider
+(Cloudflare FLUX/Replicate/OpenAI).
 При выключенном billing тестовый режим не требует Pro entitlement. После загрузки подходящего
 изображения или документа AI-действия доступны кнопками; `/aigenerate <описание>` создаёт новое
-изображение. Фактические integer usage/cost rows сохраняются по operation и видны через `/status`.
+изображение. Генерация сначала использует Cloudflare FLUX, а Replicate/OpenAI остаются маршрутами
+для image edits и fallback. Фактические integer usage/cost rows сохраняются по operation и видны
+через `/status`.
 Evaluation budgets и thresholds описаны в
 [`docs/product/advanced-ai-evaluation.md`](docs/product/advanced-ai-evaluation.md) и ADR-0012.
 

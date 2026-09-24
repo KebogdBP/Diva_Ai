@@ -54,6 +54,7 @@ from diva.infrastructure.documents.local import LocalDocumentProcessor
 from diva.infrastructure.images.pillow import PillowImageProcessor
 from diva.infrastructure.intake.telegram import TelegramContentSource
 from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
+from diva.infrastructure.intelligence.cloudflare_images import CloudflareImageProvider
 from diva.infrastructure.intelligence.local_ocr import LocalOCRProvider
 from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
 from diva.infrastructure.intelligence.openai_chat import (
@@ -735,6 +736,21 @@ def build_telegram_application(
         image_intelligence: ImageAIService | None = None
         if settings.advanced_image_ai_enabled:
             image_routes: list[ImageProviderRoute] = []
+            if (
+                settings.cloudflare_api_token is not None
+                and settings.cloudflare_account_id is not None
+            ):
+                image_routes.append(
+                    ImageProviderRoute(
+                        "cloudflare-flux-v1",
+                        CloudflareImageProvider(
+                            settings.cloudflare_api_token,
+                            settings.cloudflare_account_id,
+                            model=settings.cloudflare_image_model,
+                        ),
+                        frozenset({ImageAITask.GENERATE}),
+                    )
+                )
             if settings.replicate_api_token is not None:
                 image_routes.append(
                     ImageProviderRoute(
