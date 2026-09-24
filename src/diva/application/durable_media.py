@@ -12,6 +12,7 @@ from diva.application.media_actions import (
     MediaActionHandler,
     MediaActionResult,
     MediaDownloadHandler,
+    MultiMediaActionHandler,
     supported_media_actions,
 )
 from diva.application.media_workflow import MediaSourceFactory, MediaWorkflow
@@ -46,6 +47,7 @@ class DurableMediaService:
         policy: IntakePolicy,
         clock: Clock,
         uuid_factory: UuidFactory,
+        multi_action_handlers: Mapping[MediaAction, MultiMediaActionHandler] | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._jobs = jobs
@@ -56,6 +58,7 @@ class DurableMediaService:
         self._policy = policy
         self._clock = clock
         self._uuid_factory = uuid_factory
+        self._multi_action_handlers = dict(multi_action_handlers or {})
 
     def available_actions(self, artifact: Artifact) -> tuple[MediaAction, ...]:
         return tuple(
@@ -120,6 +123,36 @@ class DurableMediaService:
             },
         )
 
+    async def enqueue_multi_action(
+        self,
+        action: MediaAction,
+        artifact_ids: tuple[ArtifactId, ...],
+        *,
+        owner_user_id: UserId,
+        chat_id: int,
+        idempotency_key: str,
+    ) -> MediaActionResult:
+        if not artifact_ids:
+            raise ValidationError("multi-artifact action requires inputs")
+        for artifact_id in artifact_ids:
+            self._artifact(artifact_id, owner_user_id)
+        if action not in self._multi_action_handlers:
+            raise CapabilityDisabledError("multi-artifact action is disabled")
+        return self._enqueue(
+            MEDIA_ACTION_CAPABILITIES[action],
+            owner_user_id,
+            chat_id,
+            idempotency_key,
+            {
+                "handler": "media",
+                "kind": "multi_action",
+                "action": action.value,
+                "artifact_ids": ",".join(str(item) for item in artifact_ids),
+                "owner_user_id": str(owner_user_id),
+                "chat_id": str(chat_id),
+            },
+        )
+
     async def handle(self, job: Job) -> None:
         try:
             owner_user_id = UserId(int(job.payload["owner_user_id"]))
@@ -130,6 +163,8 @@ class DurableMediaService:
 
         if kind == "action":
             source_factory = self._action_source(job, owner_user_id)
+        elif kind == "multi_action":
+            source_factory = self._multi_action_source(job, owner_user_id)
         elif kind == "download":
             source_factory = self._download_source(job)
         else:
@@ -220,6 +255,24 @@ class DurableMediaService:
 
         return source
 
+    def _multi_action_source(self, job: Job, owner_user_id: UserId) -> MediaSourceFactory:
+        try:
+            action = MediaAction(job.payload["action"])
+            artifact_ids = tuple(
+                ArtifactId.parse(value) for value in job.payload["artifact_ids"].split(",")
+            )
+            handler = self._multi_action_handlers[action]
+        except (KeyError, ValueError) as error:
+            raise ValidationError("durable multi-artifact payload is invalid") from error
+        if not artifact_ids:
+            raise ValidationError("durable multi-artifact payload is invalid")
+        artifacts = tuple(self._artifact(item, owner_user_id) for item in artifact_ids)
+
+        async def source(progress: ProgressCallback) -> ContentSource:
+            return await handler(artifacts, progress)
+
+        return source
+
 
 class QueuedMediaActions:
     def __init__(self, service: DurableMediaService) -> None:
@@ -241,6 +294,24 @@ class QueuedMediaActions:
         return await self._service.enqueue_action(
             action,
             artifact_id,
+            owner_user_id=owner_user_id,
+            chat_id=chat_id,
+            idempotency_key=idempotency_key,
+        )
+
+    async def execute_many(
+        self,
+        action: MediaAction,
+        artifact_ids: tuple[ArtifactId, ...],
+        *,
+        owner_user_id: UserId,
+        chat_id: int,
+        idempotency_key: str,
+        progress: ProgressCallback | None = None,
+    ) -> MediaActionResult:
+        return await self._service.enqueue_multi_action(
+            action,
+            artifact_ids,
             owner_user_id=owner_user_id,
             chat_id=chat_id,
             idempotency_key=idempotency_key,

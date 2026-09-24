@@ -28,6 +28,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0007-transcription-provider-and-exports.md`](docs/adr/0007-transcription-provider-and-exports.md).
 - [`docs/adr/0008-grounded-knowledge-and-responses-api.md`](docs/adr/0008-grounded-knowledge-and-responses-api.md).
 - [`docs/adr/0009-bounded-pillow-image-module.md`](docs/adr/0009-bounded-pillow-image-module.md).
+- [`docs/adr/0010-bounded-local-document-toolchain.md`](docs/adr/0010-bounded-local-document-toolchain.md).
 
 ## Границы проекта
 
@@ -96,6 +97,13 @@ Phase 9 добавляет независимый модуль Images и ком�
 работает за application port; decoded pixels, dimensions и output bytes ограничены. EXIF orientation
 нормализуется, alpha сохраняется в PNG/WebP и компонуется на белом при JPEG, а animated images в
 базовом модуле доступны только для inspect. Подробности — ADR-0009.
+
+Phase 10 добавляет `/document` и durable-операции PDF: split, extract, remove, reverse reorder,
+страницы в PNG и визуальную подпись. DOCX/TXT преобразуются в PDF; изображения — кнопкой `В PDF`.
+Для нескольких файлов доступны `/pdfmerge <artifact_id> <artifact_id> ...` и
+`/imagespdf <artifact_id> ...`. pypdf, Poppler, LibreOffice, ReportLab и Pillow скрыты за
+`DocumentProcessor`; page/input/output limits и проверки corrupt/encrypted/empty input обязательны.
+Архитектура и visual QA описаны в ADR-0010.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

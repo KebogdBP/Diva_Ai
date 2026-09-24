@@ -27,6 +27,7 @@ def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: 
     assert [router.name for router in application.dispatcher.sub_routers] == [
         "audio",
         "common",
+        "document",
         "file_intake",
         "image",
         "video",
@@ -46,6 +47,7 @@ def test_composition_root_supports_feature_flag(tmp_path: Path) -> None:
         video_enabled=False,
         audio_enabled=False,
         image_enabled=False,
+        document_enabled=False,
     )
     application = build_telegram_application(disabled, migrations_dir=MIGRATIONS_DIR)
 

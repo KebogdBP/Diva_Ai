@@ -8,7 +8,12 @@ from uuid import UUID
 import pytest
 
 from diva.application.file_intake import IntakePolicy
-from diva.application.media_actions import MediaAction, MediaActionService, MediaDownloadService
+from diva.application.media_actions import (
+    MediaAction,
+    MediaActionService,
+    MediaDownloadService,
+    supported_media_actions,
+)
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.errors import CapabilityDisabledError, NotFoundError, UnsupportedInputError
 from diva.core.identifiers import ArtifactId, OperationId, UserId
@@ -116,6 +121,9 @@ def test_available_actions_follow_kind_and_enabled_handlers() -> None:
     )
     assert actions.available_actions(artifact(ArtifactKind.AUDIO)) == (MediaAction.AUDIO_CONVERT,)
     assert actions.available_actions(artifact(ArtifactKind.IMAGE)) == (MediaAction.IMAGE_RESIZE,)
+    assert MediaAction.DOCUMENT_INSPECT in supported_media_actions(artifact(ArtifactKind.DOCUMENT))
+    assert actions.available_actions(artifact(ArtifactKind.TEXT)) == ()
+    assert supported_media_actions(artifact(ArtifactKind.BINARY)) == ()
 
 
 def test_execute_resolves_owned_artifact_and_runs_workflow() -> None:

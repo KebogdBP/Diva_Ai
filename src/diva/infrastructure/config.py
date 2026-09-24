@@ -44,6 +44,10 @@ class Settings:
     image_enabled: bool = True
     image_max_pixels: int = 40_000_000
     image_max_output_bytes: int = 100 * 1024 * 1024
+    document_enabled: bool = True
+    document_max_pages: int = 500
+    document_max_inputs: int = 20
+    document_max_output_bytes: int = 200 * 1024 * 1024
     telegram_upload_max_bytes: int = 100 * 1024 * 1024
     http_download_max_bytes: int = 500 * 1024 * 1024
     minimum_free_disk_bytes: int = 5 * 1024 * 1024 * 1024
@@ -74,6 +78,10 @@ class Settings:
             f"image_enabled={self.image_enabled!r}, "
             f"image_max_pixels={self.image_max_pixels!r}, "
             f"image_max_output_bytes={self.image_max_output_bytes!r}, "
+            f"document_enabled={self.document_enabled!r}, "
+            f"document_max_pages={self.document_max_pages!r}, "
+            f"document_max_inputs={self.document_max_inputs!r}, "
+            f"document_max_output_bytes={self.document_max_output_bytes!r}, "
             f"telegram_upload_max_bytes={self.telegram_upload_max_bytes!r}, "
             f"http_download_max_bytes={self.http_download_max_bytes!r}, "
             f"minimum_free_disk_bytes={self.minimum_free_disk_bytes!r}"
@@ -216,6 +224,22 @@ def load_settings(
             source,
             "DIVA_IMAGE_MAX_OUTPUT_BYTES",
             default=100 * 1024 * 1024,
+        ),
+        document_enabled=_parse_boolean(source, "DIVA_DOCUMENT_ENABLED", default=True),
+        document_max_pages=_parse_positive_integer(
+            source,
+            "DIVA_DOCUMENT_MAX_PAGES",
+            default=500,
+        ),
+        document_max_inputs=_parse_positive_integer(
+            source,
+            "DIVA_DOCUMENT_MAX_INPUTS",
+            default=20,
+        ),
+        document_max_output_bytes=_parse_positive_integer(
+            source,
+            "DIVA_DOCUMENT_MAX_OUTPUT_BYTES",
+            default=200 * 1024 * 1024,
         ),
         telegram_upload_max_bytes=_parse_positive_integer(
             source,

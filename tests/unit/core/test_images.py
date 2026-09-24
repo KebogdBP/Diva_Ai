@@ -4,6 +4,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from diva.application.ports.images import ImageTransform, ImageTransformKind
 from diva.core.errors import ValidationError
 from diva.core.images import CropBox, ImageFormat, ImageInfo
 
@@ -67,3 +68,18 @@ def test_image_info_rejects_invalid_metadata(kwargs: dict[str, object]) -> None:
     }
     with pytest.raises(ValidationError):
         ImageInfo(**values)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_width": 0},
+        {"max_height": 0},
+        {"quality": 0},
+        {"quality": 96},
+        {"rotation_degrees": 45},
+    ],
+)
+def test_image_transform_rejects_invalid_bounds(kwargs: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        ImageTransform(ImageTransformKind.RESIZE, **kwargs)  # type: ignore[arg-type]

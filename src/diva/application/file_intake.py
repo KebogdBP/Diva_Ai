@@ -168,6 +168,9 @@ class FileIntakeService:
         normalized_declared = {
             "audio/x-wav": "audio/wav",
             "image/jpg": "image/jpeg",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (
+                "application/zip"
+            ),
         }.get(normalized_declared, normalized_declared)
         if normalized_declared == "application/octet-stream":
             return

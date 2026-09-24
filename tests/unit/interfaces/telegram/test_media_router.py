@@ -21,6 +21,7 @@ from diva.interfaces.telegram.media_router import (
     build_media_router,
     handle_media_callback,
     handle_media_download,
+    handle_multi_media_action,
     media_actions_keyboard,
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
@@ -28,7 +29,13 @@ from diva.interfaces.telegram.presenters import RussianPresenter
 
 class Shell:
     async def enabled_capabilities(self):
-        return ("video.trim", "audio.convert", "video.gif", "image.resize")
+        return (
+            "video.trim",
+            "audio.convert",
+            "video.gif",
+            "image.resize",
+            "document.inspect",
+        )
 
 
 class Actions:
@@ -40,6 +47,10 @@ class Actions:
 
     async def execute(self, action, artifact_id, **kwargs):
         self.calls.append((action, artifact_id, kwargs))
+        return MediaActionResult(OperationId(UUID("00000000-0000-4000-8000-000000000002")), False)
+
+    async def execute_many(self, action, artifact_ids, **kwargs):
+        self.calls.append((action, artifact_ids, kwargs))
         return MediaActionResult(OperationId(UUID("00000000-0000-4000-8000-000000000002")), False)
 
 
@@ -89,6 +100,7 @@ def artifact() -> Artifact:
         ("video", "Видео", "обрезка"),
         ("audio", "Аудио", "конвертация"),
         ("image", "Изображения", "изменение размера"),
+        ("document", "Документы", "анализ"),
     ],
 )
 def test_media_router_exposes_only_its_enabled_menu(module: str, title: str, expected: str) -> None:
@@ -101,7 +113,7 @@ def test_media_router_exposes_only_its_enabled_menu(module: str, title: str, exp
     assert expected in rendered
     assert router.name == module
     assert len(router.callback_query.handlers) == 1
-    assert len(router.message.handlers) == (1 if module == "image" else 2)
+    assert len(router.message.handlers) == 2
 
 
 def test_media_router_rejects_unknown_module() -> None:
@@ -176,6 +188,52 @@ def test_media_download_command_runs_typed_download() -> None:
     assert downloads.calls[0][0:2] == ("video", "https://example.com/watch?v=1")
     assert downloads.calls[0][2]["idempotency_key"] == "telegram:100:77:video.download"
     message.answer.assert_awaited_once()
+
+
+def test_multi_document_command_parses_artifacts_and_enqueues() -> None:
+    actions = Actions()
+    first = ArtifactId(UUID("20000000-0000-4000-8000-000000000001"))
+    second = ArtifactId(UUID("20000000-0000-4000-8000-000000000002"))
+    message = SimpleNamespace(
+        text=f"/pdfmerge {first} {second}",
+        message_id=77,
+        answer=AsyncMock(),
+    )
+
+    asyncio.run(
+        handle_multi_media_action(
+            message,
+            actions,
+            MediaAction.PDF_MERGE,
+            UserId(42),
+            ChatId(100),
+        )
+    )
+
+    assert actions.calls[0][0:2] == (MediaAction.PDF_MERGE, (first, second))
+    assert actions.calls[0][2]["idempotency_key"].endswith(":mg")
+    message.answer.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("action", "text"),
+    [
+        (MediaAction.PDF_MERGE, "/pdfmerge only-one"),
+        (MediaAction.IMAGE_TO_PDF, "/imagespdf"),
+        (MediaAction.IMAGE_TO_PDF, "/imagespdf invalid"),
+    ],
+)
+def test_multi_document_command_rejects_invalid_input(action: MediaAction, text: str) -> None:
+    with pytest.raises(ValidationError):
+        asyncio.run(
+            handle_multi_media_action(
+                SimpleNamespace(text=text),  # type: ignore[arg-type]
+                Actions(),
+                action,
+                UserId(42),
+                ChatId(100),
+            )
+        )
 
 
 @pytest.mark.parametrize("text", [None, "/adownload", "/adownload   "])

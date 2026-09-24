@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 10 Documents — IN PROGRESS**
-Состояние продукта: **Phase 9 завершена локально; live AI evaluation Phase 7/8 ожидает API key**
+Текущая фаза: **Phase 11 Billing and plans — IN PROGRESS**
+Состояние продукта: **Phase 10 завершена локально; live AI evaluation Phase 7/8 ожидает API key**
 
 ## 1. Правила этого документа
 
@@ -34,7 +34,7 @@
 | 7. Transcription/exports | IN PROGRESS | 9/10 | Live provider evaluation требует API key |
 | 8. Summary/Q&A | IN PROGRESS | 8/9 | Live model evaluation требует API key |
 | 9. Images | DONE | 7/7 | — |
-| 10. Documents | NOT STARTED | 0/8 | Images contracts + platform |
+| 10. Documents | DONE | 8/8 | — |
 | 11. Billing | NOT STARTED | 0/8 | Measured usage/cost |
 | 12. Advanced AI | NOT STARTED | 0/6 | Billing + evaluations |
 | 13. Scale/operations | NOT STARTED | 0/8 | Measured bottleneck |
@@ -190,25 +190,43 @@ Evidence завершения Phase 9: Pillow 12.3.0 adapter, `src/diva/core/ima
 ADR-0009. Полный gate: 913 тестов, 95.21% общей line/branch
 coverage, Ruff, strict mypy и сборка sdist/wheel.
 
-## 13. Ближайший milestone
+## 13. Phase 10 checklist
 
-**Milestone M10 — Documents**
+- [x] Добавлены document domain values и независимый `DocumentProcessor` port.
+- [x] Реализованы PDF merge, split, extract, remove и reorder с one-based page semantics.
+- [x] Реализованы PDF → PNG ZIP и images → PDF без импорта Documents → Images.
+- [x] Реализованы DOCX/TXT → PDF через bounded LibreOffice и ReportLab.
+- [x] Реализована визуальная подпись PDF с сохранением структуры страниц.
+- [x] Добавлены input/page/output limits и corrupt/encrypted/empty/large negative tests.
+- [x] Операции подключены к Telegram и durable `documents_cpu`, включая multi-file commands.
+- [x] Structural tests, real bundled LibreOffice conversion и render/visual QA проходят.
+
+Evidence завершения Phase 10: `src/diva/core/documents.py`,
+`src/diva/application/ports/documents.py`, `src/diva/modules/documents`,
+`src/diva/infrastructure/documents`, ADR-0010. Контрольный DOCX → PDF через bundled
+LibreOffice: 1 страница, 28,570 bytes; повторный PNG-render визуально проверен без clipping/overlap.
+Полный gate Phase 10: 948 тестов, 95.12% общей line/branch coverage, Ruff, strict mypy и сборка
+sdist/wheel.
+
+## 14. Ближайший milestone
+
+**Milestone M11 — Billing and plans**
 
 Результат:
 
-- безопасные PDF merge/split/extract/remove/reorder;
-- PDF → images и images → PDF через application contracts;
-- DOCX/TXT → PDF и visual signature;
-- bounded subprocess и структурная/визуальная проверка результатов.
+- планы, entitlements и quota counters;
+- целочисленный credit ledger reservation/commit/release;
+- Telegram Stars adapter и идемпотентные callbacks;
+- reconciliation и безопасная support diagnostics.
 
 Следующие действия:
 
-1. Зафиксировать document contracts и PDF page-selection semantics.
-2. Реализовать bounded PDF adapter и межмодульные workflows только через ports.
-3. Добавить LibreOffice conversion за managed subprocess.
-4. Пройти structural, corrupt/encrypted/empty/large и visual fixture gates.
+1. Зафиксировать денежные/credit contracts без `float`.
+2. Добавить schema/repositories для plans, balances, reservations и payment events.
+3. Реализовать Telegram Stars boundary и callback idempotency.
+4. Проверить release-on-failure и reconciliation restart matrix.
 
-## 14. Активные решения
+## 15. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -225,8 +243,9 @@ coverage, Ruff, strict mypy и сборка sdist/wheel.
 | Транскрибация | OpenAI `whisper-1` как временный timestamp-capable adapter | `docs/adr/0007-transcription-provider-and-exports.md` |
 | Transcript knowledge | bounded retrieval + OpenAI Responses structured output | `docs/adr/0008-grounded-knowledge-and-responses-api.md` |
 | Images | bounded Pillow adapter за независимым port | `docs/adr/0009-bounded-pillow-image-module.md` |
+| Documents | bounded pypdf/Poppler/LibreOffice toolchain за port | `docs/adr/0010-bounded-local-document-toolchain.md` |
 
-## 15. Риски текущей фазы
+## 16. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -245,8 +264,9 @@ coverage, Ruff, strict mypy и сборка sdist/wheel.
 | Transcript содержит prompt injection | fragment JSON считается недоверенным; citations валидируются по переданному subset |
 | AI-ответ правдоподобен без основания | обязательные segment references либо явный not-found; regression dataset и live eval |
 | Image decompression bomb исчерпывает память | decoded pixel/dimension limits до load и output byte limit |
+| PDF/office parser зависает или раздувает output | page/input/output limits и managed subprocess timeout |
 
-## 16. Журнал обновлений
+## 17. Журнал обновлений
 
 ### 2026-09-23
 
@@ -295,3 +315,4 @@ coverage, Ruff, strict mypy и сборка sdist/wheel.
 - Начата Phase 8: четыре summary style, hierarchical merge, chapters, bounded retrieval, grounded Q&A и durable Telegram commands.
 - Принят ADR-0008; добавлен versioned RU/EN/mixed retrieval dataset с precision=1.0/recall=1.0 и prompt-injection case.
 - Phase 9 завершена: отдельный bounded Pillow image module, семь durable actions, golden/property tests и явные orientation/alpha/animation/ICC policies.
+- Phase 10 завершена: bounded PDF/office toolchain, multi-file durable commands, structural tests и повторный DOCX render/visual QA.

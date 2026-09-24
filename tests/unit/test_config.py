@@ -29,6 +29,10 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.image_enabled is True
     assert settings.image_max_pixels == 40_000_000
     assert settings.image_max_output_bytes == 100 * 1024 * 1024
+    assert settings.document_enabled is True
+    assert settings.document_max_pages == 500
+    assert settings.document_max_inputs == 20
+    assert settings.document_max_output_bytes == 200 * 1024 * 1024
     assert settings.telegram_upload_max_bytes == 100 * 1024 * 1024
     assert settings.http_download_max_bytes == 500 * 1024 * 1024
     assert settings.minimum_free_disk_bytes == 5 * 1024 * 1024 * 1024
@@ -56,6 +60,10 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_IMAGE_ENABLED": "no",
             "DIVA_IMAGE_MAX_PIXELS": "4000",
             "DIVA_IMAGE_MAX_OUTPUT_BYTES": "5000",
+            "DIVA_DOCUMENT_ENABLED": "off",
+            "DIVA_DOCUMENT_MAX_PAGES": "50",
+            "DIVA_DOCUMENT_MAX_INPUTS": "5",
+            "DIVA_DOCUMENT_MAX_OUTPUT_BYTES": "6000",
             "DIVA_TELEGRAM_UPLOAD_MAX_BYTES": "1000",
             "DIVA_HTTP_DOWNLOAD_MAX_BYTES": "2000",
             "DIVA_MINIMUM_FREE_DISK_BYTES": "3000",
@@ -81,6 +89,10 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.image_enabled is False
     assert settings.image_max_pixels == 4000
     assert settings.image_max_output_bytes == 5000
+    assert settings.document_enabled is False
+    assert settings.document_max_pages == 50
+    assert settings.document_max_inputs == 5
+    assert settings.document_max_output_bytes == 6000
     assert settings.telegram_upload_max_bytes == 1000
     assert settings.http_download_max_bytes == 2000
     assert settings.minimum_free_disk_bytes == 3000
@@ -98,6 +110,7 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_VIDEO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_AUDIO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_IMAGE_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_DOCUMENT_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TRANSCRIPTION_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_KNOWLEDGE_ENABLED", "sometimes", "must be a boolean"),
         ("TELEGRAM_API_BASE_URL", "localhost:8081", "absolute HTTP"),
@@ -114,6 +127,9 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
         ("DIVA_IMAGE_MAX_PIXELS", "0", "positive integer"),
         ("DIVA_IMAGE_MAX_OUTPUT_BYTES", "-1", "positive integer"),
+        ("DIVA_DOCUMENT_MAX_PAGES", "0", "positive integer"),
+        ("DIVA_DOCUMENT_MAX_INPUTS", "-1", "positive integer"),
+        ("DIVA_DOCUMENT_MAX_OUTPUT_BYTES", "invalid", "positive integer"),
     ],
 )
 def test_load_settings_rejects_invalid_values(key: str, value: str, message: str) -> None:

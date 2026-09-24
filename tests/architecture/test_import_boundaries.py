@@ -122,6 +122,15 @@ def test_video_and_audio_modules_do_not_import_each_other() -> None:
     assert violations == []
 
 
+def test_documents_module_does_not_import_images_module() -> None:
+    violations = [
+        str(path.relative_to(MODULES_ROOT))
+        for path in (MODULES_ROOT / "documents").rglob("*.py")
+        if "diva.modules.images" in path.read_text(encoding="utf-8")
+    ]
+    assert violations == []
+
+
 def test_intelligence_never_imports_infrastructure_interfaces_or_modules() -> None:
     violations: list[str] = []
     forbidden = ("diva.infrastructure", "diva.interfaces", "diva.modules")

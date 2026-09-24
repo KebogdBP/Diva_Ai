@@ -29,6 +29,7 @@ from diva.application.media_actions import (
     MediaAction,
     MediaActionHandler,
     MediaDownloadHandler,
+    MultiMediaActionHandler,
 )
 from diva.application.media_workflow import MediaWorkflow
 from diva.application.ports.files import ContentSource
@@ -36,6 +37,7 @@ from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShellService
 from diva.core.artifacts import Artifact
 from diva.core.capabilities import CapabilityRegistry, ResourceClass
+from diva.core.documents import PageSelection
 from diva.core.errors import ValidationError
 from diva.core.images import CropBox, ImageFormat
 from diva.core.media import MediaFormat, TimeRange
@@ -46,6 +48,7 @@ from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.infrastructure.delivery.disabled_links import DisabledTemporaryLinkProvider
 from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
+from diva.infrastructure.documents.local import LocalDocumentProcessor
 from diva.infrastructure.images.pillow import PillowImageProcessor
 from diva.infrastructure.intake.telegram import TelegramContentSource
 from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
@@ -81,6 +84,8 @@ from diva.modules.audio.service import (
     AudioService,
     AudioTrimCommand,
 )
+from diva.modules.documents.manifest import document_capabilities
+from diva.modules.documents.service import DocumentService
 from diva.modules.images.manifest import image_capabilities
 from diva.modules.images.service import (
     ImageCompressCommand,
@@ -140,6 +145,7 @@ def build_telegram_application(
         + transcript_capabilities(enabled=settings.transcription_enabled)
         + knowledge_capabilities(enabled=settings.knowledge_enabled)
         + image_capabilities(enabled=settings.image_enabled)
+        + document_capabilities(enabled=settings.document_enabled)
     )
     durable_jobs = DurableJobService(
         lambda: SQLiteUnitOfWork(factory),
@@ -210,6 +216,17 @@ def build_telegram_application(
         ),
         max_pixels=settings.image_max_pixels,
     )
+    document_service = DocumentService(
+        LocalDocumentProcessor(
+            store,
+            process_runner,
+            max_pages=settings.document_max_pages,
+            max_inputs=settings.document_max_inputs,
+            max_output_bytes=settings.document_max_output_bytes,
+        ),
+        max_pages=settings.document_max_pages,
+        max_inputs=settings.document_max_inputs,
+    )
     downloader = YtDlpAdapter(process_runner)
     video_service = VideoService(probe, processor, downloader)
     audio_service = AudioService(probe, processor, downloader)
@@ -248,6 +265,8 @@ def build_telegram_application(
         ttl=timedelta(hours=1),
         allowed_mime_types=frozenset(
             {
+                "application/pdf",
+                "application/zip",
                 "audio/flac",
                 "audio/mp4",
                 "audio/mpeg",
@@ -265,6 +284,7 @@ def build_telegram_application(
         ),
     )
     action_handlers: dict[MediaAction, MediaActionHandler] = {}
+    multi_action_handlers: dict[MediaAction, MultiMediaActionHandler] = {}
     download_handlers: dict[str, MediaDownloadHandler] = {}
 
     if settings.video_enabled:
@@ -420,6 +440,106 @@ def build_telegram_application(
             }
         )
 
+    if settings.document_enabled:
+
+        async def document_inspect(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.inspect_report(artifact)
+
+        async def pdf_split(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.split_pdf(artifact)
+
+        async def pdf_extract_first(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.extract_pages(artifact, PageSelection((1,)))
+
+        async def pdf_remove_last(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            info = await document_service.inspect(artifact)
+            if info.page_count is None:
+                raise ValidationError("PDF page count is unavailable")
+            return await document_service.remove_pages(
+                artifact,
+                PageSelection((info.page_count,)),
+            )
+
+        async def pdf_reorder_reverse(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            info = await document_service.inspect(artifact)
+            if info.page_count is None:
+                raise ValidationError("PDF page count is unavailable")
+            return await document_service.reorder_pages(
+                artifact,
+                PageSelection(tuple(range(info.page_count, 0, -1))),
+            )
+
+        async def pdf_to_images(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.pdf_to_images(artifact)
+
+        async def document_to_pdf(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.to_pdf(artifact)
+
+        async def pdf_sign(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.sign_pdf(artifact, "Diva_Ai verified")
+
+        async def image_to_pdf(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.images_to_pdf((artifact,))
+
+        async def images_to_pdf(
+            artifacts: tuple[Artifact, ...],
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.images_to_pdf(artifacts)
+
+        async def pdf_merge(
+            artifacts: tuple[Artifact, ...],
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.merge_pdf(artifacts)
+
+        action_handlers.update(
+            {
+                MediaAction.DOCUMENT_INSPECT: document_inspect,
+                MediaAction.PDF_SPLIT: pdf_split,
+                MediaAction.PDF_EXTRACT_FIRST: pdf_extract_first,
+                MediaAction.PDF_REMOVE_LAST: pdf_remove_last,
+                MediaAction.PDF_REORDER_REVERSE: pdf_reorder_reverse,
+                MediaAction.PDF_TO_IMAGES: pdf_to_images,
+                MediaAction.DOCUMENT_TO_PDF: document_to_pdf,
+                MediaAction.PDF_SIGN: pdf_sign,
+                MediaAction.IMAGE_TO_PDF: image_to_pdf,
+            }
+        )
+        multi_action_handlers.update(
+            {
+                MediaAction.IMAGE_TO_PDF: images_to_pdf,
+                MediaAction.PDF_MERGE: pdf_merge,
+            }
+        )
+
     durable_media = DurableMediaService(
         lambda: SQLiteUnitOfWork(factory),
         durable_jobs,
@@ -430,6 +550,7 @@ def build_telegram_application(
         media_policy,
         clock,
         uuid4,
+        multi_action_handlers=multi_action_handlers,
     )
     media_actions = QueuedMediaActions(durable_media)
     media_downloads = QueuedMediaDownloads(durable_media)
@@ -543,6 +664,11 @@ def build_telegram_application(
         "image",
         build_media_router("image", shell, media_actions, media_downloads, presenter),
         enabled=settings.image_enabled,
+    )
+    registry.register(
+        "document",
+        build_media_router("document", shell, media_actions, media_downloads, presenter),
+        enabled=settings.document_enabled,
     )
     if transcription_gateway is not None:
         registry.register(
