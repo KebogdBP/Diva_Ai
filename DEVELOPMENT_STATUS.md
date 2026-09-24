@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 6 Durable execution and recovery — DONE**
-Состояние продукта: **Durable Video/Audio MVP готов; ожидает CI и production deployment Phase 6**
+Текущая фаза: **Phase 7 Transcription and exports — IN PROGRESS**
+Состояние продукта: **Durable Video/Audio MVP работает в production; создаётся transcript platform**
 
 ## 1. Правила этого документа
 
@@ -31,7 +31,7 @@
 | 4. File intake/delivery | DONE | 10/10 | — |
 | 5. Video/Audio MVP | DONE | 12/12 | — |
 | 6. Durable execution | DONE | 8/8 | — |
-| 7. Transcription/exports | NOT STARTED | 0/10 | Media MVP + provider evaluation |
+| 7. Transcription/exports | IN PROGRESS | 7/10 | Provider evaluation и production adapter |
 | 8. Summary/Q&A | NOT STARTED | 0/9 | Stable transcripts |
 | 9. Images | NOT STARTED | 0/7 | Stable platform |
 | 10. Documents | NOT STARTED | 0/8 | Images contracts + platform |
@@ -142,7 +142,22 @@ Evidence завершения Phase 5: 600 тестов, 96.98% общей line/
 
 Evidence завершения Phase 6: 708 тестов, 96.93% общей line/branch coverage и 100% `diva.core`/`diva.application`; unit, SQLite integration и real-FFmpeg E2E проверяют duplicate claim, lost heartbeat, retryable/non-retryable failure, queued/running cancellation, crash до/после delivery side effect, восстановление `DELIVERING`, повторную доставку без повторной обработки и restart state matrix. Evidence: `migrations/versions/0003_durable_execution.sql`, `src/diva/{core/jobs.py,core/delivery.py,application/durable_jobs.py,application/durable_worker.py,application/durable_media.py,application/delivery_ledger.py}`, `tests/{unit,integration,e2e}`, ADR-0006.
 
-## 10. Ближайший milestone
+Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565c662f482fab73d23f3ddb54da94c78ea` развёрнут на Raspberry Pi. `diva-ai.service` active, enabled, `NRestarts=0`, schema migration 3 применена, `@idivaibot` отвечает через `getMe`, старый `media-downloader-bot.service` остаётся active. Atomic claim benchmark на Raspberry Pi, 100 jobs: p50 4.756 ms, p95 5.379 ms, max 6.291 ms.
+
+## 10. Phase 7 checklist
+
+- [x] Добавлены provider-neutral `Transcript`, `TranscriptSegment`, language, speaker, confidence и timecodes.
+- [x] Созданы `SubtitleSource`, `AudioPreparer` и `TranscriptionProvider` contracts.
+- [x] Реализована детерминированная нормализация chunks, границ и дублей.
+- [x] Добавлены SQLite migration/repository для transcripts и segments с restart tests.
+- [x] Реализован subtitle-first fallback к provider и ownership/input validation.
+- [x] Реализован cache по checksum и параметрам; повтор не вызывает provider.
+- [x] Реализованы TXT, DOCX, PDF, SRT и VTT exporters; DOCX/PDF прошли render + visual QA.
+- [ ] Реализовать production SubtitleSource, AudioPreparer и выбранный TranscriptionProvider adapter.
+- [ ] Подключить durable Telegram flow транскрибации и экспортов.
+- [ ] Провести provider evaluation на фиксированном русском/английском/mixed evaluation set.
+
+## 11. Ближайший milestone
 
 **Milestone M7 — Transcription and exports**
 
@@ -160,7 +175,7 @@ Evidence завершения Phase 6: 708 тестов, 96.93% общей line/
 3. Провести provider evaluation на фиксированном наборе русского, английского и смешанного аудио.
 4. Добавить exports и доказать, что повторный экспорт не запускает транскрибацию.
 
-## 11. Активные решения
+## 12. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -176,7 +191,7 @@ Evidence завершения Phase 6: 708 тестов, 96.93% общей line/
 | Durable queue technology | SQLite leases; Redis отложен до bottleneck/multi-host | `docs/adr/0006-sqlite-durable-execution.md` |
 | Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
 
-## 12. Риски текущей фазы
+## 13. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -193,7 +208,7 @@ Evidence завершения Phase 6: 708 тестов, 96.93% общей line/
 | Crash после Telegram send, но до фиксации external ID | delivery остаётся reserved и требует reconciliation; автоматический дубль запрещён |
 | SQLite writer становится bottleneck | короткие claim-транзакции, измерение latency; Redis только по порогу ADR-0006 |
 
-## 13. Журнал обновлений
+## 14. Журнал обновлений
 
 ### 2026-09-23
 
@@ -235,3 +250,6 @@ Evidence завершения Phase 6: 708 тестов, 96.93% общей line/
 - Restart/crash matrix покрыта unit/integration/E2E; application и core сохраняют 100% line/branch coverage.
 - Принят ADR-0006: Redis не добавляется на single-host Raspberry Pi до измеренного bottleneck или перехода к нескольким host.
 - Интеграционный retry-тест подтвердил: временный сбой delivery сохраняет operation в `DELIVERING`, повтор использует готовый Artifact и не запускает media processing второй раз; неопределённая отправка требует reconciliation и не ретраится автоматически.
+- Phase 6 PR #11 прошёл CI/CodeQL и развёрнут на Raspberry Pi; claim p95 на 100 jobs составил 5.379 ms.
+- Начат Phase 7: transcript domain, provider contracts, normalization, SQLite cache/repository и пять экспортных форматов реализованы и покрыты тестами.
+- DOCX/PDF exporters прошли обязательный render/visual QA; исправлен скрытый border стандартного Word Title style.

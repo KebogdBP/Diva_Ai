@@ -15,6 +15,7 @@ from diva.infrastructure.database.repositories import (
     SQLiteOperationEventRepository,
     SQLiteOperationRepository,
     SQLiteSessionRepository,
+    SQLiteTranscriptRepository,
 )
 
 
@@ -30,6 +31,7 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._jobs: SQLiteJobRepository | None = None
         self._artifacts: SQLiteArtifactRepository | None = None
         self._deliveries: SQLiteDeliveryRepository | None = None
+        self._transcripts: SQLiteTranscriptRepository | None = None
         self._finished = False
 
     @property
@@ -68,6 +70,12 @@ class SQLiteUnitOfWork(UnitOfWork):
             raise RuntimeError("unit of work is not active")
         return self._deliveries
 
+    @property
+    def transcripts(self) -> SQLiteTranscriptRepository:
+        if self._transcripts is None:
+            raise RuntimeError("unit of work is not active")
+        return self._transcripts
+
     def __enter__(self) -> Self:
         if self._connection is not None:
             raise RuntimeError("unit of work is already active")
@@ -84,6 +92,7 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._jobs = SQLiteJobRepository(connection)
         self._artifacts = SQLiteArtifactRepository(connection)
         self._deliveries = SQLiteDeliveryRepository(connection)
+        self._transcripts = SQLiteTranscriptRepository(connection)
         self._finished = False
         return self
 
@@ -106,6 +115,7 @@ class SQLiteUnitOfWork(UnitOfWork):
             self._jobs = None
             self._artifacts = None
             self._deliveries = None
+            self._transcripts = None
             self._finished = False
 
     def commit(self) -> None:

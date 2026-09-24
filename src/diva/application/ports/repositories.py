@@ -10,10 +10,18 @@ from diva.core.artifacts import Artifact
 from diva.core.capabilities import ResourceClass
 from diva.core.delivery import DeliveryRecord
 from diva.core.events import OperationEvent
-from diva.core.identifiers import ArtifactId, ChatId, JobId, OperationId, UserId
+from diva.core.identifiers import (
+    ArtifactId,
+    ChatId,
+    JobId,
+    OperationId,
+    TranscriptId,
+    UserId,
+)
 from diva.core.jobs import Job, JobLease
 from diva.core.operations import Operation
 from diva.core.sessions import Session
+from diva.core.transcripts import Transcript
 
 
 class OperationRepository(Protocol):
@@ -114,3 +122,13 @@ class DeliveryRepository(Protocol):
     def get_or_add(self, record: DeliveryRecord) -> tuple[DeliveryRecord, bool]: ...
 
     def save(self, record: DeliveryRecord, *, expected_updated_at: datetime) -> None: ...
+
+
+class TranscriptRepository(Protocol):
+    def get(self, transcript_id: TranscriptId) -> Transcript | None: ...
+
+    def get_by_cache_key(self, cache_key: str) -> Transcript | None: ...
+
+    def add(self, transcript: Transcript) -> None: ...
+
+    def list_for_input(self, artifact_id: ArtifactId) -> Sequence[Transcript]: ...

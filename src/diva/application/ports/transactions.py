@@ -12,6 +12,7 @@ from diva.application.ports.repositories import (
     OperationEventRepository,
     OperationRepository,
     SessionRepository,
+    TranscriptRepository,
 )
 
 
@@ -35,6 +36,9 @@ class UnitOfWork(Protocol):
 
     @property
     def deliveries(self) -> DeliveryRepository: ...
+
+    @property
+    def transcripts(self) -> TranscriptRepository: ...
 
     def __enter__(self) -> Self: ...
 

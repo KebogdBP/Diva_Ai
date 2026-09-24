@@ -14,17 +14,28 @@ from diva.application.ports.repositories import (
     OperationEventRepository,
     OperationRepository,
     SessionRepository,
+    TranscriptRepository,
 )
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.capabilities import ResourceClass
 from diva.core.delivery import DeliveryRecord, DeliveryStatus
 from diva.core.errors import ConflictError, NotFoundError, ValidationError
 from diva.core.events import EventValue, OperationEvent
-from diva.core.identifiers import ArtifactId, ChatId, EventId, JobId, OperationId, UserId
+from diva.core.identifiers import (
+    ArtifactId,
+    ChatId,
+    EventId,
+    JobId,
+    OperationId,
+    SegmentId,
+    TranscriptId,
+    UserId,
+)
 from diva.core.jobs import Job, JobLease, JobStatus
 from diva.core.operations import Operation, OperationStatus
 from diva.core.sessions import Session
 from diva.core.time import as_utc
+from diva.core.transcripts import Transcript, TranscriptSegment, TranscriptSource
 
 
 def _encode_time(value: datetime) -> str:
@@ -668,6 +679,126 @@ def _artifact_from_row(row: sqlite3.Row) -> Artifact:
         expires_at=_decode_time(str(row["expires_at"])),
         metadata=_decode_string_map(str(row["metadata_json"])),
     )
+
+
+class SQLiteTranscriptRepository(TranscriptRepository):
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get(self, transcript_id: TranscriptId) -> Transcript | None:
+        row = self._connection.execute(
+            "SELECT * FROM transcripts WHERE id = ?",
+            (str(transcript_id),),
+        ).fetchone()
+        return None if row is None else self._from_row(row)
+
+    def get_by_cache_key(self, cache_key: str) -> Transcript | None:
+        row = self._connection.execute(
+            "SELECT * FROM transcripts WHERE cache_key = ?",
+            (cache_key,),
+        ).fetchone()
+        return None if row is None else self._from_row(row)
+
+    def add(self, transcript: Transcript) -> None:
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO transcripts(
+                    id, operation_id, input_artifact_id, owner_user_id, input_checksum,
+                    cache_key, source, language, provider, model, duration_ms,
+                    billed_duration_ms, cost_microunits, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(transcript.id),
+                    str(transcript.operation_id),
+                    str(transcript.input_artifact_id),
+                    transcript.owner_user_id.value,
+                    transcript.input_checksum,
+                    transcript.cache_key,
+                    transcript.source.value,
+                    transcript.language,
+                    transcript.provider,
+                    transcript.model,
+                    transcript.duration_ms,
+                    transcript.billed_duration_ms,
+                    transcript.cost_microunits,
+                    _encode_time(transcript.created_at),
+                ),
+            )
+            self._connection.executemany(
+                """
+                INSERT INTO transcript_segments(
+                    id, transcript_id, segment_index, start_ms, end_ms,
+                    text, speaker, confidence
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    (
+                        str(segment.id),
+                        str(transcript.id),
+                        segment.index,
+                        segment.start_ms,
+                        segment.end_ms,
+                        segment.text,
+                        segment.speaker,
+                        segment.confidence,
+                    )
+                    for segment in transcript.segments
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("transcript could not be created") from error
+
+    def list_for_input(self, artifact_id: ArtifactId) -> list[Transcript]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM transcripts
+            WHERE input_artifact_id = ?
+            ORDER BY created_at, id
+            """,
+            (str(artifact_id),),
+        ).fetchall()
+        return [self._from_row(row) for row in rows]
+
+    def _from_row(self, row: sqlite3.Row) -> Transcript:
+        segment_rows = self._connection.execute(
+            """
+            SELECT * FROM transcript_segments
+            WHERE transcript_id = ?
+            ORDER BY segment_index
+            """,
+            (str(row["id"]),),
+        ).fetchall()
+        segments = tuple(
+            TranscriptSegment(
+                SegmentId.parse(str(segment["id"])),
+                int(segment["segment_index"]),
+                int(segment["start_ms"]),
+                int(segment["end_ms"]),
+                str(segment["text"]),
+                None if segment["speaker"] is None else str(segment["speaker"]),
+                None if segment["confidence"] is None else float(segment["confidence"]),
+            )
+            for segment in segment_rows
+        )
+        return Transcript(
+            TranscriptId.parse(str(row["id"])),
+            OperationId.parse(str(row["operation_id"])),
+            ArtifactId.parse(str(row["input_artifact_id"])),
+            UserId(int(row["owner_user_id"])),
+            str(row["input_checksum"]),
+            str(row["cache_key"]),
+            TranscriptSource(str(row["source"])),
+            str(row["language"]),
+            str(row["provider"]),
+            str(row["model"]),
+            int(row["duration_ms"]),
+            int(row["billed_duration_ms"]),
+            int(row["cost_microunits"]),
+            _decode_time(str(row["created_at"])),
+            segments,
+        )
 
 
 class SQLiteArtifactRepository(ArtifactRepository):
