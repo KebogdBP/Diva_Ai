@@ -15,6 +15,7 @@ from diva.application.ports.files import DeliveryReceipt, DeliveryTarget, Incomi
 from diva.core.capabilities import CapabilityRegistry, ResourceClass
 from diva.core.errors import ConflictError, DeliveryError
 from diva.core.identifiers import OperationId, UserId
+from diva.core.media import MediaProgress
 from diva.core.operations import Operation, OperationStatus
 from diva.infrastructure.database.connection import connection_factory, open_connection
 from diva.infrastructure.database.migrations import migrate
@@ -113,7 +114,7 @@ def test_media_workflow_processes_delivers_and_deduplicates(tmp_path: Path) -> N
     first_source = Source()
     first = asyncio.run(
         workflow.execute(
-            lambda: source_factory(first_source),
+            lambda _progress: source_factory(first_source),
             owner_user_id=UserId(42),
             idempotency_key="media:1",
             capability_id="audio.convert",
@@ -124,7 +125,7 @@ def test_media_workflow_processes_delivers_and_deduplicates(tmp_path: Path) -> N
     unused_source = Source(AssertionError("duplicate must not execute"))
     duplicate = asyncio.run(
         workflow.execute(
-            lambda: source_factory(unused_source),
+            lambda _progress: source_factory(unused_source),
             owner_user_id=UserId(42),
             idempotency_key="media:1",
             capability_id="audio.convert",
@@ -142,6 +143,63 @@ def test_media_workflow_processes_delivers_and_deduplicates(tmp_path: Path) -> N
     assert operation is not None and operation.status is OperationStatus.SUCCEEDED
 
 
+def test_media_workflow_persists_normalized_progress(tmp_path: Path) -> None:
+    workflow, factory, _, policy = setup(tmp_path)
+    delivered_progress = []
+
+    async def external_progress(value):
+        delivered_progress.append(value.fraction)
+
+    async def reporting_source(progress):
+        await progress(MediaProgress(10, 100))
+        await progress(MediaProgress(50, 100))
+        await progress(MediaProgress(100, 100))
+        return Source()
+
+    result = asyncio.run(
+        workflow.execute(
+            reporting_source,
+            owner_user_id=UserId(42),
+            idempotency_key="media-progress",
+            capability_id="audio.convert",
+            target=DeliveryTarget(100),
+            policy=policy,
+            progress_callback=external_progress,
+        )
+    )
+    with SQLiteUnitOfWork(factory) as unit_of_work:
+        events = unit_of_work.operation_events.list_for_operation(result.operation_id)
+    progress_events = [event for event in events if event.event_type == "operation.progress"]
+    assert [event.data["fraction"] for event in progress_events] == [0.1, 1.0]
+    assert delivered_progress == [0.1, 0.5, 1.0]
+
+
+def test_media_workflow_ignores_progress_notification_failure(tmp_path: Path) -> None:
+    workflow, _, delivery, policy = setup(tmp_path)
+
+    async def reporting_source(progress):
+        await progress(MediaProgress(50, 100))
+        return Source()
+
+    async def unavailable_notification(value):
+        raise RuntimeError("Telegram edit failed")
+
+    result = asyncio.run(
+        workflow.execute(
+            reporting_source,
+            owner_user_id=UserId(42),
+            idempotency_key="media-progress-failure",
+            capability_id="audio.convert",
+            target=DeliveryTarget(100),
+            policy=policy,
+            progress_callback=unavailable_notification,
+        )
+    )
+
+    assert not result.duplicate
+    assert len(delivery.calls) == 1
+
+
 def test_media_workflow_rejects_duplicate_in_progress(tmp_path: Path) -> None:
     workflow, factory, _, policy = setup(tmp_path)
     pending = Operation.create(
@@ -157,7 +215,7 @@ def test_media_workflow_rejects_duplicate_in_progress(tmp_path: Path) -> None:
     with pytest.raises(ConflictError):
         asyncio.run(
             workflow.execute(
-                lambda: source_factory(Source()),
+                lambda _progress: source_factory(Source()),
                 owner_user_id=UserId(42),
                 idempotency_key="busy",
                 capability_id="audio.convert",
@@ -181,7 +239,7 @@ def test_media_workflow_maps_processing_failure_and_cancellation(
     with pytest.raises(type(failure)):
         asyncio.run(
             workflow.execute(
-                lambda: source_factory(Source(failure)),
+                lambda _progress: source_factory(Source(failure)),
                 owner_user_id=UserId(42),
                 idempotency_key="failure",
                 capability_id="audio.convert",
@@ -201,7 +259,7 @@ def test_media_workflow_discards_result_when_delivery_fails(tmp_path: Path) -> N
     with pytest.raises(DeliveryError):
         asyncio.run(
             workflow.execute(
-                lambda: source_factory(Source()),
+                lambda _progress: source_factory(Source()),
                 owner_user_id=UserId(42),
                 idempotency_key="delivery-failure",
                 capability_id="audio.convert",
@@ -221,7 +279,7 @@ def test_media_workflow_discards_result_when_delivery_is_cancelled(tmp_path: Pat
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(
             workflow.execute(
-                lambda: source_factory(Source()),
+                lambda _progress: source_factory(Source()),
                 owner_user_id=UserId(42),
                 idempotency_key="delivery-cancelled",
                 capability_id="audio.convert",

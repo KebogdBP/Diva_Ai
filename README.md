@@ -51,19 +51,20 @@ set +a
 uv run diva --run-telegram
 ```
 
-Команды текущей оболочки: `/start`, `/help`, `/status`, `/cancel`, `/video`, `/audio`. Боту также можно отправить
-document, video или audio: файл будет потоково проверен, сохранён в приватный workspace и связан
-с идемпотентной operation. Запуск выполняет миграции SQLite до начала long polling, запускает TTL
-cleanup и всегда закрывает фоновые задачи и HTTP-сессию бота при остановке.
+Команды текущей оболочки: `/start`, `/help`, `/status`, `/cancel`, `/video`, `/audio`,
+`/vdownload URL` и `/adownload URL`. Боту также можно отправить document, video или audio: файл
+будет потоково проверен, сохранён в приватный workspace и связан с идемпотентной operation. Для
+video/audio после загрузки появляются кнопки обработки; результат автоматически доставляется в
+тот же чат. Запуск выполняет миграции SQLite до начала long polling, запускает TTL cleanup и всегда
+закрывает фоновые задачи и HTTP-сессию бота при остановке.
 
 Начальные файловые лимиты настраиваются переменными из `.env.example`: 100 MiB для Telegram,
 500 MiB для HTTP и минимальный резерв диска 5 GiB. Эти значения не следует увеличивать без
 измерений на Raspberry Pi.
 
 Phase 5 media engine использует системные FFmpeg/FFprobe и pinned `yt-dlp`. Video и Audio можно
-независимо отключить через `DIVA_VIDEO_ENABLED` и `DIVA_AUDIO_ENABLED`. На текущем этапе команды
-`/video` и `/audio` показывают доступные действия; запуск обработки из Telegram будет подключён
-следующим изменением Phase 5.
+независимо отключить через `DIVA_VIDEO_ENABLED` и `DIVA_AUDIO_ENABLED`. Обработка публикует
+нормализованный прогресс в operation events, а Telegram-обновления ограничены по частоте.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Protocol
 
 from diva.core.errors import ValidationError
+
+type ProcessLineHandler = Callable[[bytes], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +20,7 @@ class ProcessRequest:
     cwd: Path | None = None
     stdout_limit_bytes: int = 2 * 1024 * 1024
     stderr_limit_bytes: int = 2 * 1024 * 1024
+    stdout_line_handler: ProcessLineHandler | None = None
 
     def __post_init__(self) -> None:
         if not self.argv or any(not argument or "\x00" in argument for argument in self.argv):

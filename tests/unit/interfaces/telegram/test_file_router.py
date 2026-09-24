@@ -29,6 +29,11 @@ class Workflow:
         return FileIntakeResult(OPERATION_ID, SimpleNamespace(), self.duplicate)
 
 
+class Actions:
+    def available_actions(self, artifact):
+        return ()
+
+
 def message(uploaded=None):
     return SimpleNamespace(
         document=uploaded,
@@ -58,6 +63,7 @@ def test_upload_handler_maps_file_and_idempotency_to_workflow() -> None:
                 factory,
                 UserId(42),
                 ChatId(-100),
+                Actions(),
             )
         )
 
@@ -85,6 +91,7 @@ def test_upload_handler_accepts_video_fallback_name_and_rejects_empty_message() 
             factory,
             UserId(42),
             ChatId(100),
+            Actions(),
         )
     )
     assert captured == [("id", "telegram-file.bin", None)]
@@ -99,6 +106,7 @@ def test_upload_handler_accepts_video_fallback_name_and_rejects_empty_message() 
                 factory,
                 UserId(42),
                 ChatId(100),
+                Actions(),
             )
         )
 
@@ -110,6 +118,7 @@ def test_file_router_registers_one_guarded_handler() -> None:
         SimpleNamespace(),
         RussianPresenter(),
         lambda bot, file_id, filename, mime: object(),
+        Actions(),
     )
     assert router.name == "file_intake"
     assert len(router.message.handlers) == 1

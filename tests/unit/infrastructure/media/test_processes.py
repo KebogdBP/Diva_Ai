@@ -26,6 +26,25 @@ def test_runner_preserves_arguments_and_bounds_output() -> None:
     assert result.stdout == b"a;echo bad\nx"
 
 
+def test_runner_streams_stdout_lines_without_losing_captured_output() -> None:
+    lines: list[bytes] = []
+
+    async def handle(line: bytes) -> None:
+        lines.append(line)
+
+    result = asyncio.run(
+        AsyncioProcessRunner().run(
+            ProcessRequest(
+                (sys.executable, "-c", "print('first');print('second')"),
+                timedelta(seconds=5),
+                stdout_line_handler=handle,
+            )
+        )
+    )
+    assert result.stdout == b"first\nsecond\n"
+    assert lines == [b"first", b"second"]
+
+
 def test_runner_maps_missing_executable() -> None:
     with pytest.raises(TemporaryUnavailableError, match="start"):
         asyncio.run(

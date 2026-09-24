@@ -11,14 +11,33 @@ from aiogram import Bot, Dispatcher
 from diva.application.artifact_cleanup import ArtifactCleanupService, ArtifactCleanupWorker
 from diva.application.file_intake import FileIntakeService, IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
+from diva.application.media_actions import (
+    MediaAction,
+    MediaActionHandler,
+    MediaActionService,
+    MediaDownloadHandler,
+    MediaDownloadService,
+)
+from diva.application.media_workflow import MediaWorkflow
+from diva.application.ports.files import ContentSource
+from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShellService
-from diva.core.capabilities import CapabilityRegistry
+from diva.core.artifacts import Artifact
+from diva.core.capabilities import CapabilityRegistry, ResourceClass
+from diva.core.errors import ValidationError
+from diva.core.media import MediaFormat, TimeRange
 from diva.core.time import SystemClock
 from diva.infrastructure.config import ConfigurationError, Settings
 from diva.infrastructure.database.connection import connection_factory, open_connection
 from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
+from diva.infrastructure.delivery.disabled_links import DisabledTemporaryLinkProvider
+from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
 from diva.infrastructure.intake.telegram import TelegramContentSource
+from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
+from diva.infrastructure.media.ytdlp import YtDlpAdapter
+from diva.infrastructure.processes import AsyncioProcessRunner
+from diva.infrastructure.resource_limiter import InProcessResourceLimiter
 from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.infrastructure.telegram.session import build_telegram_session
@@ -29,7 +48,21 @@ from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.router_registry import RouterRegistry
 from diva.modules.audio.manifest import audio_capabilities
+from diva.modules.audio.service import (
+    AudioConvertCommand,
+    AudioDownloadCommand,
+    AudioExtractCommand,
+    AudioService,
+    AudioTrimCommand,
+)
 from diva.modules.video.manifest import video_capabilities
+from diva.modules.video.service import (
+    VideoConvertCommand,
+    VideoDownloadCommand,
+    VideoGifCommand,
+    VideoService,
+    VideoTrimCommand,
+)
 
 _PACKAGED_MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 _SOURCE_MIGRATIONS_DIR = Path(__file__).parents[2] / "migrations" / "versions"
@@ -119,6 +152,152 @@ def build_telegram_application(
             }
         ),
     )
+    process_runner = AsyncioProcessRunner()
+    probe = FFprobeAdapter(store, process_runner)
+    processor = FFmpegAdapter(store, process_runner)
+    downloader = YtDlpAdapter(process_runner)
+    video_service = VideoService(probe, processor, downloader)
+    audio_service = AudioService(probe, processor, downloader)
+    delivery = TelegramArtifactDelivery(
+        bot,
+        store,
+        DisabledTemporaryLinkProvider(),
+        max_upload_bytes=settings.http_download_max_bytes,
+    )
+    media_workflow = MediaWorkflow(
+        lambda: SQLiteUnitOfWork(factory),
+        intake,
+        delivery,
+        InProcessResourceLimiter(
+            {
+                ResourceClass.CPU_MEDIA: 1,
+                ResourceClass.NETWORK: 2,
+            }
+        ),
+        capabilities,
+        clock,
+        uuid4,
+    )
+    media_policy = IntakePolicy(
+        max_bytes=settings.http_download_max_bytes,
+        minimum_free_bytes=settings.minimum_free_disk_bytes,
+        ttl=timedelta(hours=1),
+        allowed_mime_types=frozenset(
+            {
+                "audio/flac",
+                "audio/mp4",
+                "audio/mpeg",
+                "audio/ogg",
+                "audio/wav",
+                "image/gif",
+                "video/mp4",
+                "video/webm",
+                "video/x-matroska",
+            }
+        ),
+    )
+    action_handlers: dict[MediaAction, MediaActionHandler] = {}
+    download_handlers: dict[str, MediaDownloadHandler] = {}
+
+    if settings.video_enabled:
+
+        async def video_convert(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
+            return await video_service.convert(
+                VideoConvertCommand(artifact, MediaFormat.MP4),
+                progress=progress,
+            )
+
+        async def video_trim(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
+            info = await video_service.inspect(artifact)
+            duration_ms = min(info.duration_ms, 10_000)
+            if duration_ms <= 0:
+                raise ValidationError("video duration is unavailable")
+            return await video_service.trim(
+                VideoTrimCommand(artifact, TimeRange(0, duration_ms)),
+                progress=progress,
+            )
+
+        async def video_gif(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
+            info = await video_service.inspect(artifact)
+            duration_ms = min(info.duration_ms, 5_000)
+            if duration_ms <= 0:
+                raise ValidationError("video duration is unavailable")
+            return await video_service.gif(
+                VideoGifCommand(artifact, TimeRange(0, duration_ms)),
+                progress=progress,
+            )
+
+        action_handlers.update(
+            {
+                MediaAction.VIDEO_CONVERT: video_convert,
+                MediaAction.VIDEO_TRIM: video_trim,
+                MediaAction.VIDEO_GIF: video_gif,
+            }
+        )
+
+        async def video_download(url: str, progress: ProgressCallback) -> ContentSource:
+            return video_service.download(
+                VideoDownloadCommand(url, settings.http_download_max_bytes),
+                progress=progress,
+            )
+
+        download_handlers["video"] = video_download
+
+    if settings.audio_enabled:
+
+        async def audio_extract(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
+            return await audio_service.extract_from_video(
+                AudioExtractCommand(artifact),
+                progress=progress,
+            )
+
+        async def audio_convert(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
+            return await audio_service.convert(
+                AudioConvertCommand(artifact, MediaFormat.MP3),
+                progress=progress,
+            )
+
+        async def audio_compress(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
+            return await audio_service.compress(
+                AudioConvertCommand(artifact, MediaFormat.MP3, 128),
+                progress=progress,
+            )
+
+        async def audio_trim(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
+            info = await audio_service.inspect(artifact)
+            duration_ms = min(info.duration_ms, 30_000)
+            if duration_ms <= 0:
+                raise ValidationError("audio duration is unavailable")
+            return await audio_service.trim(
+                AudioTrimCommand(artifact, TimeRange(0, duration_ms)),
+                progress=progress,
+            )
+
+        action_handlers.update(
+            {
+                MediaAction.AUDIO_EXTRACT: audio_extract,
+                MediaAction.AUDIO_CONVERT: audio_convert,
+                MediaAction.AUDIO_COMPRESS: audio_compress,
+                MediaAction.AUDIO_TRIM: audio_trim,
+            }
+        )
+
+        async def audio_download(url: str, progress: ProgressCallback) -> ContentSource:
+            return audio_service.download(
+                AudioDownloadCommand(url, settings.http_download_max_bytes),
+                progress=progress,
+            )
+
+        download_handlers["audio"] = audio_download
+
+    media_actions = MediaActionService(
+        lambda: SQLiteUnitOfWork(factory),
+        media_workflow,
+        action_handlers,
+        media_policy,
+        clock,
+    )
+    media_downloads = MediaDownloadService(media_workflow, download_handlers, media_policy)
     registry.register(
         "file_intake",
         build_file_router(
@@ -132,17 +311,18 @@ def build_telegram_application(
                 filename=filename,
                 declared_mime_type=mime_type,
             ),
+            media_actions,
         ),
         enabled=settings.telegram_file_intake_enabled,
     )
     registry.register(
         "video",
-        build_media_router("video", shell, presenter),
+        build_media_router("video", shell, media_actions, media_downloads, presenter),
         enabled=settings.video_enabled,
     )
     registry.register(
         "audio",
-        build_media_router("audio", shell, presenter),
+        build_media_router("audio", shell, media_actions, media_downloads, presenter),
         enabled=settings.audio_enabled,
     )
 

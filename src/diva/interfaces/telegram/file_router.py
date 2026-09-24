@@ -9,9 +9,11 @@ from aiogram.types import Audio, Document, Message, Video
 
 from diva.application.file_intake import IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
+from diva.application.media_actions import MediaActionService
 from diva.application.ports.files import ContentSource
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
+from diva.interfaces.telegram.media_router import media_actions_keyboard
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
     ErrorBoundaryMiddleware,
@@ -30,6 +32,7 @@ async def handle_file_upload(
     source_factory: UploadSourceFactory,
     user_id: UserId,
     chat_id: ChatId,
+    actions: MediaActionService,
 ) -> None:
     uploaded = _uploaded_file(message)
     source = source_factory(
@@ -48,7 +51,7 @@ async def handle_file_upload(
         text = f"Файл уже принят. ID операции: {result.operation_id}"
     else:
         text = f"Файл принят и проверен. ID операции: {result.operation_id}"
-    await message.answer(text)
+    await message.answer(text, reply_markup=media_actions_keyboard(result.artifact, actions))
 
 
 def build_file_router(
@@ -57,6 +60,7 @@ def build_file_router(
     bot: Bot,
     presenter: RussianPresenter,
     source_factory: UploadSourceFactory,
+    actions: MediaActionService,
 ) -> Router:
     router = Router(name="file_intake")
 
@@ -69,6 +73,7 @@ def build_file_router(
             source_factory,
             user_id,
             chat_id,
+            actions,
         )
 
     router.message.register(upload, F.document | F.video | F.audio)

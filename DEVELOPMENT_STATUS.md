@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 5 Video and Audio MVP — IN PROGRESS**
-Состояние продукта: **готов media engine и processing workflow; Telegram actions ещё не подключены**
+Текущая фаза: **Phase 5 Video and Audio MVP — DONE**
+Состояние продукта: **Video/Audio MVP готов локально; ожидает CI и production deployment**
 
 ## 1. Правила этого документа
 
@@ -29,7 +29,7 @@
 | 2. Core operation platform | DONE | 11/11 | — |
 | 3. Telegram shell | DONE | 9/9 | — |
 | 4. File intake/delivery | DONE | 10/10 | — |
-| 5. Video/Audio MVP | IN PROGRESS | 10/12 | Progress events и Telegram processing actions |
+| 5. Video/Audio MVP | DONE | 12/12 | — |
 | 6. Durable execution | NOT STARTED | 0/8 | MVP measurements |
 | 7. Transcription/exports | NOT STARTED | 0/10 | Media MVP + provider evaluation |
 | 8. Summary/Q&A | NOT STARTED | 0/9 | Stable transcripts |
@@ -124,28 +124,28 @@ Evidence завершения Phase 4: 439 тестов, 97.79% общей line/
 - [x] Добавлены capability manifests, resource classes и in-process concurrency limits.
 - [x] Добавлены независимые `/video` и `/audio` menus и runtime flags `DIVA_VIDEO_ENABLED` / `DIVA_AUDIO_ENABLED`.
 - [x] Реализован идемпотентный media processing → result artifact → delivery workflow с cleanup при ошибке и отмене.
-- [ ] Подключить чтение FFmpeg/yt-dlp progress к нормализованным progress events и Telegram update throttling.
-- [ ] Подключить Telegram callbacks к typed media commands и добавить единый E2E upload/link → real processing → stub delivery.
+- [x] Подключено чтение FFmpeg/yt-dlp progress к нормализованным throttled operation events и отдельно ограниченным Telegram message updates.
+- [x] Telegram callbacks связаны с typed media commands; `/vdownload` и `/adownload` проводят URL через тот же workflow; E2E покрывает upload → real FFmpeg → stub delivery и local link → real yt-dlp → stub delivery без публичной сети.
 
-Evidence текущего Phase 5 slice: 556 тестов, 97.64% общей line/branch coverage, 100% `diva.core` и `diva.application`; golden FFmpeg/FFprobe integration на динамическом 1-second fixture, subprocess cancellation/timeout, command construction, output failure, playlist/quality/bitrate/time boundaries и architecture isolation tests. Локально доступны FFmpeg/FFprobe 8.1.2 и pinned yt-dlp 2026.8.19; Raspberry Pi имеет FFmpeg/FFprobe 7.1.5, Python 3.13.5 и принимает dry-run установки yt-dlp 2026.8.19. Evidence: `src/diva/{modules,application/media_workflow.py,infrastructure/media}`, ADR-0005.
+Evidence завершения Phase 5: 600 тестов, 96.98% общей line/branch coverage, 100% `diva.core` и `diva.application`; golden FFmpeg/FFprobe integration и два E2E smoke на динамическом 1-second fixture, subprocess cancellation/timeout, command construction, output failure, progress throttling, callback codec, playlist/quality/bitrate/time boundaries и architecture isolation tests. Локально доступны FFmpeg/FFprobe 8.1.2 и pinned yt-dlp 2026.8.19; Raspberry Pi имеет FFmpeg/FFprobe 7.1.5, Python 3.13.5 и принимает dry-run установки yt-dlp 2026.8.19. Evidence: `src/diva/{modules,application/media_actions.py,application/media_workflow.py,application/progress.py,infrastructure/media,interfaces/telegram/media_router.py}`, `tests/e2e/test_media_mvp.py`, ADR-0005.
 
 ## 9. Ближайший milestone
 
-**Milestone M5 — Video and Audio MVP**
+**Milestone M6 — Durable execution and recovery**
 
 Результат:
 
-- первые полезные video/audio capabilities через FFmpeg/FFprobe и yt-dlp;
-- отдельные Video и Audio services без взаимных imports;
-- cooperative subprocess cancellation и нормализованный progress;
-- E2E upload/link → processing → delivery на малых golden fixtures.
+- atomic durable claim и heartbeat;
+- retry/backoff и failed/dead-letter state;
+- recovery незавершённых jobs после рестарта;
+- идемпотентная доставка и per-user/per-resource admission.
 
 Следующие действия:
 
-1. Разбирать machine-readable progress FFmpeg/yt-dlp и сохранять throttled progress events.
-2. Добавить Telegram callback state для выбора capability, формата, качества, битрейта и интервала.
-3. Связать callback → typed module service → `MediaWorkflow` → Telegram delivery.
-4. Добавить единый E2E smoke без публичной сети и измерить runtime/RSS на Raspberry Pi fixtures.
+1. Зафиксировать durable job state machine и lease semantics в ADR.
+2. Добавить atomic SQLite claim, heartbeat, attempt и next-attempt timestamps.
+3. Реализовать worker recovery, retry/backoff и idempotent delivery record.
+4. Проверить restart/crash matrix и измерить queue latency на Raspberry Pi.
 
 ## 10. Активные решения
 
@@ -212,3 +212,7 @@ Evidence текущего Phase 5 slice: 556 тестов, 97.64% общей lin
 - Failure-path tests подтверждают cleanup при oversize, partial body, persistence failure, отмене и expiry.
 - Новые async file dependencies проверены во временном virtualenv Raspberry Pi; доступно 10,182,361,088 bytes, выше watermark 5 GiB.
 - Phase 4 завершена: 439 тестов, 97.79% общей coverage, contract/integration suites и полный quality gate проходят.
+- Phase 5 завершена: 600 тестов, 96.98% общей coverage, 100% core/application coverage и полный quality gate проходят.
+- Telegram callbacks запускают typed video/audio actions; URL downloads доступны через `/vdownload` и `/adownload`.
+- Progress FFmpeg/yt-dlp сохраняется в operation events и безопасно throttled при Telegram message edits.
+- Реальный local-link E2E обнаружил и исправил exit code 101 от конфликтующего `yt-dlp --max-downloads 1`; playlist/size/output limits сохранены.

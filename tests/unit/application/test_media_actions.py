@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+
+from diva.application.file_intake import IntakePolicy
+from diva.application.media_actions import MediaAction, MediaActionService, MediaDownloadService
+from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
+from diva.core.errors import CapabilityDisabledError, NotFoundError, UnsupportedInputError
+from diva.core.identifiers import ArtifactId, OperationId, UserId
+
+NOW = datetime(2026, 9, 24, 12, tzinfo=UTC)
+ARTIFACT_ID = ArtifactId(UUID("00000000-0000-4000-8000-000000000001"))
+
+
+def artifact(kind: ArtifactKind, *, expired: bool = False) -> Artifact:
+    created = NOW - timedelta(hours=2) if expired else NOW
+    return Artifact(
+        ARTIFACT_ID,
+        OperationId(UUID("00000000-0000-4000-8000-000000000002")),
+        UserId(42),
+        kind,
+        ArtifactRole.INPUT,
+        "workspaces/42/op/artifacts/file",
+        "input.bin",
+        "video/mp4" if kind is ArtifactKind.VIDEO else "audio/mpeg",
+        10,
+        "a" * 64,
+        created,
+        created + timedelta(hours=1),
+        {},
+    )
+
+
+class Artifacts:
+    def __init__(self, item: Artifact | None) -> None:
+        self.item = item
+
+    def get_for_owner(self, artifact_id, owner_user_id):
+        if (
+            self.item is None
+            or self.item.id != artifact_id
+            or self.item.owner_user_id != owner_user_id
+        ):
+            return None
+        return self.item
+
+
+class UnitOfWork:
+    def __init__(self, item: Artifact | None) -> None:
+        self.artifacts = Artifacts(item)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+
+class Clock:
+    def now(self):
+        return NOW
+
+
+class Workflow:
+    def __init__(self) -> None:
+        self.calls = []
+
+    async def execute(self, source_factory, **kwargs):
+        async def progress(value) -> None:
+            return None
+
+        source = await source_factory(progress)
+        self.calls.append((source, kwargs))
+        return SimpleNamespace(
+            operation_id=OperationId(UUID("00000000-0000-4000-8000-000000000003")),
+            duplicate=False,
+        )
+
+
+def service(item: Artifact | None, handlers) -> tuple[MediaActionService, Workflow]:
+    workflow = Workflow()
+    policy = IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"}))
+    return (
+        MediaActionService(
+            lambda: UnitOfWork(item),
+            workflow,  # type: ignore[arg-type]
+            handlers,
+            policy,
+            Clock(),
+        ),
+        workflow,
+    )
+
+
+def test_available_actions_follow_kind_and_enabled_handlers() -> None:
+    async def handler(item, progress):
+        return object()
+
+    actions, _ = service(
+        artifact(ArtifactKind.VIDEO),
+        {
+            MediaAction.VIDEO_CONVERT: handler,
+            MediaAction.AUDIO_EXTRACT: handler,
+            MediaAction.AUDIO_CONVERT: handler,
+        },
+    )
+    assert actions.available_actions(artifact(ArtifactKind.VIDEO)) == (
+        MediaAction.VIDEO_CONVERT,
+        MediaAction.AUDIO_EXTRACT,
+    )
+    assert actions.available_actions(artifact(ArtifactKind.AUDIO)) == (MediaAction.AUDIO_CONVERT,)
+    assert actions.available_actions(artifact(ArtifactKind.IMAGE)) == ()
+
+
+def test_execute_resolves_owned_artifact_and_runs_workflow() -> None:
+    source = object()
+    calls = []
+
+    async def handler(item, progress):
+        calls.append((item, progress))
+        return source
+
+    actions, workflow = service(artifact(ArtifactKind.VIDEO), {MediaAction.VIDEO_CONVERT: handler})
+    result = asyncio.run(
+        actions.execute(
+            MediaAction.VIDEO_CONVERT,
+            ARTIFACT_ID,
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="callback:1",
+        )
+    )
+    assert not result.duplicate
+    assert calls[0][0].id == ARTIFACT_ID
+    assert workflow.calls[0][0] is source
+    assert workflow.calls[0][1]["capability_id"] == "video.convert"
+    assert workflow.calls[0][1]["target"].chat_id == 100
+
+
+@pytest.mark.parametrize("item", [None, artifact(ArtifactKind.VIDEO, expired=True)])
+def test_execute_rejects_missing_or_expired_artifact(item: Artifact | None) -> None:
+    actions, _ = service(item, {})
+    with pytest.raises(NotFoundError):
+        asyncio.run(
+            actions.execute(
+                MediaAction.VIDEO_CONVERT,
+                ARTIFACT_ID,
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="callback:1",
+            )
+        )
+
+
+def test_execute_rejects_wrong_kind_and_disabled_action() -> None:
+    async def handler(item, progress):
+        return object()
+
+    audio_actions, _ = service(artifact(ArtifactKind.AUDIO), {MediaAction.VIDEO_CONVERT: handler})
+    with pytest.raises(UnsupportedInputError):
+        asyncio.run(
+            audio_actions.execute(
+                MediaAction.VIDEO_CONVERT,
+                ARTIFACT_ID,
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="wrong",
+            )
+        )
+
+    disabled, _ = service(artifact(ArtifactKind.VIDEO), {})
+    with pytest.raises(CapabilityDisabledError):
+        asyncio.run(
+            disabled.execute(
+                MediaAction.VIDEO_CONVERT,
+                ARTIFACT_ID,
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="disabled",
+            )
+        )
+
+
+def test_media_download_runs_selected_handler_through_workflow() -> None:
+    workflow = Workflow()
+    source = object()
+    calls = []
+
+    async def handler(url, progress):
+        calls.append((url, progress))
+        return source
+
+    policy = IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"}))
+    downloads = MediaDownloadService(workflow, {"video": handler}, policy)  # type: ignore[arg-type]
+    result = asyncio.run(
+        downloads.execute(
+            "video",
+            "https://example.com/video",
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="download:1",
+        )
+    )
+
+    assert not result.duplicate
+    assert calls[0][0] == "https://example.com/video"
+    assert workflow.calls[0][0] is source
+    assert workflow.calls[0][1]["capability_id"] == "video.download"
+
+
+def test_media_download_rejects_disabled_module() -> None:
+    policy = IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"}))
+    downloads = MediaDownloadService(Workflow(), {}, policy)  # type: ignore[arg-type]
+
+    with pytest.raises(CapabilityDisabledError):
+        asyncio.run(
+            downloads.execute(
+                "video",
+                "https://example.com/video",
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="download:1",
+            )
+        )

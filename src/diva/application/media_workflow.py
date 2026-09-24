@@ -13,17 +13,20 @@ from diva.application.ports.files import (
     DeliveryReceipt,
     DeliveryTarget,
 )
+from diva.application.ports.media import ProgressCallback
 from diva.application.ports.resources import ResourceLimiter
 from diva.application.ports.transactions import UnitOfWork
+from diva.application.progress import OperationProgressRecorder, ProgressPolicy
 from diva.core.artifacts import Artifact, ArtifactRole
 from diva.core.capabilities import CapabilityRegistry
 from diva.core.errors import ConflictError
 from diva.core.identifiers import OperationId, UserId, UuidFactory
+from diva.core.media import MediaProgress
 from diva.core.operations import Operation, OperationStatus
 from diva.core.time import Clock
 
 type UnitOfWorkFactory = Callable[[], UnitOfWork]
-type MediaSourceFactory = Callable[[], Awaitable[ContentSource]]
+type MediaSourceFactory = Callable[[ProgressCallback], Awaitable[ContentSource]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +47,7 @@ class MediaWorkflow:
         capabilities: CapabilityRegistry,
         clock: Clock,
         uuid_factory: UuidFactory,
+        progress_policy: ProgressPolicy = ProgressPolicy(),
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._intake = intake
@@ -52,6 +56,7 @@ class MediaWorkflow:
         self._capabilities = capabilities
         self._clock = clock
         self._uuid_factory = uuid_factory
+        self._progress_policy = progress_policy
 
     async def execute(
         self,
@@ -62,6 +67,7 @@ class MediaWorkflow:
         capability_id: str,
         target: DeliveryTarget,
         policy: IntakePolicy,
+        progress_callback: ProgressCallback | None = None,
     ) -> MediaWorkflowResult:
         capability = self._capabilities.get(capability_id)
         operation, created = await asyncio.to_thread(
@@ -77,10 +83,27 @@ class MediaWorkflow:
             return MediaWorkflowResult(operation.id, artifact, None, True)
 
         running = await asyncio.to_thread(self._mark_running, operation)
+        progress = OperationProgressRecorder(
+            self._unit_of_work_factory,
+            running.id,
+            self._clock,
+            self._uuid_factory,
+            self._progress_policy,
+        )
+
+        async def report(value: MediaProgress) -> None:
+            await progress.report(value)
+            if progress_callback is not None:
+                try:
+                    await progress_callback(value)
+                except Exception:
+                    # Delivery of a best-effort UI update must not abort media processing.
+                    return
+
         result_artifact: Artifact | None = None
         try:
             async with self._limiter.acquire(capability.resource_class):
-                source = await source_factory()
+                source = await source_factory(report)
                 result_artifact = await self._intake.ingest(
                     source,
                     operation_id=running.id,

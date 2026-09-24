@@ -1,13 +1,31 @@
-"""Thin, independently flagged Telegram menus for media modules."""
+"""Telegram menus and callbacks for typed media actions."""
 
 from __future__ import annotations
 
-from aiogram import Router
-from aiogram.filters import Command
-from aiogram.types import Message
+import time
+from collections.abc import Awaitable, Callable
 
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from diva.application.media_actions import MediaAction, MediaActionService, MediaDownloadService
+from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShell
-from diva.interfaces.telegram.middleware import ErrorBoundaryMiddleware
+from diva.core.artifacts import Artifact
+from diva.core.errors import ValidationError
+from diva.core.identifiers import ChatId, UserId
+from diva.core.media import MediaProgress
+from diva.interfaces.telegram.callback_codec import (
+    MediaCallback,
+    decode_media_callback,
+    encode_media_callback,
+)
+from diva.interfaces.telegram.middleware import (
+    CorrelationMiddleware,
+    ErrorBoundaryMiddleware,
+    UserContextMiddleware,
+)
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 _LABELS = {
@@ -23,11 +41,127 @@ _LABELS = {
     "audio.compress": "сжатие",
     "audio.trim": "обрезка",
 }
+_ACTION_LABELS = {
+    MediaAction.VIDEO_CONVERT: "MP4",
+    MediaAction.VIDEO_TRIM: "Первые 10 сек",
+    MediaAction.VIDEO_GIF: "GIF 5 сек",
+    MediaAction.AUDIO_EXTRACT: "Извлечь MP3",
+    MediaAction.AUDIO_CONVERT: "Конвертировать MP3",
+    MediaAction.AUDIO_COMPRESS: "Сжать 128 kbps",
+    MediaAction.AUDIO_TRIM: "Первые 30 сек",
+}
+
+
+class TelegramProgressReporter:
+    """Throttle Telegram message edits while always publishing completion."""
+
+    def __init__(
+        self,
+        edit_text: Callable[[str], Awaitable[object]],
+        *,
+        monotonic: Callable[[], float] = time.monotonic,
+        minimum_interval_seconds: float = 2.0,
+        minimum_fraction_delta: float = 0.05,
+    ) -> None:
+        if minimum_interval_seconds < 0 or not 0 < minimum_fraction_delta <= 1:
+            raise ValueError("invalid Telegram progress throttle")
+        self._edit_text = edit_text
+        self._monotonic = monotonic
+        self._minimum_interval_seconds = minimum_interval_seconds
+        self._minimum_fraction_delta = minimum_fraction_delta
+        self._last_time = monotonic()
+        self._last_fraction = 0.0
+
+    async def report(self, value: MediaProgress) -> None:
+        now = self._monotonic()
+        complete = value.fraction >= 1.0
+        enough_time = now - self._last_time >= self._minimum_interval_seconds
+        enough_progress = value.fraction - self._last_fraction >= self._minimum_fraction_delta
+        if not complete and not (enough_time and enough_progress):
+            return
+        self._last_time = now
+        self._last_fraction = value.fraction
+        await self._edit_text(f"Обработка: {value.fraction:.0%}")
+
+
+def media_actions_keyboard(
+    artifact: Artifact,
+    service: MediaActionService,
+) -> InlineKeyboardMarkup | None:
+    available = service.available_actions(artifact)
+    if not available:
+        return None
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=_ACTION_LABELS[action],
+                callback_data=encode_media_callback(MediaCallback(action, artifact.id)),
+            )
+        ]
+        for action in available
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def handle_media_callback(
+    callback: CallbackQuery,
+    actions: MediaActionService,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> None:
+    if callback.data is None:
+        raise ValidationError("media callback has no data")
+    payload = decode_media_callback(callback.data)
+    await callback.answer("Обработка началась")
+    progress: ProgressCallback | None = None
+    progress_message = None
+    if isinstance(callback.message, Message):
+        progress_message = await callback.message.answer("Обработка: 0%")
+        progress = TelegramProgressReporter(progress_message.edit_text).report
+    result = await actions.execute(
+        payload.action,
+        payload.artifact_id,
+        owner_user_id=user_id,
+        chat_id=chat_id.value,
+        idempotency_key=f"telegram:{chat_id}:{callback.id}:{payload.action.value}",
+        progress=progress,
+    )
+    if progress_message is not None:
+        status = "уже готов" if result.duplicate else "готов"
+        await progress_message.edit_text(f"Результат {status}. ID операции: {result.operation_id}")
+
+
+async def handle_media_download(
+    message: Message,
+    downloads: MediaDownloadService,
+    module: str,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> None:
+    text = message.text or ""
+    _, separator, url = text.partition(" ")
+    if not separator or not url.strip():
+        command = "vdownload" if module == "video" else "adownload"
+        raise ValidationError(f"Укажите ссылку: /{command} https://example.com/media")
+    progress_message = await message.answer("Загрузка: 0%")
+    progress = TelegramProgressReporter(progress_message.edit_text)
+    result = await downloads.execute(
+        module,
+        url.strip(),
+        owner_user_id=user_id,
+        chat_id=chat_id.value,
+        idempotency_key=f"telegram:{chat_id}:{message.message_id}:{module}.download",
+        progress=progress.report,
+    )
+    status = "уже готов" if result.duplicate else "готов"
+    await progress_message.edit_text(f"Результат {status}. ID операции: {result.operation_id}")
 
 
 def build_media_router(
     module: str,
     shell: TelegramShell,
+    actions: MediaActionService,
+    downloads: MediaDownloadService,
     presenter: RussianPresenter,
 ) -> Router:
     if module not in {"video", "audio"}:
@@ -38,8 +172,26 @@ def build_media_router(
         enabled = await shell.enabled_capabilities()
         labels = [_LABELS[item] for item in enabled if item.startswith(f"{module}.")]
         title = "Видео" if module == "video" else "Аудио"
-        await message.answer(f"{title}: " + ", ".join(labels))
+        await message.answer(f"{title}: " + ", ".join(labels) + ". Отправьте файл для действий.")
+
+    async def action_callback(
+        callback: CallbackQuery,
+        user_id: UserId,
+        chat_id: ChatId,
+    ) -> None:
+        await handle_media_callback(callback, actions, user_id, chat_id)
+
+    async def download(message: Message, user_id: UserId, chat_id: ChatId) -> None:
+        await handle_media_download(message, downloads, module, user_id, chat_id)
 
     router.message.register(menu, Command(module))
-    router.message.outer_middleware(ErrorBoundaryMiddleware(presenter))
+    router.message.register(
+        download,
+        Command("vdownload" if module == "video" else "adownload"),
+    )
+    router.callback_query.register(action_callback, F.data.startswith("m:"))
+    for observer in (router.message, router.callback_query):
+        observer.outer_middleware(ErrorBoundaryMiddleware(presenter))
+        observer.outer_middleware(CorrelationMiddleware())
+        observer.outer_middleware(UserContextMiddleware())
     return router

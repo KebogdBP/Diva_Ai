@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
@@ -9,7 +10,9 @@ from typing import Protocol
 from diva.application.ports.files import ContentSource
 from diva.core.artifacts import Artifact
 from diva.core.errors import ValidationError
-from diva.core.media import MediaInfo, MediaKind
+from diva.core.media import MediaInfo, MediaKind, MediaProgress
+
+type ProgressCallback = Callable[[MediaProgress], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +21,7 @@ class FFmpegJob:
     output_mime_type: str
     output_arguments: tuple[str, ...]
     timeout: timedelta
+    expected_duration_ms: int | None = None
 
     def __post_init__(self) -> None:
         if not self.output_filename or "/" in self.output_filename or "\\" in self.output_filename:
@@ -30,6 +34,8 @@ class FFmpegJob:
             raise ValidationError("FFmpeg output arguments must not be empty")
         if self.timeout <= timedelta(0):
             raise ValidationError("FFmpeg timeout must be positive")
+        if self.expected_duration_ms is not None and self.expected_duration_ms <= 0:
+            raise ValidationError("FFmpeg expected duration must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,8 +63,19 @@ class MediaProbe(Protocol):
 
 
 class MediaProcessor(Protocol):
-    def process(self, artifact: Artifact, job: FFmpegJob) -> ContentSource: ...
+    def process(
+        self,
+        artifact: Artifact,
+        job: FFmpegJob,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource: ...
 
 
 class MediaDownloader(Protocol):
-    def download(self, job: DownloadJob) -> ContentSource: ...
+    def download(
+        self,
+        job: DownloadJob,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource: ...

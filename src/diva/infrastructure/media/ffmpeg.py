@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import overload
 
 from diva.application.ports.files import ArtifactStore, IncomingContent
-from diva.application.ports.media import FFmpegJob
+from diva.application.ports.media import FFmpegJob, ProgressCallback
 from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.artifacts import Artifact
 from diva.core.errors import UnsupportedInputError
-from diva.core.media import MediaInfo
+from diva.core.media import MediaInfo, MediaProgress
 
 
 class FFprobeAdapter:
@@ -73,7 +73,13 @@ class FFmpegAdapter:
         self._executable = executable
         self._chunk_size = chunk_size
 
-    def process(self, artifact: Artifact, job: FFmpegJob) -> _FFmpegContentSource:
+    def process(
+        self,
+        artifact: Artifact,
+        job: FFmpegJob,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> _FFmpegContentSource:
         return _FFmpegContentSource(
             self._store,
             self._runner,
@@ -81,6 +87,7 @@ class FFmpegAdapter:
             artifact,
             job,
             self._chunk_size,
+            progress,
         )
 
 
@@ -93,6 +100,7 @@ class _FFmpegContentSource:
         artifact: Artifact,
         job: FFmpegJob,
         chunk_size: int,
+        progress: ProgressCallback | None,
     ) -> None:
         self._store = store
         self._runner = runner
@@ -100,6 +108,7 @@ class _FFmpegContentSource:
         self._artifact = artifact
         self._job = job
         self._chunk_size = chunk_size
+        self._progress = progress
 
     def open(self) -> AbstractAsyncContextManager[IncomingContent]:
         return self._open()
@@ -117,9 +126,22 @@ class _FFmpegContentSource:
                     "-i",
                     str(source_path),
                     *self._job.output_arguments,
+                    "-progress",
+                    "pipe:1",
+                    "-nostats",
                     str(output_path),
                 )
-                result = await self._runner.run(ProcessRequest(argv, self._job.timeout))
+                progress_parser = _FFmpegProgressParser(
+                    self._job.expected_duration_ms,
+                    self._progress,
+                )
+                result = await self._runner.run(
+                    ProcessRequest(
+                        argv,
+                        self._job.timeout,
+                        stdout_line_handler=progress_parser.handle,
+                    )
+                )
             if result.returncode != 0 or not output_path.is_file():
                 raise UnsupportedInputError("FFmpeg could not process media")
             size = output_path.stat().st_size
@@ -140,6 +162,33 @@ async def _file_chunks(path: Path, chunk_size: int) -> AsyncIterator[bytes]:
             yield chunk
     finally:
         await asyncio.to_thread(handle.close)
+
+
+class _FFmpegProgressParser:
+    def __init__(
+        self,
+        total_ms: int | None,
+        callback: ProgressCallback | None,
+    ) -> None:
+        self._total_ms = total_ms
+        self._callback = callback
+
+    async def handle(self, line: bytes) -> None:
+        if self._total_ms is None or self._callback is None:
+            return
+        key, separator, raw_value = line.partition(b"=")
+        if not separator:
+            return
+        if key == b"progress" and raw_value == b"end":
+            await self._callback(MediaProgress(self._total_ms, self._total_ms))
+            return
+        if key not in {b"out_time_us", b"out_time_ms"}:
+            return
+        try:
+            completed_ms = int(raw_value) // 1000
+        except ValueError:
+            return
+        await self._callback(MediaProgress(completed_ms, self._total_ms))
 
 
 def _parse_probe(payload: object) -> MediaInfo:

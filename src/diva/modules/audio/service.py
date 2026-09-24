@@ -12,6 +12,7 @@ from diva.application.ports.media import (
     MediaDownloader,
     MediaProbe,
     MediaProcessor,
+    ProgressCallback,
 )
 from diva.core.artifacts import Artifact, ArtifactKind
 from diva.core.errors import LimitExceededError, UnsupportedInputError, ValidationError
@@ -77,7 +78,12 @@ class AudioService:
         _require_audio(artifact)
         return await self._probe.inspect(artifact)
 
-    def download(self, command: AudioDownloadCommand) -> ContentSource:
+    def download(
+        self,
+        command: AudioDownloadCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         if not 1 <= command.max_items <= 10:
             raise LimitExceededError("audio playlist size must be between 1 and 10")
         return self._downloader.download(
@@ -88,23 +94,43 @@ class AudioService:
                 command.max_items,
                 command.max_bytes,
                 timedelta(minutes=20),
-            )
+            ),
+            progress=progress,
         )
 
-    def extract_from_video(self, command: AudioExtractCommand) -> ContentSource:
+    async def extract_from_video(
+        self,
+        command: AudioExtractCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         if command.artifact.kind is not ArtifactKind.VIDEO:
             raise UnsupportedInputError("audio extraction requires a video artifact")
         _validate_bitrate(command.bitrate_kbps)
+        info = await self._probe.inspect(command.artifact)
         return self._processor.process(
             command.artifact,
-            _audio_job("audio.mp3", MediaFormat.MP3, command.bitrate_kbps, timedelta(minutes=20)),
+            _audio_job(
+                "audio.mp3",
+                MediaFormat.MP3,
+                command.bitrate_kbps,
+                timedelta(minutes=20),
+                info.duration_ms or None,
+            ),
+            progress=progress,
         )
 
-    def convert(self, command: AudioConvertCommand) -> ContentSource:
+    async def convert(
+        self,
+        command: AudioConvertCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         _require_audio(command.artifact)
         if command.target_format not in _AUDIO_FORMATS:
             raise UnsupportedInputError("unsupported target audio format")
         _validate_bitrate(command.bitrate_kbps)
+        info = await self._probe.inspect(command.artifact)
         return self._processor.process(
             command.artifact,
             _audio_job(
@@ -112,15 +138,27 @@ class AudioService:
                 command.target_format,
                 command.bitrate_kbps,
                 timedelta(minutes=15),
+                info.duration_ms or None,
             ),
+            progress=progress,
         )
 
-    def compress(self, command: AudioConvertCommand) -> ContentSource:
+    async def compress(
+        self,
+        command: AudioConvertCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         if command.target_format not in {MediaFormat.MP3, MediaFormat.M4A, MediaFormat.OGG}:
             raise UnsupportedInputError("audio compression requires a lossy target format")
-        return self.convert(command)
+        return await self.convert(command, progress=progress)
 
-    async def trim(self, command: AudioTrimCommand) -> ContentSource:
+    async def trim(
+        self,
+        command: AudioTrimCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         info = await self.inspect(command.artifact)
         if command.time_range.duration_ms > 4 * 60 * 60 * 1000:
             raise LimitExceededError("requested audio segment is too long")
@@ -143,7 +181,9 @@ class AudioService:
                     "192k",
                 ),
                 timedelta(minutes=15),
+                command.time_range.duration_ms,
             ),
+            progress=progress,
         )
 
 
@@ -152,11 +192,18 @@ def _audio_job(
     target_format: MediaFormat,
     bitrate_kbps: int,
     timeout: timedelta,
+    expected_duration_ms: int | None,
 ) -> FFmpegJob:
     arguments = ["-vn", "-c:a", _CODECS[target_format]]
     if target_format not in {MediaFormat.WAV, MediaFormat.FLAC}:
         arguments.extend(("-b:a", f"{bitrate_kbps}k"))
-    return FFmpegJob(filename, _MIME_TYPES[target_format], tuple(arguments), timeout)
+    return FFmpegJob(
+        filename,
+        _MIME_TYPES[target_format],
+        tuple(arguments),
+        timeout,
+        expected_duration_ms,
+    )
 
 
 def _require_audio(artifact: Artifact) -> None:

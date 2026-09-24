@@ -54,17 +54,25 @@ class Store:
 
 class Runner:
     def __init__(
-        self, stdout: bytes = b"", returncode: int = 0, output: bytes | None = None
+        self,
+        stdout: bytes = b"",
+        returncode: int = 0,
+        output: bytes | None = None,
+        lines: tuple[bytes, ...] = (),
     ) -> None:
         self.stdout = stdout
         self.returncode = returncode
         self.output = output
+        self.lines = lines
         self.calls = []
 
     async def run(self, request):
         self.calls.append(request)
         if self.output is not None:
             Path(request.argv[-1]).write_bytes(self.output)
+        if request.stdout_line_handler is not None:
+            for line in self.lines:
+                await request.stdout_line_handler(line)
         return ProcessResult(request.argv, self.returncode, self.stdout, b"failure")
 
 
@@ -131,6 +139,38 @@ def test_ffmpeg_source_builds_no_shell_command_and_streams_output(tmp_path: Path
     assert "title=a;echo bad" in runner.calls[0].argv
 
 
+def test_ffmpeg_normalizes_machine_progress(tmp_path: Path) -> None:
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"source")
+    runner = Runner(
+        output=b"result",
+        lines=(b"unrelated", b"out_time_us=500000", b"out_time_us=bad", b"progress=end"),
+    )
+    reports = []
+
+    async def progress(value) -> None:
+        reports.append(value)
+
+    content = FFmpegAdapter(Store(source), runner).process(
+        artifact(source),
+        FFmpegJob(
+            "out.mp4",
+            "video/mp4",
+            ("-c", "copy"),
+            timedelta(seconds=3),
+            expected_duration_ms=1000,
+        ),
+        progress=progress,
+    )
+
+    async def consume() -> None:
+        async with content.open() as incoming:
+            _ = b"".join([chunk async for chunk in incoming.chunks])
+
+    asyncio.run(consume())
+    assert [report.fraction for report in reports] == [0.5, 1.0]
+
+
 def test_ffmpeg_rejects_invalid_chunk_size(tmp_path: Path) -> None:
     source = tmp_path / "in.mp4"
     source.write_bytes(b"source")
@@ -157,15 +197,24 @@ def test_ffmpeg_rejects_failed_missing_or_empty_output(
 
 
 class DownloadRunner(Runner):
-    def __init__(self, outputs: tuple[tuple[str, bytes], ...], returncode: int = 0) -> None:
+    def __init__(
+        self,
+        outputs: tuple[tuple[str, bytes], ...],
+        returncode: int = 0,
+        lines: tuple[bytes, ...] = (),
+    ) -> None:
         super().__init__(returncode=returncode)
         self.outputs = outputs
+        self.lines = lines
 
     async def run(self, request):
         self.calls.append(request)
         template = Path(request.argv[request.argv.index("--output") + 1])
         for suffix, content in self.outputs:
             template.with_name(template.name.replace("%(ext)s", suffix)).write_bytes(content)
+        if request.stdout_line_handler is not None:
+            for line in self.lines:
+                await request.stdout_line_handler(line)
         return ProcessResult(request.argv, self.returncode, b"", b"")
 
 
@@ -193,11 +242,40 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
     video = YtDlpAdapter(video_runner, resolver=Resolver()).download(job())
     assert asyncio.run(consume(video)) == ("video/mp4", b"video")
     assert "--no-playlist" in video_runner.calls[0].argv
+    assert "--max-downloads" not in video_runner.calls[0].argv
 
     audio_runner = DownloadRunner((("mp3", b"audio"),))
     audio = YtDlpAdapter(audio_runner, resolver=Resolver()).download(job(kind=MediaKind.AUDIO))
     assert asyncio.run(consume(audio)) == ("audio/mpeg", b"audio")
     assert "--extract-audio" in audio_runner.calls[0].argv
+
+
+def test_ytdlp_normalizes_byte_progress() -> None:
+    runner = DownloadRunner(
+        (("mp4", b"video"),),
+        lines=(
+            b"other",
+            b"download:missing",
+            b"download:bad/10",
+            b"download:1/0",
+            b"download:5/10",
+        ),
+    )
+    reports = []
+
+    async def progress(value) -> None:
+        reports.append(value)
+
+    source = YtDlpAdapter(runner, resolver=Resolver()).download(job(), progress=progress)
+
+    async def consume() -> None:
+        async with source.open() as incoming:
+            _ = b"".join([part async for part in incoming.chunks])
+
+    asyncio.run(consume())
+    assert len(reports) == 1
+    assert reports[0].fraction == 0.5
+    assert reports[0].unit.value == "bytes"
 
 
 def test_ytdlp_enforces_playlist_and_output_limits() -> None:
