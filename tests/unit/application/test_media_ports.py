@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from diva.application.ports.media import DownloadJob, FFmpegJob
+from diva.application.ports.processes import ProcessRequest
+from diva.core.errors import ValidationError
+from diva.core.media import MediaKind
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"output_filename": "../x.mp4"},
+        {"output_mime_type": "invalid"},
+        {"output_arguments": ()},
+        {"output_arguments": ("",)},
+        {"output_arguments": ("bad\x00arg",)},
+        {"timeout": timedelta(0)},
+    ],
+)
+def test_ffmpeg_job_rejects_invalid_contract(overrides: dict[str, object]) -> None:
+    values: dict[str, object] = {
+        "output_filename": "x.mp4",
+        "output_mime_type": "video/mp4",
+        "output_arguments": ("-c:v", "libx264"),
+        "timeout": timedelta(seconds=1),
+    }
+    with pytest.raises(ValidationError):
+        FFmpegJob(**(values | overrides))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"url": " "},
+        {"output_filename": "bad/name"},
+        {"max_items": 0},
+        {"max_bytes": 0},
+        {"timeout": timedelta(0)},
+    ],
+)
+def test_download_job_rejects_invalid_contract(overrides: dict[str, object]) -> None:
+    values: dict[str, object] = {
+        "url": "https://example.com/video",
+        "kind": MediaKind.VIDEO,
+        "output_filename": "video.mp4",
+        "max_items": 1,
+        "max_bytes": 10,
+        "timeout": timedelta(seconds=1),
+    }
+    with pytest.raises(ValidationError):
+        DownloadJob(**(values | overrides))  # type: ignore[arg-type]
+
+
+def test_process_request_accepts_typed_cwd() -> None:
+    request = ProcessRequest(("tool", "arg"), timedelta(seconds=1), Path("work"))
+    assert request.cwd == Path("work")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"argv": ()},
+        {"argv": ("tool", "")},
+        {"argv": ("tool", "bad\x00arg")},
+        {"timeout": timedelta(0)},
+        {"stdout_limit_bytes": 0},
+        {"stderr_limit_bytes": 0},
+    ],
+)
+def test_process_request_rejects_unsafe_values(overrides: dict[str, object]) -> None:
+    values: dict[str, object] = {
+        "argv": ("tool",),
+        "timeout": timedelta(seconds=1),
+    }
+    with pytest.raises(ValidationError):
+        ProcessRequest(**(values | overrides))  # type: ignore[arg-type]

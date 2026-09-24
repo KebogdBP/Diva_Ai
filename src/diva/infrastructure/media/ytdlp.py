@@ -1,0 +1,156 @@
+"""yt-dlp content source with bounded playlists and guarded initial DNS."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import tempfile
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from diva.application.ports.files import IncomingContent
+from diva.application.ports.media import DownloadJob
+from diva.application.ports.processes import ProcessRequest, ProcessRunner
+from diva.core.errors import LimitExceededError, TemporaryUnavailableError, ValidationError
+from diva.core.media import MediaKind
+from diva.infrastructure.intake.http import AddressResolver, SystemAddressResolver
+
+_MIME_TYPES = {
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".mkv": "video/x-matroska",
+    ".mp3": "audio/mpeg",
+    ".mp4": "video/mp4",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".webm": "video/webm",
+}
+
+
+class YtDlpAdapter:
+    def __init__(
+        self,
+        runner: ProcessRunner,
+        *,
+        resolver: AddressResolver | None = None,
+        executable: str = "yt-dlp",
+        max_playlist_items: int = 10,
+        chunk_size: int = 64 * 1024,
+    ) -> None:
+        if max_playlist_items <= 0 or chunk_size <= 0:
+            raise ValidationError("yt-dlp limits must be positive")
+        self._runner = runner
+        self._resolver = resolver or SystemAddressResolver()
+        self._executable = executable
+        self._max_playlist_items = max_playlist_items
+        self._chunk_size = chunk_size
+
+    def download(self, job: DownloadJob) -> _YtDlpContentSource:
+        if job.max_items > self._max_playlist_items:
+            raise LimitExceededError("requested playlist exceeds configured limit")
+        return _YtDlpContentSource(
+            self._runner,
+            self._resolver,
+            self._executable,
+            job,
+            self._chunk_size,
+        )
+
+
+class _YtDlpContentSource:
+    def __init__(
+        self,
+        runner: ProcessRunner,
+        resolver: AddressResolver,
+        executable: str,
+        job: DownloadJob,
+        chunk_size: int,
+    ) -> None:
+        self._runner = runner
+        self._resolver = resolver
+        self._executable = executable
+        self._job = job
+        self._chunk_size = chunk_size
+
+    def open(self) -> AbstractAsyncContextManager[IncomingContent]:
+        return self._open()
+
+    @asynccontextmanager
+    async def _open(self) -> AsyncIterator[IncomingContent]:
+        await _validate_public_url(self._job.url, self._resolver)
+        with tempfile.TemporaryDirectory(prefix="diva-download-") as directory:
+            root = Path(directory)
+            template = root / f"{Path(self._job.output_filename).stem}.%(ext)s"
+            argv = [
+                self._executable,
+                "--no-config",
+                "--no-update",
+                "--no-warnings",
+                "--no-progress",
+                "--max-downloads",
+                str(self._job.max_items),
+                "--playlist-end",
+                str(self._job.max_items),
+                "--max-filesize",
+                str(self._job.max_bytes),
+                "--output",
+                str(template),
+            ]
+            if self._job.max_items == 1:
+                argv.append("--no-playlist")
+            if self._job.kind is MediaKind.AUDIO:
+                argv.extend(("--extract-audio", "--audio-format", "mp3"))
+            else:
+                argv.extend(("--format", "bv*+ba/b", "--merge-output-format", "mp4"))
+            argv.append(self._job.url)
+            result = await self._runner.run(
+                ProcessRequest(tuple(argv), self._job.timeout, cwd=root)
+            )
+            if result.returncode != 0:
+                raise TemporaryUnavailableError("yt-dlp download failed")
+            outputs = tuple(
+                path
+                for path in root.iterdir()
+                if path.is_file() and not path.name.endswith((".part", ".ytdl"))
+            )
+            if len(outputs) != 1:
+                raise LimitExceededError("download must produce exactly one media file")
+            output = outputs[0]
+            size = output.stat().st_size
+            if size <= 0:
+                raise TemporaryUnavailableError("yt-dlp produced an empty output")
+            if size > self._job.max_bytes:
+                raise LimitExceededError("download exceeded its byte limit")
+            mime_type = _MIME_TYPES.get(output.suffix.lower(), "application/octet-stream")
+            yield IncomingContent(
+                output.name,
+                mime_type,
+                size,
+                _file_chunks(output, self._chunk_size),
+            )
+
+
+async def _validate_public_url(url: str, resolver: AddressResolver) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
+        raise ValidationError("only absolute HTTP(S) download URLs are allowed")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValidationError("download URL credentials are not allowed")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as error:
+        raise ValidationError("download URL port is invalid") from error
+    addresses = await resolver.resolve(parsed.hostname, port)
+    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        raise ValidationError("download URL resolves to a non-public address")
+
+
+async def _file_chunks(path: Path, chunk_size: int) -> AsyncIterator[bytes]:
+    handle = await asyncio.to_thread(path.open, "rb")
+    try:
+        while chunk := await asyncio.to_thread(handle.read, chunk_size):
+            yield chunk
+    finally:
+        await asyncio.to_thread(handle.close)

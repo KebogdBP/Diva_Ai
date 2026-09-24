@@ -34,6 +34,13 @@ _ERROR_MESSAGES: Mapping[ErrorCode, str] = MappingProxyType(
         ErrorCode.CAPABILITY_NOT_FOUND: "Эта возможность пока недоступна.",
         ErrorCode.DUPLICATE_CAPABILITY: "Возможность уже зарегистрирована.",
         ErrorCode.TEMPORARY_UNAVAILABLE: "Сервис временно недоступен. Попробуйте позже.",
+        ErrorCode.UNSUPPORTED_INPUT: "Этот формат или тип файла пока не поддерживается.",
+        ErrorCode.LIMIT_EXCEEDED: "Запрос превышает допустимый лимит.",
+        ErrorCode.CAPABILITY_DISABLED: "Эта возможность временно отключена.",
+        ErrorCode.OPERATION_CANCELLED: "Операция отменена.",
+        ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE: "Внешний сервис временно недоступен.",
+        ErrorCode.OPERATION_TIMEOUT: "Операция заняла слишком много времени и остановлена.",
+        ErrorCode.DELIVERY: "Не удалось отправить результат. Попробуйте позже.",
     }
 )
 

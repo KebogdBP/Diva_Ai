@@ -29,6 +29,8 @@ class Settings:
     telegram_bot_token: str | None
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
+    video_enabled: bool = True
+    audio_enabled: bool = True
     telegram_upload_max_bytes: int = 100 * 1024 * 1024
     http_download_max_bytes: int = 500 * 1024 * 1024
     minimum_free_disk_bytes: int = 5 * 1024 * 1024 * 1024
@@ -43,6 +45,8 @@ class Settings:
             f"telegram_bot_token=<{token_state}>, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
+            f"video_enabled={self.video_enabled!r}, "
+            f"audio_enabled={self.audio_enabled!r}, "
             f"telegram_upload_max_bytes={self.telegram_upload_max_bytes!r}, "
             f"http_download_max_bytes={self.http_download_max_bytes!r}, "
             f"minimum_free_disk_bytes={self.minimum_free_disk_bytes!r}"
@@ -115,6 +119,8 @@ def load_settings(
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED",
             default=True,
         ),
+        video_enabled=_parse_boolean(source, "DIVA_VIDEO_ENABLED", default=True),
+        audio_enabled=_parse_boolean(source, "DIVA_AUDIO_ENABLED", default=True),
         telegram_upload_max_bytes=_parse_positive_integer(
             source,
             "DIVA_TELEGRAM_UPLOAD_MAX_BYTES",

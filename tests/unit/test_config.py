@@ -16,6 +16,8 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_bot_token is None
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
+    assert settings.video_enabled is True
+    assert settings.audio_enabled is True
     assert settings.telegram_upload_max_bytes == 100 * 1024 * 1024
     assert settings.http_download_max_bytes == 500 * 1024 * 1024
     assert settings.minimum_free_disk_bytes == 5 * 1024 * 1024 * 1024
@@ -30,6 +32,8 @@ def test_load_settings_normalizes_values() -> None:
             "TELEGRAM_BOT_TOKEN": " secret-value ",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
+            "DIVA_VIDEO_ENABLED": "false",
+            "DIVA_AUDIO_ENABLED": "off",
             "DIVA_TELEGRAM_UPLOAD_MAX_BYTES": "1000",
             "DIVA_HTTP_DOWNLOAD_MAX_BYTES": "2000",
             "DIVA_MINIMUM_FREE_DISK_BYTES": "3000",
@@ -42,6 +46,8 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_bot_token == "secret-value"  # noqa: S105 - inert test fixture
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
+    assert settings.video_enabled is False
+    assert settings.audio_enabled is False
     assert settings.telegram_upload_max_bytes == 1000
     assert settings.http_download_max_bytes == 2000
     assert settings.minimum_free_disk_bytes == 3000
@@ -56,6 +62,8 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_DATA_DIR", "bad\x00path", "null byte"),
         ("DIVA_TELEGRAM_COMMON_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TELEGRAM_FILE_INTAKE_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_VIDEO_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_AUDIO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TELEGRAM_UPLOAD_MAX_BYTES", "0", "positive integer"),
         ("DIVA_HTTP_DOWNLOAD_MAX_BYTES", "-1", "positive integer"),
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
@@ -82,6 +90,8 @@ def test_settings_repr_does_not_reveal_token() -> None:
         telegram_bot_token="very-secret-token",  # noqa: S106 - inert test fixture
         telegram_common_enabled=False,
         telegram_file_intake_enabled=False,
+        video_enabled=False,
+        audio_enabled=False,
     )
 
     rendered = repr(settings)
@@ -90,6 +100,8 @@ def test_settings_repr_does_not_reveal_token() -> None:
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered
     assert "telegram_file_intake_enabled=False" in rendered
+    assert "video_enabled=False" in rendered
+    assert "audio_enabled=False" in rendered
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", " TRUE "])

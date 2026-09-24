@@ -24,8 +24,11 @@ from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.interfaces.telegram.app import TelegramApplication
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.file_router import build_file_router
+from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.router_registry import RouterRegistry
+from diva.modules.audio.manifest import audio_capabilities
+from diva.modules.video.manifest import video_capabilities
 
 _PACKAGED_MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 _SOURCE_MIGRATIONS_DIR = Path(__file__).parents[2] / "migrations" / "versions"
@@ -54,10 +57,14 @@ def build_telegram_application(
 
     factory = connection_factory(database_path)
     bot = Bot(settings.telegram_bot_token)
+    capabilities = CapabilityRegistry(
+        video_capabilities(enabled=settings.video_enabled)
+        + audio_capabilities(enabled=settings.audio_enabled)
+    )
     shell = TelegramShellService(
         lambda: SQLiteUnitOfWork(factory),
         clock,
-        CapabilityRegistry(),
+        capabilities,
     )
     presenter = RussianPresenter()
     registry = RouterRegistry()
@@ -120,6 +127,16 @@ def build_telegram_application(
             ),
         ),
         enabled=settings.telegram_file_intake_enabled,
+    )
+    registry.register(
+        "video",
+        build_media_router("video", shell, presenter),
+        enabled=settings.video_enabled,
+    )
+    registry.register(
+        "audio",
+        build_media_router("audio", shell, presenter),
+        enabled=settings.audio_enabled,
     )
 
     dispatcher = Dispatcher()
