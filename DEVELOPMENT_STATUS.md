@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 13 Scale and operations — IN PROGRESS**
-Состояние продукта: **Phase 12 реализована локально; live AI evaluation Phase 7/8/12 ожидает API key**
+Текущая фаза: **Phase 13 Scale and operations — DONE**
+Состояние продукта: **Все локальные фазы реализованы; live AI evaluation Phase 7/8/12 ожидает API key**
 
 ## 1. Правила этого документа
 
@@ -37,7 +37,7 @@
 | 10. Documents | DONE | 8/8 | — |
 | 11. Billing | DONE | 8/8 | — |
 | 12. Advanced AI | IN PROGRESS | 5/6 | Live semantic provider evaluation требует API key |
-| 13. Scale/operations | IN PROGRESS | 7/8 | Target Raspberry Pi capacity/deploy gate |
+| 13. Scale/operations | DONE | 8/8 | — |
 
 ## 3. Phase 0 checklist
 
@@ -248,29 +248,28 @@ gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy 
 - [x] Добавлены OpenTelemetry OTLP traces/metrics без пользовательского содержимого.
 - [x] Добавлены dashboard, SLO alerts и сценарные цели queue wait/failure/health.
 - [x] Добавлены ежедневный verified backup/restore drill, health, Telegram smoke и rollback.
-- [ ] Выполнить 1,000-job soak и release/backup smoke на целевом Raspberry Pi.
+- [x] Выполнен 1,000-job soak и release/backup smoke на целевом Raspberry Pi.
 
 Локальный gate Phase 13: 1,061 тест, 91.30% общей line/branch coverage, Ruff, strict mypy и сборка
 sdist/wheel. Evidence: `src/diva/infrastructure/{capacity,health,observability}.py`,
 `src/diva/infrastructure/database/backup.py`, `deploy/`, operations runbook и ADR-0013.
+Production evidence: PR #12 и #13 прошли CI, CodeQL и Sonar Security Rating A; release
+`902d613ddaf2c68693cee8e792426699da5ed168` развёрнут на Raspberry Pi. 1,000-job target soak:
+enqueue p95 4.703 ms, claim 20.183 ms, settle 6.018 ms, throughput 44.31 jobs/s. Schema 6,
+`diva-ai.service` active/enabled, `NRestarts=0`, Telegram smoke подтвердил `@idivaibot`. Daily
+backup timer active/enabled; немедленный restore drill завершился `success`, snapshot и manifest
+имеют mode `0600`. Старый `media-downloader-bot.service` остался active.
 
 ## 17. Ближайший milestone
 
-**Milestone M13 — Scale and operations**
-
-Результат:
-
-- измеренные thresholds для SQLite/local storage;
-- traces/metrics, dashboards и alerts;
-- проверяемые backup/restore и capacity plan;
-- health checks, canary, rollback, load и soak tests.
+**Milestone: live provider validation**
 
 Следующие действия:
 
-1. Отправить Phase 13 в PR и дождаться обязательных CI/CodeQL checks.
-2. Провести 1,000-job soak на Raspberry Pi.
-3. Развернуть проверенный release через backup/canary/rollback script и выполнить smoke.
-4. При появлении `OPENAI_API_KEY` завершить live evaluations Phase 7/8/12.
+1. Добавить `OPENAI_API_KEY` только во внешний server `.env`.
+2. Выполнить live evaluations Phase 7, 8 и 12 на фиксированных RU/EN/mixed datasets.
+3. Включать AI feature flags по одному только после прохождения их quality thresholds.
+4. Утвердить production Stars offers/prices перед включением billing UI.
 
 ## 18. Активные решения
 
@@ -370,4 +369,7 @@ sdist/wheel. Evidence: `src/diva/infrastructure/{capacity,health,observability}.
 - Phase 11 завершена: integer credit ledger, quotas/plans, Telegram Stars boundary, priority queue, atomic settlement и restart reconciliation.
 - Phase 12 реализована локально: OCR, document/image AI, versioned routing и operation usage; live semantic evaluation ожидает API key.
 - Phase 13 реализована локально: OpenTelemetry, SLO artifacts, health, verified daily backup,
-  rollback deployment и capacity suite; целевой Raspberry Pi gate ожидает PR/CI.
+  rollback deployment и capacity suite.
+- Phase 13 завершена: PR #12/#13 зелёные; target capacity gate, verified backup/restore,
+  migration, health и Telegram smoke прошли; release `902d613` работает на Raspberry Pi без
+  рестартов, старый DIVA service не изменён.
