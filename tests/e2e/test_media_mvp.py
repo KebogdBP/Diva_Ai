@@ -237,12 +237,13 @@ def test_local_link_real_ytdlp_download_and_stub_delivery(tmp_path: Path) -> Non
             YtDlpAdapter(runner, resolver=PublicResolver()),
         )
 
-        async def download(url, video_height, audio_bitrate_kbps, progress):
+        async def download(url, video_height, audio_bitrate_kbps, time_range, progress):
             return video.download(
                 VideoDownloadCommand(
                     url,
                     max_bytes=10 * 1024 * 1024,
                     height=video_height or 720,
+                    time_range=time_range,
                 ),
                 progress=progress,
             )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -13,8 +14,13 @@ from urllib.parse import urlsplit
 from diva.application.ports.files import IncomingContent
 from diva.application.ports.media import DownloadJob, ProgressCallback
 from diva.application.ports.processes import ProcessRequest, ProcessRunner
-from diva.core.errors import LimitExceededError, TemporaryUnavailableError, ValidationError
-from diva.core.media import MediaKind, MediaProgress, ProgressUnit
+from diva.core.errors import (
+    LimitExceededError,
+    TemporaryUnavailableError,
+    UnsupportedInputError,
+    ValidationError,
+)
+from diva.core.media import MediaKind, MediaProgress, ProgressUnit, TimeRange
 from diva.infrastructure.intake.http import AddressResolver, SystemAddressResolver
 
 _MIME_TYPES = {
@@ -40,6 +46,8 @@ class YtDlpAdapter:
         chunk_size: int = 64 * 1024,
         proxy_url: str | None = None,
         concurrent_fragments: int = 4,
+        ffmpeg_executable: str = "ffmpeg",
+        ffprobe_executable: str = "ffprobe",
     ) -> None:
         if max_playlist_items <= 0 or chunk_size <= 0 or concurrent_fragments <= 0:
             raise ValidationError("yt-dlp limits must be positive")
@@ -50,6 +58,8 @@ class YtDlpAdapter:
         self._chunk_size = chunk_size
         self._proxy_url = proxy_url
         self._concurrent_fragments = concurrent_fragments
+        self._ffmpeg_executable = ffmpeg_executable
+        self._ffprobe_executable = ffprobe_executable
 
     def download(
         self,
@@ -68,6 +78,8 @@ class YtDlpAdapter:
             progress,
             self._proxy_url,
             self._concurrent_fragments,
+            self._ffmpeg_executable,
+            self._ffprobe_executable,
         )
 
 
@@ -82,6 +94,8 @@ class _YtDlpContentSource:
         progress: ProgressCallback | None,
         proxy_url: str | None,
         concurrent_fragments: int,
+        ffmpeg_executable: str,
+        ffprobe_executable: str,
     ) -> None:
         self._runner = runner
         self._resolver = resolver
@@ -91,6 +105,8 @@ class _YtDlpContentSource:
         self._progress = progress
         self._proxy_url = proxy_url
         self._concurrent_fragments = concurrent_fragments
+        self._ffmpeg_executable = ffmpeg_executable
+        self._ffprobe_executable = ffprobe_executable
 
     def open(self) -> AbstractAsyncContextManager[IncomingContent]:
         return self._open()
@@ -166,6 +182,8 @@ class _YtDlpContentSource:
             if len(outputs) != 1:
                 raise LimitExceededError("download must produce exactly one media file")
             output = outputs[0]
+            if self._job.time_range is not None:
+                output = await self._trim_video(output, self._job.time_range, root)
             size = output.stat().st_size
             if size <= 0:
                 raise TemporaryUnavailableError("yt-dlp produced an empty output")
@@ -178,6 +196,80 @@ class _YtDlpContentSource:
                 size,
                 _file_chunks(output, self._chunk_size),
             )
+
+    async def _trim_video(self, source: Path, time_range: TimeRange, root: Path) -> Path:
+        duration_ms = await self._probe_duration_ms(source)
+        if time_range.end_ms > duration_ms:
+            raise ValidationError("requested media segment exceeds input duration")
+        output = root / f"{source.stem}-trimmed.mp4"
+        result = await self._runner.run(
+            ProcessRequest(
+                (
+                    self._ffmpeg_executable,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-ss",
+                    _timestamp(time_range.start_ms),
+                    "-i",
+                    str(source),
+                    "-t",
+                    _timestamp(time_range.duration_ms),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a?",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "23",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-movflags",
+                    "+faststart",
+                    str(output),
+                ),
+                self._job.timeout,
+                cwd=root,
+            )
+        )
+        if result.returncode != 0 or not output.is_file() or output.stat().st_size <= 0:
+            raise UnsupportedInputError("FFmpeg could not trim downloaded video")
+        source.unlink(missing_ok=True)
+        return output
+
+    async def _probe_duration_ms(self, source: Path) -> int:
+        result = await self._runner.run(
+            ProcessRequest(
+                (
+                    self._ffprobe_executable,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "json",
+                    str(source),
+                ),
+                self._job.timeout,
+            )
+        )
+        if result.returncode != 0:
+            raise UnsupportedInputError("FFprobe could not inspect downloaded video")
+        try:
+            payload = json.loads(result.stdout)
+            duration_ms = round(float(payload["format"]["duration"]) * 1000)
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            raise UnsupportedInputError("FFprobe returned invalid video duration") from error
+        if duration_ms <= 0:
+            raise UnsupportedInputError("downloaded video duration is unavailable")
+        return duration_ms
 
     async def _handle_progress(self, line: bytes) -> None:
         if self._progress is None or not line.startswith(b"download:"):
@@ -224,6 +316,10 @@ def _video_format(height: int | None) -> str:
         f"best[ext=mp4][height<={height}]/best[height<={height}]/"
         "best[ext=mp4]/best"
     )
+
+
+def _timestamp(milliseconds: int) -> str:
+    return f"{milliseconds / 1000:.3f}"
 
 
 async def _file_chunks(path: Path, chunk_size: int) -> AsyncIterator[bytes]:

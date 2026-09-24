@@ -56,8 +56,12 @@ from diva.infrastructure.intake.telegram import TelegramContentSource
 from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
 from diva.infrastructure.intelligence.local_ocr import LocalOCRProvider
 from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
+from diva.infrastructure.intelligence.openai_chat import (
+    OpenAICompatibleStructuredLanguageModel,
+)
 from diva.infrastructure.intelligence.openai_images import OpenAIImageProvider
 from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLanguageModel
+from diva.infrastructure.intelligence.replicate import ReplicateImageProvider
 from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
 from diva.infrastructure.media.ytdlp import YtDlpAdapter
@@ -94,7 +98,10 @@ from diva.interfaces.telegram.knowledge_router import build_knowledge_router
 from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.router_registry import RouterRegistry
-from diva.interfaces.telegram.transcription_router import build_transcription_router
+from diva.interfaces.telegram.transcription_router import (
+    TelegramTranscriptReadyNotifier,
+    build_transcription_router,
+)
 from diva.modules.advanced.manifest import advanced_capabilities
 from diva.modules.audio.manifest import audio_capabilities
 from diva.modules.audio.service import (
@@ -371,6 +378,7 @@ def build_telegram_application(
             url: str,
             video_height: int | None,
             audio_bitrate_kbps: int | None,
+            time_range: TimeRange | None,
             progress: ProgressCallback,
         ) -> ContentSource:
             if video_height is None or audio_bitrate_kbps is not None:
@@ -380,6 +388,7 @@ def build_telegram_application(
                     url,
                     settings.http_download_max_bytes,
                     height=video_height,
+                    time_range=time_range,
                 ),
                 progress=progress,
             )
@@ -429,9 +438,10 @@ def build_telegram_application(
             url: str,
             video_height: int | None,
             audio_bitrate_kbps: int | None,
+            time_range: TimeRange | None,
             progress: ProgressCallback,
         ) -> ContentSource:
-            if audio_bitrate_kbps is None or video_height is not None:
+            if audio_bitrate_kbps is None or video_height is not None or time_range is not None:
                 raise ValidationError("audio download quality is invalid")
             return audio_service.download(
                 AudioDownloadCommand(
@@ -631,17 +641,30 @@ def build_telegram_application(
     external_ai_handlers: dict[str, DurableJobHandler] = {}
     transcription_gateway: QueuedTranscriptions | None = None
     if settings.transcription_enabled:
-        if settings.openai_api_key is None:
-            raise ConfigurationError("OPENAI_API_KEY is required when transcription is enabled")
+        transcription_model = settings.transcription_model
+        if settings.groq_api_key is not None:
+            transcription_provider = OpenAITranscriptionProvider(
+                settings.groq_api_key,
+                endpoint=settings.groq_transcription_endpoint,
+                proxy_url=settings.groq_proxy_url,
+                provider_id="groq",
+                supported_models=frozenset({settings.groq_transcription_model}),
+                cost_microunits_per_minute=667,
+            )
+            transcription_model = settings.groq_transcription_model
+        elif settings.openai_api_key is not None:
+            transcription_provider = OpenAITranscriptionProvider(
+                settings.openai_api_key,
+                endpoint=settings.openai_transcription_endpoint,
+                proxy_url=settings.openai_proxy_url,
+            )
+        else:
+            raise ConfigurationError("no transcription provider is configured")
         transcription = TranscriptionService(
             lambda: SQLiteUnitOfWork(factory),
             (FFmpegSubtitleSource(store, process_runner),),
             FFmpegAudioPreparer(store, probe, process_runner),
-            OpenAITranscriptionProvider(
-                settings.openai_api_key,
-                endpoint=settings.openai_transcription_endpoint,
-                proxy_url=settings.openai_proxy_url,
-            ),
+            transcription_provider,
             clock,
             uuid4,
         )
@@ -656,23 +679,26 @@ def build_telegram_application(
             text_result_policy,
             clock,
             uuid4,
-            model=settings.transcription_model,
+            model=transcription_model,
+            ready_notifier=(
+                TelegramTranscriptReadyNotifier(bot) if settings.knowledge_enabled else None
+            ),
         )
         transcription_gateway = QueuedTranscriptions(transcription_service)
         external_ai_handlers["transcription"] = transcription_service.handle
 
     knowledge_gateway: QueuedKnowledge | None = None
     if settings.knowledge_enabled:
-        if settings.openai_api_key is None:
-            raise ConfigurationError("OPENAI_API_KEY is required when knowledge is enabled")
         knowledge_service = DurableKnowledgeService(
             lambda: SQLiteUnitOfWork(factory),
             durable_jobs,
             KnowledgeService(
-                OpenAIStructuredLanguageModel(
-                    settings.openai_api_key,
-                    endpoint=settings.openai_responses_endpoint,
-                    proxy_url=settings.openai_proxy_url,
+                VersionedLanguageModelRouter(
+                    settings.advanced_routing_version,
+                    _language_model_routes(
+                        settings,
+                        frozenset({"summary", "summary_merge", "chapters", "grounded_answer"}),
+                    ),
                 ),
                 model=settings.knowledge_model,
                 budget=ModelBudget(),
@@ -693,27 +719,13 @@ def build_telegram_application(
         or settings.advanced_document_ai_enabled
         or settings.advanced_image_ai_enabled
     ):
-        advanced_api_key = settings.openai_api_key
-        if (
-            settings.advanced_document_ai_enabled or settings.advanced_image_ai_enabled
-        ) and advanced_api_key is None:
-            raise ConfigurationError("OPENAI_API_KEY is required when Advanced AI is enabled")
         document_intelligence: DocumentIntelligenceService | None = None
         if settings.advanced_document_ai_enabled:
-            if advanced_api_key is None:
-                raise ConfigurationError("OPENAI_API_KEY is required for document AI")
             language_router = VersionedLanguageModelRouter(
                 settings.advanced_routing_version,
-                (
-                    LanguageModelRoute(
-                        "openai-document-v1",
-                        OpenAIStructuredLanguageModel(
-                            advanced_api_key,
-                            endpoint=settings.openai_responses_endpoint,
-                            proxy_url=settings.openai_proxy_url,
-                        ),
-                        frozenset({"document.understand", "document.compare", "document.extract"}),
-                    ),
+                _language_model_routes(
+                    settings,
+                    frozenset({"document.understand", "document.compare", "document.extract"}),
                 ),
             )
             document_intelligence = DocumentIntelligenceService(
@@ -722,21 +734,36 @@ def build_telegram_application(
             )
         image_intelligence: ImageAIService | None = None
         if settings.advanced_image_ai_enabled:
-            if advanced_api_key is None:
-                raise ConfigurationError("OPENAI_API_KEY is required for image AI")
-            image_router = VersionedImageAIRouter(
-                settings.advanced_routing_version,
-                (
+            image_routes: list[ImageProviderRoute] = []
+            if settings.replicate_api_token is not None:
+                image_routes.append(
+                    ImageProviderRoute(
+                        "replicate-images-v1",
+                        ReplicateImageProvider(
+                            settings.replicate_api_token,
+                            generation_model=settings.replicate_generation_model,
+                            edit_model=settings.replicate_edit_model,
+                        ),
+                        frozenset(ImageAITask),
+                    )
+                )
+            if settings.openai_api_key is not None:
+                image_routes.append(
                     ImageProviderRoute(
                         "openai-images-v1",
                         OpenAIImageProvider(
-                            advanced_api_key,
+                            settings.openai_api_key,
                             base_url=settings.openai_images_endpoint,
                             proxy_url=settings.openai_proxy_url,
                         ),
                         frozenset(ImageAITask),
-                    ),
-                ),
+                    )
+                )
+            if not image_routes:
+                raise ConfigurationError("no image AI provider is configured")
+            image_router = VersionedImageAIRouter(
+                settings.advanced_routing_version,
+                image_routes,
             )
             image_intelligence = ImageAIService(
                 image_router,
@@ -757,6 +784,7 @@ def build_telegram_application(
             text_result_policy,
             clock,
             uuid4,
+            enforce_entitlement=settings.billing_enabled,
         )
         advanced_gateway = QueuedAdvanced(advanced_service)
         external_ai_handlers["advanced"] = advanced_service.handle
@@ -793,6 +821,7 @@ def build_telegram_application(
             ),
             media_actions,
             transcription_gateway,
+            advanced_gateway,
         ),
         enabled=settings.telegram_file_intake_enabled,
     )
@@ -913,3 +942,73 @@ def build_telegram_application(
     if external_ai_worker is not None:
         workers.append(external_ai_worker)
     return TelegramApplication(bot, dispatcher, tuple(workers))
+
+
+def _language_model_routes(
+    settings: Settings,
+    tasks: frozenset[str],
+) -> tuple[LanguageModelRoute, ...]:
+    routes: list[LanguageModelRoute] = []
+    if settings.gemini_api_key is not None:
+        routes.append(
+            LanguageModelRoute(
+                "gemini-v1",
+                OpenAICompatibleStructuredLanguageModel(
+                    settings.gemini_api_key,
+                    provider_id="gemini",
+                    endpoint=settings.gemini_chat_endpoint,
+                    model=settings.gemini_language_model,
+                    proxy_url=settings.gemini_proxy_url,
+                    input_microunits_per_million_tokens=300_000,
+                    output_microunits_per_million_tokens=2_500_000,
+                ),
+                tasks,
+            )
+        )
+    if settings.groq_api_key is not None:
+        routes.append(
+            LanguageModelRoute(
+                "groq-v1",
+                OpenAICompatibleStructuredLanguageModel(
+                    settings.groq_api_key,
+                    provider_id="groq",
+                    endpoint=settings.groq_chat_endpoint,
+                    model=settings.groq_language_model,
+                    proxy_url=settings.groq_proxy_url,
+                    input_microunits_per_million_tokens=75_000,
+                    output_microunits_per_million_tokens=300_000,
+                ),
+                tasks,
+            )
+        )
+    if settings.cloudflare_api_token is not None and settings.cloudflare_account_id is not None:
+        routes.append(
+            LanguageModelRoute(
+                "cloudflare-v1",
+                OpenAICompatibleStructuredLanguageModel(
+                    settings.cloudflare_api_token,
+                    provider_id="cloudflare-workers-ai",
+                    endpoint=(
+                        "https://api.cloudflare.com/client/v4/accounts/"
+                        f"{settings.cloudflare_account_id}/ai/v1/chat/completions"
+                    ),
+                    model=settings.cloudflare_language_model,
+                ),
+                tasks,
+            )
+        )
+    if settings.openai_api_key is not None:
+        routes.append(
+            LanguageModelRoute(
+                "openai-v1",
+                OpenAIStructuredLanguageModel(
+                    settings.openai_api_key,
+                    endpoint=settings.openai_responses_endpoint,
+                    proxy_url=settings.openai_proxy_url,
+                ),
+                tasks,
+            )
+        )
+    if not routes:
+        raise ConfigurationError("no structured language model provider is configured")
+    return tuple(routes)

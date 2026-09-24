@@ -6,17 +6,23 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
 
+import pytest
 from aiogram.types import CallbackQuery, Chat, Message, User
 
 from diva.application.media_actions import MediaActionResult
+from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, OperationId, UserId
 from diva.interfaces.telegram.input_router import (
+    VideoTrimSessions,
     audio_quality_keyboard,
     build_input_router,
     extract_first_url,
     handle_friendly_text,
     handle_link_callback,
+    handle_trim_time,
     link_actions_keyboard,
+    parse_time_input,
+    video_delivery_keyboard,
     video_quality_keyboard,
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
@@ -106,6 +112,7 @@ def test_link_callback_starts_selected_download(monkeypatch) -> None:
             downloads,  # type: ignore[arg-type]
             UserId(42),
             ChatId(100),
+            VideoTrimSessions(),
         )
     )
 
@@ -153,12 +160,159 @@ def test_video_choice_opens_quality_menu_before_download(monkeypatch) -> None:
             downloads,  # type: ignore[arg-type]
             UserId(42),
             ChatId(100),
+            VideoTrimSessions(),
         )
     )
 
     assert not downloads.calls
     keyboard = edit_text.await_args.kwargs["reply_markup"]
     assert keyboard.inline_keyboard[0][1].callback_data == "l:v:720"
+
+
+def test_video_quality_opens_full_or_trim_choice(monkeypatch) -> None:
+    original = Message(
+        message_id=10,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        text="https://example.com/video",
+    )
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Качество?",
+        reply_to_message=original,
+    )
+    callback = CallbackQuery(
+        id="callback-quality",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:v:720",
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    edit_text = AsyncMock()
+    monkeypatch.setattr(Message, "edit_text", edit_text)
+    downloads = Downloads()
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            downloads,  # type: ignore[arg-type]
+            UserId(42),
+            ChatId(100),
+            VideoTrimSessions(),
+        )
+    )
+
+    assert not downloads.calls
+    keyboard = edit_text.await_args.kwargs["reply_markup"]
+    assert keyboard.inline_keyboard[0][0].callback_data == "l:v:720:f"
+    assert keyboard.inline_keyboard[1][0].callback_data == "l:v:720:t"
+
+
+def test_video_trim_collects_times_and_enqueues_range(monkeypatch) -> None:
+    original = Message(
+        message_id=10,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        text="https://example.com/video",
+    )
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Как скачать?",
+        reply_to_message=original,
+    )
+    callback = CallbackQuery(
+        id="callback-trim",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:v:720:t",
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    monkeypatch.setattr(Message, "edit_text", AsyncMock())
+    sessions = VideoTrimSessions()
+    downloads = Downloads()
+    user_id = UserId(42)
+    chat_id = ChatId(100)
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            downloads,  # type: ignore[arg-type]
+            user_id,
+            chat_id,
+            sessions,
+        )
+    )
+    first = SimpleNamespace(text="1:05", answer=AsyncMock())
+    second_progress = SimpleNamespace(edit_text=AsyncMock())
+    second = SimpleNamespace(text="1:25", answer=AsyncMock(return_value=second_progress))
+
+    assert asyncio.run(
+        handle_trim_time(first, downloads, sessions, user_id, chat_id)  # type: ignore[arg-type]
+    )
+    assert asyncio.run(
+        handle_trim_time(second, downloads, sessions, user_id, chat_id)  # type: ignore[arg-type]
+    )
+
+    assert downloads.calls[0][0:2] == ("video", "https://example.com/video")
+    kwargs = downloads.calls[0][2]
+    assert kwargs["video_height"] == 720
+    assert kwargs["time_range"].start_ms == 65_000  # type: ignore[union-attr]
+    assert kwargs["time_range"].end_ms == 85_000  # type: ignore[union-attr]
+    assert kwargs["idempotency_key"].endswith(":trim:65000:85000")  # type: ignore[union-attr]
+    assert sessions.get(user_id, chat_id) is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("125", 125_000), ("2:05", 125_000), ("1:30:45", 5_445_000)],
+)
+def test_parse_time_input_accepts_supported_formats(raw: str, expected: int) -> None:
+    assert parse_time_input(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["", "1:60", "1:70:00", "later"])
+def test_parse_time_input_rejects_invalid_values(raw: str) -> None:
+    with pytest.raises(ValidationError):
+        parse_time_input(raw)
+
+
+def test_trim_session_expires_and_is_bounded() -> None:
+    now = [10.0]
+    sessions = VideoTrimSessions(ttl_seconds=5, max_sessions=1, monotonic=lambda: now[0])
+    sessions.begin(
+        UserId(1),
+        ChatId(10),
+        url="https://example.com/one",
+        height=480,
+        source_message_id=1,
+    )
+    sessions.begin(
+        UserId(2),
+        ChatId(20),
+        url="https://example.com/two",
+        height=720,
+        source_message_id=2,
+    )
+    assert sessions.get(UserId(1), ChatId(10)) is None
+    assert sessions.get(UserId(2), ChatId(20)) is not None
+    now[0] = 16.0
+    assert sessions.get(UserId(2), ChatId(20)) is None
+
+
+def test_video_delivery_keyboard_keeps_quality() -> None:
+    keyboard = video_delivery_keyboard(1080)
+    assert keyboard.inline_keyboard[0][0].callback_data == "l:v:1080:f"
+    assert keyboard.inline_keyboard[1][0].callback_data == "l:v:1080:t"
 
 
 def test_input_router_registers_text_and_link_callbacks() -> None:

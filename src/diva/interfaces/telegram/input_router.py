@@ -1,8 +1,12 @@
+# ruff: noqa: RUF001
 """Friendly catch-all Telegram input flow for links and unknown text."""
 
 from __future__ import annotations
 
 import re
+import time
+from dataclasses import dataclass
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from aiogram import F, Router
@@ -11,10 +15,13 @@ from aiogram.types import CallbackQuery, Message
 from diva.application.media_actions import MediaDownloadGateway
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
+from diva.core.media import TimeRange
 from diva.interfaces.telegram.common_router import main_menu_keyboard
 from diva.interfaces.telegram.download_menus import (
     audio_quality_keyboard,
     link_actions_keyboard,
+    trim_cancel_keyboard,
+    video_delivery_keyboard,
     video_quality_keyboard,
 )
 from diva.interfaces.telegram.media_router import handle_media_download_url
@@ -26,6 +33,72 @@ from diva.interfaces.telegram.middleware import (
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
+_VIDEO_HEIGHTS = frozenset({480, 720, 1080})
+_MAX_TRIM_DURATION_MS = 2 * 60 * 60 * 1000
+
+
+class MonotonicClock(Protocol):
+    def __call__(self) -> float: ...
+
+
+@dataclass(slots=True)
+class PendingVideoTrim:
+    url: str
+    height: int
+    source_message_id: int
+    expires_at: float
+    start_ms: int | None = None
+
+
+class VideoTrimSessions:
+    """Short-lived, bounded conversational state before a durable job exists."""
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = 30 * 60,
+        max_sessions: int = 1_000,
+        monotonic: MonotonicClock = time.monotonic,
+    ) -> None:
+        if ttl_seconds <= 0 or max_sessions <= 0:
+            raise ValueError("video trim session limits must be positive")
+        self._ttl_seconds = ttl_seconds
+        self._max_sessions = max_sessions
+        self._monotonic = monotonic
+        self._items: dict[tuple[int, int], PendingVideoTrim] = {}
+
+    def begin(
+        self,
+        user_id: UserId,
+        chat_id: ChatId,
+        *,
+        url: str,
+        height: int,
+        source_message_id: int,
+    ) -> None:
+        self._purge_expired()
+        if len(self._items) >= self._max_sessions:
+            oldest = min(self._items, key=lambda key: self._items[key].expires_at)
+            self._items.pop(oldest)
+        self._items[(user_id.value, chat_id.value)] = PendingVideoTrim(
+            url,
+            height,
+            source_message_id,
+            self._monotonic() + self._ttl_seconds,
+        )
+
+    def get(self, user_id: UserId, chat_id: ChatId) -> PendingVideoTrim | None:
+        self._purge_expired()
+        return self._items.get((user_id.value, chat_id.value))
+
+    def clear(self, user_id: UserId, chat_id: ChatId) -> None:
+        self._items.pop((user_id.value, chat_id.value), None)
+
+    def _purge_expired(self) -> None:
+        now = self._monotonic()
+        expired = [key for key, item in self._items.items() if item.expires_at <= now]
+        for key in expired:
+            self._items.pop(key)
 
 
 def extract_first_url(text: str | None) -> str | None:
@@ -57,6 +130,7 @@ async def handle_link_callback(
     downloads: MediaDownloadGateway,
     user_id: UserId,
     chat_id: ChatId,
+    trim_sessions: VideoTrimSessions,
 ) -> None:
     allowed = {
         "l:v",
@@ -64,6 +138,12 @@ async def handle_link_callback(
         "l:v:480",
         "l:v:720",
         "l:v:1080",
+        "l:v:480:f",
+        "l:v:720:f",
+        "l:v:1080:f",
+        "l:v:480:t",
+        "l:v:720:t",
+        "l:v:1080:t",
         "l:a:128",
         "l:a:192",
         "l:a:320",
@@ -75,6 +155,7 @@ async def handle_link_callback(
     if not isinstance(callback.message, Message):
         raise ValidationError("link action message is unavailable")
     if callback.data == "l:c":
+        trim_sessions.clear(user_id, chat_id)
         await callback.answer("Отменено")
         await callback.message.edit_text("❌ Действие отменено.")
         return
@@ -93,6 +174,7 @@ async def handle_link_callback(
         )
         return
     if callback.data == "l:b":
+        trim_sessions.clear(user_id, chat_id)
         await callback.answer()
         await callback.message.edit_text(
             "🔗 Ссылка получена. Что вы хотите получить?",
@@ -103,9 +185,33 @@ async def handle_link_callback(
     url = extract_first_url(None if original is None else (original.text or original.caption))
     if url is None or original is None:
         raise ValidationError("source link is unavailable")
-    _, module_code, raw_quality = callback.data.split(":")
+    parts = callback.data.split(":")
+    _, module_code, raw_quality = parts[:3]
     module = "video" if module_code == "v" else "audio"
     quality = int(raw_quality)
+    if module == "video" and len(parts) == 3:
+        if quality not in _VIDEO_HEIGHTS:
+            raise ValidationError("unknown video quality")
+        await callback.answer()
+        await callback.message.edit_text(
+            f"🎬 Качество {quality}p выбрано. Как скачать видео?",
+            reply_markup=video_delivery_keyboard(quality),
+        )
+        return
+    if module == "video" and parts[3] == "t":
+        trim_sessions.begin(
+            user_id,
+            chat_id,
+            url=url,
+            height=quality,
+            source_message_id=original.message_id,
+        )
+        await callback.answer()
+        await callback.message.edit_text(
+            "✂️ Введите начальное время фрагмента.\nНапример: 75, 1:15 или 01:02:03.",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return
     await callback.answer("Начинаю загрузку")
     await callback.message.edit_reply_markup(reply_markup=None)
     await handle_media_download_url(
@@ -121,17 +227,93 @@ async def handle_link_callback(
     )
 
 
+def parse_time_input(value: str) -> int:
+    """Parse seconds, MM:SS or HH:MM:SS into milliseconds."""
+
+    value = value.strip()
+    if not value:
+        raise ValidationError("Время не может быть пустым.")
+    if value.isdigit():
+        return int(value) * 1000
+    parts = value.split(":")
+    if len(parts) not in {2, 3} or not all(part.isdigit() for part in parts):
+        raise ValidationError("Используйте формат 125, 2:05 или 1:30:45.")
+    numbers = [int(part) for part in parts]
+    if len(numbers) == 2:
+        minutes, seconds = numbers
+        if seconds >= 60:
+            raise ValidationError("Секунды должны быть меньше 60.")
+        return (minutes * 60 + seconds) * 1000
+    hours, minutes, seconds = numbers
+    if minutes >= 60 or seconds >= 60:
+        raise ValidationError("Минуты и секунды должны быть меньше 60.")
+    return (hours * 3600 + minutes * 60 + seconds) * 1000
+
+
+async def handle_trim_time(
+    message: Message,
+    downloads: MediaDownloadGateway,
+    trim_sessions: VideoTrimSessions,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> bool:
+    state = trim_sessions.get(user_id, chat_id)
+    if state is None:
+        return False
+    try:
+        value_ms = parse_time_input(message.text or "")
+    except ValidationError as error:
+        await message.answer(str(error), reply_markup=trim_cancel_keyboard())
+        return True
+    if state.start_ms is None:
+        state.start_ms = value_ms
+        await message.answer(
+            "Теперь введите конечное время. Например: 1:25.",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return True
+    if value_ms <= state.start_ms:
+        await message.answer(
+            "Конечное время должно быть больше начального.",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return True
+    time_range = TimeRange(state.start_ms, value_ms)
+    if time_range.duration_ms > _MAX_TRIM_DURATION_MS:
+        await message.answer(
+            "Один фрагмент не может быть длиннее 2 часов. Введите другое конечное время.",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return True
+    trim_sessions.clear(user_id, chat_id)
+    await handle_media_download_url(
+        message,
+        downloads,
+        "video",
+        state.url,
+        user_id,
+        chat_id,
+        source_message_id=state.source_message_id,
+        video_height=state.height,
+        time_range=time_range,
+    )
+    return True
+
+
 def build_input_router(
     downloads: MediaDownloadGateway,
     presenter: RussianPresenter,
 ) -> Router:
     router = Router(name="friendly_input")
+    trim_sessions = VideoTrimSessions()
 
-    async def text(message: Message) -> None:
+    async def text(message: Message, user_id: UserId, chat_id: ChatId) -> None:
+        if await handle_trim_time(message, downloads, trim_sessions, user_id, chat_id):
+            return
         await handle_friendly_text(message, presenter)
 
     async def link_action(callback: CallbackQuery, user_id: UserId, chat_id: ChatId) -> None:
-        await handle_link_callback(callback, downloads, user_id, chat_id)
+        await handle_link_callback(callback, downloads, user_id, chat_id, trim_sessions)
 
     router.message.register(text, F.text)
     router.callback_query.register(link_action, F.data.startswith("l:"))

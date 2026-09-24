@@ -32,6 +32,33 @@ def video_quality_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def video_delivery_keyboard(height: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="⬇️ Скачать полностью",
+                    callback_data=f"l:v:{height}:f",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="✂️ Обрезать фрагмент",
+                    callback_data=f"l:v:{height}:t",
+                )
+            ],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:v")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
+        ]
+    )
+
+
+def trim_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="❌ Отменить обрезку", callback_data="l:c")]]
+    )
+
+
 def audio_quality_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[

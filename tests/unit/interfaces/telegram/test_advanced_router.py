@@ -11,7 +11,13 @@ import pytest
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, OperationId, UserId
 from diva.intelligence.durable_advanced import AdvancedActionResult, AdvancedTask
-from diva.interfaces.telegram.advanced_router import build_advanced_router, handle_advanced
+from diva.interfaces.telegram import advanced_router
+from diva.interfaces.telegram.advanced_router import (
+    build_advanced_router,
+    handle_advanced,
+    handle_advanced_callback,
+)
+from diva.interfaces.telegram.callback_codec import AdvancedCallback, encode_advanced_callback
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 ARTIFACT_1 = ArtifactId(UUID("10000000-0000-4000-8000-000000000001"))
@@ -86,3 +92,64 @@ def test_advanced_router_registers_eight_commands() -> None:
     router = build_advanced_router(Gateway(), RussianPresenter())
     assert router.name == "advanced"
     assert len(router.message.handlers) == 8
+
+
+@pytest.mark.parametrize(
+    ("task", "expected_argument"),
+    [
+        (AdvancedTask.OCR, ""),
+        (
+            AdvancedTask.STYLE,
+            "Создай выразительную художественную версию, сохрани главный объект и композицию",
+        ),
+    ],
+)
+def test_advanced_callback_enqueues_button_action(monkeypatch, task, expected_argument) -> None:
+    monkeypatch.setattr(advanced_router, "Message", type("TelegramMessage", (), {}))
+    gateway = Gateway()
+    telegram_message = advanced_router.Message()
+    telegram_message.answer = AsyncMock()
+    callback = type(
+        "Callback",
+        (),
+        {
+            "id": "callback-1",
+            "data": encode_advanced_callback(AdvancedCallback(task, ARTIFACT_1)),
+            "answer": AsyncMock(),
+            "message": telegram_message,
+        },
+    )()
+
+    asyncio.run(
+        handle_advanced_callback(callback, gateway, UserId(42), ChatId(100))  # type: ignore[arg-type]
+    )
+
+    assert gateway.calls == [(task, (ARTIFACT_1,), expected_argument)]
+    callback.answer.assert_awaited_once()
+    telegram_message.answer.assert_awaited_once()
+
+
+def test_advanced_callback_rejects_missing_data_and_non_button_task() -> None:
+    with pytest.raises(ValidationError):
+        asyncio.run(
+            handle_advanced_callback(  # type: ignore[arg-type]
+                type("Callback", (), {"data": None})(),
+                Gateway(),
+                UserId(42),
+                ChatId(100),
+            )
+        )
+    callback = type(
+        "Callback",
+        (),
+        {"data": encode_advanced_callback(AdvancedCallback(AdvancedTask.GENERATE, ARTIFACT_1))},
+    )()
+    with pytest.raises(ValidationError, match="дополнительного описания"):
+        asyncio.run(
+            handle_advanced_callback(
+                callback,
+                Gateway(),
+                UserId(42),
+                ChatId(100),  # type: ignore[arg-type]
+            )
+        )

@@ -54,6 +54,7 @@ class VideoDownloadCommand:
     max_bytes: int
     max_items: int = 1
     height: int = 720
+    time_range: TimeRange | None = None
 
 
 class VideoService:
@@ -81,6 +82,8 @@ class VideoService:
             raise LimitExceededError("video playlist size must be between 1 and 10")
         if command.height not in {480, 720, 1080}:
             raise ValidationError("video height must be 480, 720 or 1080")
+        if command.time_range is not None and command.time_range.duration_ms > 2 * 60 * 60 * 1000:
+            raise LimitExceededError("requested media segment is too long")
         return self._downloader.download(
             DownloadJob(
                 command.url,
@@ -90,6 +93,7 @@ class VideoService:
                 command.max_bytes,
                 timedelta(minutes=20),
                 video_height=command.height,
+                time_range=command.time_range,
             ),
             progress=progress,
         )

@@ -33,21 +33,37 @@ class Settings:
     telegram_local_files_root: Path | None = None
     media_proxy_url: str | None = None
     openai_api_key: str | None = None
+    groq_api_key: str | None = None
+    gemini_api_key: str | None = None
+    cloudflare_api_token: str | None = None
+    cloudflare_account_id: str | None = None
+    replicate_api_token: str | None = None
     openai_proxy_url: str | None = None
     groq_proxy_url: str | None = None
     gemini_proxy_url: str | None = None
     openai_transcription_endpoint: str = "https://api.openai.com/v1/audio/transcriptions"
+    groq_transcription_endpoint: str = "https://api.groq.com/openai/v1/audio/transcriptions"
+    groq_transcription_model: str = "whisper-large-v3-turbo"
     openai_responses_endpoint: str = "https://api.openai.com/v1/responses"
+    groq_chat_endpoint: str = "https://api.groq.com/openai/v1/chat/completions"
+    gemini_chat_endpoint: str = (
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    )
+    gemini_language_model: str = "gemini-3.8-flash"
+    groq_language_model: str = "openai/gpt-oss-20b"
+    cloudflare_language_model: str = "@cf/openai/gpt-oss-20b"
     transcription_enabled: bool = False
     transcription_model: str = "whisper-1"
     knowledge_enabled: bool = False
-    knowledge_model: str = "gpt-6-luna"
+    knowledge_model: str = "gemini-3.8-flash"
     ocr_enabled: bool = False
     advanced_document_ai_enabled: bool = False
     advanced_image_ai_enabled: bool = False
     advanced_routing_version: str = "advanced-v1"
-    advanced_document_model: str = "gpt-6-luna"
-    image_ai_model: str = "gpt-image-2.5-sunburst"
+    advanced_document_model: str = "gemini-3.8-flash"
+    image_ai_model: str = "replicate:auto"
+    replicate_generation_model: str = "black-forest-labs/flux-schnell"
+    replicate_edit_model: str = "google/nano-banana"
     openai_images_endpoint: str = "https://api.openai.com/v1/images"
     otel_enabled: bool = False
     otel_endpoint: str | None = None
@@ -73,6 +89,10 @@ class Settings:
         token_state = "configured" if self.telegram_bot_token else "not configured"
         api_state = "configured" if self.telegram_api_base_url else "not configured"
         openai_state = "configured" if self.openai_api_key else "not configured"
+        groq_state = "configured" if self.groq_api_key else "not configured"
+        gemini_state = "configured" if self.gemini_api_key else "not configured"
+        cloudflare_state = "configured" if self.cloudflare_api_token else "not configured"
+        replicate_state = "configured" if self.replicate_api_token else "not configured"
         return (
             "Settings("
             f"environment={self.environment!r}, "
@@ -85,6 +105,12 @@ class Settings:
             f"<{('configured' if self.telegram_local_files_root else 'not configured')}>, "
             f"media_proxy_url=<{('configured' if self.media_proxy_url else 'not configured')}>, "
             f"openai_api_key=<{openai_state}>, "
+            f"groq_api_key=<{groq_state}>, "
+            f"gemini_api_key=<{gemini_state}>, "
+            f"cloudflare_api_token=<{cloudflare_state}>, "
+            "cloudflare_account_id="
+            f"<{('configured' if self.cloudflare_account_id else 'not configured')}>, "
+            f"replicate_api_token=<{replicate_state}>, "
             f"openai_proxy_url=<{('configured' if self.openai_proxy_url else 'not configured')}>, "
             f"groq_proxy_url=<{('configured' if self.groq_proxy_url else 'not configured')}>, "
             f"gemini_proxy_url=<{('configured' if self.gemini_proxy_url else 'not configured')}>, "
@@ -179,6 +205,11 @@ def load_settings(
     raw_local_files_root = source.get("TELEGRAM_LOCAL_FILES_ROOT", "").strip()
     media_proxy_url = _parse_optional_proxy_url(source, "MEDIA_PROXY_URL")
     raw_openai_api_key = source.get("OPENAI_API_KEY", "").strip()
+    raw_groq_api_key = source.get("GROQ_API_KEY", "").strip()
+    raw_gemini_api_key = source.get("GEMINI_API_KEY", "").strip()
+    raw_cloudflare_api_token = source.get("CLOUDFLARE_API_TOKEN", "").strip()
+    raw_cloudflare_account_id = source.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    raw_replicate_api_token = source.get("REPLICATE_API_TOKEN", "").strip()
     openai_proxy_url = _parse_optional_proxy_url(source, "OPENAI_PROXY_URL")
     groq_proxy_url = _parse_optional_proxy_url(source, "GROQ_PROXY_URL")
     gemini_proxy_url = _parse_optional_proxy_url(source, "GEMINI_PROXY_URL")
@@ -190,6 +221,25 @@ def load_settings(
         "OPENAI_RESPONSES_ENDPOINT",
         "https://api.openai.com/v1/responses",
     ).strip()
+    groq_transcription_endpoint = source.get(
+        "GROQ_TRANSCRIPTION_ENDPOINT",
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+    ).strip()
+    groq_transcription_model = source.get(
+        "DIVA_GROQ_TRANSCRIPTION_MODEL", "whisper-large-v3-turbo"
+    ).strip()
+    groq_chat_endpoint = source.get(
+        "GROQ_CHAT_ENDPOINT", "https://api.groq.com/openai/v1/chat/completions"
+    ).strip()
+    gemini_chat_endpoint = source.get(
+        "GEMINI_CHAT_ENDPOINT",
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    ).strip()
+    gemini_language_model = source.get("DIVA_GEMINI_LANGUAGE_MODEL", "gemini-3.8-flash").strip()
+    groq_language_model = source.get("DIVA_GROQ_LANGUAGE_MODEL", "openai/gpt-oss-20b").strip()
+    cloudflare_language_model = source.get(
+        "DIVA_CLOUDFLARE_LANGUAGE_MODEL", "@cf/openai/gpt-oss-20b"
+    ).strip()
     transcription_enabled = _parse_boolean(
         source,
         "DIVA_TRANSCRIPTION_ENABLED",
@@ -197,13 +247,19 @@ def load_settings(
     )
     transcription_model = source.get("DIVA_TRANSCRIPTION_MODEL", "whisper-1").strip()
     knowledge_enabled = _parse_boolean(source, "DIVA_KNOWLEDGE_ENABLED", default=False)
-    knowledge_model = source.get("DIVA_KNOWLEDGE_MODEL", "gpt-6-luna").strip()
+    knowledge_model = source.get("DIVA_KNOWLEDGE_MODEL", gemini_language_model).strip()
     ocr_enabled = _parse_boolean(source, "DIVA_OCR_ENABLED", default=False)
     document_ai_enabled = _parse_boolean(source, "DIVA_ADVANCED_DOCUMENT_AI_ENABLED", default=False)
     image_ai_enabled = _parse_boolean(source, "DIVA_ADVANCED_IMAGE_AI_ENABLED", default=False)
     advanced_routing_version = source.get("DIVA_ADVANCED_ROUTING_VERSION", "advanced-v1").strip()
-    advanced_document_model = source.get("DIVA_ADVANCED_DOCUMENT_MODEL", "gpt-6-luna").strip()
-    image_ai_model = source.get("DIVA_IMAGE_AI_MODEL", "gpt-image-2.5-sunburst").strip()
+    advanced_document_model = source.get(
+        "DIVA_ADVANCED_DOCUMENT_MODEL", gemini_language_model
+    ).strip()
+    image_ai_model = source.get("DIVA_IMAGE_AI_MODEL", "replicate:auto").strip()
+    replicate_generation_model = source.get(
+        "DIVA_REPLICATE_GENERATION_MODEL", "black-forest-labs/flux-schnell"
+    ).strip()
+    replicate_edit_model = source.get("DIVA_REPLICATE_EDIT_MODEL", "google/nano-banana").strip()
     openai_images_endpoint = source.get(
         "OPENAI_IMAGES_ENDPOINT", "https://api.openai.com/v1/images"
     ).strip()
@@ -250,14 +306,28 @@ def load_settings(
         raise ConfigurationError("OPENAI_RESPONSES_ENDPOINT must be an absolute HTTP(S) URL")
     if parsed_responses_url.username is not None or parsed_responses_url.password is not None:
         raise ConfigurationError("OPENAI_RESPONSES_ENDPOINT must not contain credentials")
-    if (
-        transcription_enabled or knowledge_enabled or document_ai_enabled or image_ai_enabled
-    ) and not raw_openai_api_key:
-        raise ConfigurationError("OPENAI_API_KEY is required when OpenAI features are enabled")
+    if transcription_enabled and not (raw_groq_api_key or raw_openai_api_key):
+        raise ConfigurationError(
+            "GROQ_API_KEY or OPENAI_API_KEY is required when transcription is enabled"
+        )
+    if (knowledge_enabled or document_ai_enabled) and not any(
+        (raw_gemini_api_key, raw_groq_api_key, raw_cloudflare_api_token, raw_openai_api_key)
+    ):
+        raise ConfigurationError(
+            "Gemini, Groq, Cloudflare or OpenAI credentials are required for language AI"
+        )
+    if image_ai_enabled and not (raw_replicate_api_token or raw_openai_api_key):
+        raise ConfigurationError(
+            "REPLICATE_API_TOKEN or OPENAI_API_KEY is required when image AI is enabled"
+        )
+    if bool(raw_cloudflare_api_token) != bool(raw_cloudflare_account_id):
+        raise ConfigurationError(
+            "CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be configured together"
+        )
     if not transcription_model:
         raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must not be empty")
-    if transcription_enabled and transcription_model != "whisper-1":
-        raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must be whisper-1")
+    if not groq_transcription_model:
+        raise ConfigurationError("DIVA_GROQ_TRANSCRIPTION_MODEL must not be empty")
     if not knowledge_model:
         raise ConfigurationError("DIVA_KNOWLEDGE_MODEL must not be empty")
     if not advanced_routing_version:
@@ -266,6 +336,25 @@ def load_settings(
         raise ConfigurationError("DIVA_ADVANCED_DOCUMENT_MODEL must not be empty")
     if not image_ai_model:
         raise ConfigurationError("DIVA_IMAGE_AI_MODEL must not be empty")
+    for key, value in (
+        ("DIVA_GEMINI_LANGUAGE_MODEL", gemini_language_model),
+        ("DIVA_GROQ_LANGUAGE_MODEL", groq_language_model),
+        ("DIVA_CLOUDFLARE_LANGUAGE_MODEL", cloudflare_language_model),
+        ("DIVA_REPLICATE_GENERATION_MODEL", replicate_generation_model),
+        ("DIVA_REPLICATE_EDIT_MODEL", replicate_edit_model),
+    ):
+        if not value:
+            raise ConfigurationError(f"{key} must not be empty")
+    for key, value in (
+        ("GROQ_TRANSCRIPTION_ENDPOINT", groq_transcription_endpoint),
+        ("GROQ_CHAT_ENDPOINT", groq_chat_endpoint),
+        ("GEMINI_CHAT_ENDPOINT", gemini_chat_endpoint),
+    ):
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
+            raise ConfigurationError(f"{key} must be an absolute HTTP(S) URL")
+        if parsed.username is not None or parsed.password is not None:
+            raise ConfigurationError(f"{key} must not contain credentials")
     parsed_images_url = urlsplit(openai_images_endpoint)
     if parsed_images_url.scheme not in {"http", "https"} or parsed_images_url.hostname is None:
         raise ConfigurationError("OPENAI_IMAGES_ENDPOINT must be an absolute HTTP(S) URL")
@@ -294,11 +383,23 @@ def load_settings(
         telegram_local_files_root=Path(raw_local_files_root) if raw_local_files_root else None,
         media_proxy_url=media_proxy_url,
         openai_api_key=raw_openai_api_key or None,
+        groq_api_key=raw_groq_api_key or None,
+        gemini_api_key=raw_gemini_api_key or None,
+        cloudflare_api_token=raw_cloudflare_api_token or None,
+        cloudflare_account_id=raw_cloudflare_account_id or None,
+        replicate_api_token=raw_replicate_api_token or None,
         openai_proxy_url=openai_proxy_url,
         groq_proxy_url=groq_proxy_url,
         gemini_proxy_url=gemini_proxy_url,
         openai_transcription_endpoint=raw_openai_endpoint,
+        groq_transcription_endpoint=groq_transcription_endpoint,
+        groq_transcription_model=groq_transcription_model,
         openai_responses_endpoint=raw_responses_endpoint,
+        groq_chat_endpoint=groq_chat_endpoint,
+        gemini_chat_endpoint=gemini_chat_endpoint,
+        gemini_language_model=gemini_language_model,
+        groq_language_model=groq_language_model,
+        cloudflare_language_model=cloudflare_language_model,
         transcription_enabled=transcription_enabled,
         transcription_model=transcription_model,
         knowledge_enabled=knowledge_enabled,
@@ -309,6 +410,8 @@ def load_settings(
         advanced_routing_version=advanced_routing_version,
         advanced_document_model=advanced_document_model,
         image_ai_model=image_ai_model,
+        replicate_generation_model=replicate_generation_model,
+        replicate_edit_model=replicate_edit_model,
         openai_images_endpoint=openai_images_endpoint.rstrip("/"),
         otel_enabled=otel_enabled,
         otel_endpoint=otel_endpoint.rstrip("/") or None,

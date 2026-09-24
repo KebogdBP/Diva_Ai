@@ -26,13 +26,13 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.transcription_enabled is False
     assert settings.transcription_model == "whisper-1"
     assert settings.knowledge_enabled is False
-    assert settings.knowledge_model == "gpt-6-luna"
+    assert settings.knowledge_model == "gemini-3.8-flash"
     assert settings.ocr_enabled is False
     assert settings.advanced_document_ai_enabled is False
     assert settings.advanced_image_ai_enabled is False
     assert settings.advanced_routing_version == "advanced-v1"
-    assert settings.advanced_document_model == "gpt-6-luna"
-    assert settings.image_ai_model == "gpt-image-2.5-sunburst"
+    assert settings.advanced_document_model == "gemini-3.8-flash"
+    assert settings.image_ai_model == "replicate:auto"
     assert settings.openai_images_endpoint == "https://api.openai.com/v1/images"
     assert settings.otel_enabled is False
     assert settings.otel_endpoint is None
@@ -262,27 +262,21 @@ def test_settings_repr_does_not_reveal_token() -> None:
     assert "audio_enabled=False" in rendered
 
 
-def test_enabled_transcription_requires_key_and_supported_model() -> None:
-    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+def test_enabled_transcription_requires_a_provider_key() -> None:
+    with pytest.raises(ConfigurationError, match="GROQ_API_KEY or OPENAI_API_KEY"):
         load_settings({"DIVA_TRANSCRIPTION_ENABLED": "true"})
-    with pytest.raises(ConfigurationError, match="whisper-1"):
-        load_settings(
-            {
-                "DIVA_TRANSCRIPTION_ENABLED": "true",
-                "OPENAI_API_KEY": "secret",
-                "DIVA_TRANSCRIPTION_MODEL": "gpt-transcribe",
-            }
-        )
+    configured = load_settings({"DIVA_TRANSCRIPTION_ENABLED": "true", "GROQ_API_KEY": "secret"})
+    assert configured.groq_transcription_model == "whisper-large-v3-turbo"
 
 
-def test_enabled_knowledge_requires_openai_key() -> None:
-    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+def test_enabled_knowledge_requires_a_language_provider() -> None:
+    with pytest.raises(ConfigurationError, match="language AI"):
         load_settings({"DIVA_KNOWLEDGE_ENABLED": "true"})
 
     configured = load_settings(
         {
             "DIVA_KNOWLEDGE_ENABLED": "true",
-            "OPENAI_API_KEY": "secret",
+            "GEMINI_API_KEY": "secret",
         }
     )
     assert configured.knowledge_enabled is True
@@ -293,16 +287,27 @@ def test_enabled_telemetry_requires_endpoint() -> None:
         load_settings({"DIVA_OTEL_ENABLED": "true"})
 
 
-@pytest.mark.parametrize(
-    "flag",
-    ["DIVA_ADVANCED_DOCUMENT_AI_ENABLED", "DIVA_ADVANCED_IMAGE_AI_ENABLED"],
-)
-def test_enabled_advanced_provider_requires_openai_key(flag: str) -> None:
-    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
-        load_settings({flag: "true"})
+def test_enabled_document_ai_requires_language_provider() -> None:
+    with pytest.raises(ConfigurationError, match="language AI"):
+        load_settings({"DIVA_ADVANCED_DOCUMENT_AI_ENABLED": "true"})
+    configured = load_settings(
+        {"DIVA_ADVANCED_DOCUMENT_AI_ENABLED": "true", "GROQ_API_KEY": "secret"}
+    )
+    assert configured.groq_api_key == "secret"
 
-    configured = load_settings({flag: "true", "OPENAI_API_KEY": "secret"})
-    assert configured.openai_api_key == "secret"
+
+def test_enabled_image_ai_requires_image_provider() -> None:
+    with pytest.raises(ConfigurationError, match="REPLICATE_API_TOKEN"):
+        load_settings({"DIVA_ADVANCED_IMAGE_AI_ENABLED": "true"})
+    configured = load_settings(
+        {"DIVA_ADVANCED_IMAGE_AI_ENABLED": "true", "REPLICATE_API_TOKEN": "secret"}
+    )
+    assert configured.replicate_api_token == "secret"  # noqa: S105 - inert test fixture
+
+
+def test_cloudflare_credentials_must_be_configured_together() -> None:
+    with pytest.raises(ConfigurationError, match="configured together"):
+        load_settings({"CLOUDFLARE_API_TOKEN": "secret"})
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", " TRUE "])

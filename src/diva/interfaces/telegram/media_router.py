@@ -21,13 +21,16 @@ from diva.application.session_service import TelegramShell
 from diva.core.artifacts import Artifact
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, UserId
-from diva.core.media import MediaProgress
+from diva.core.media import MediaProgress, TimeRange
 from diva.intelligence.durable import TranscriptionGateway
+from diva.intelligence.durable_advanced import AdvancedGateway, AdvancedTask
 from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import (
+    AdvancedCallback,
     MediaCallback,
     TranscriptionCallback,
     decode_media_callback,
+    encode_advanced_callback,
     encode_media_callback,
     encode_transcription_callback,
 )
@@ -97,6 +100,13 @@ _ACTION_LABELS = {
     MediaAction.DOCUMENT_TO_PDF: "📄 Конвертировать в PDF",
     MediaAction.PDF_SIGN: "✍️ Добавить подпись Diva_Ai",
 }
+_ADVANCED_ACTION_LABELS = {
+    AdvancedTask.OCR: "🔤 Распознать текст (OCR)",
+    AdvancedTask.UNDERSTAND: "🧠 Понять документ",
+    AdvancedTask.UPSCALE: "✨ Улучшить качество AI",
+    AdvancedTask.REMOVE_BACKGROUND: "🪄 Удалить фон AI",
+    AdvancedTask.STYLE: "🎨 Стилизовать изображение AI",
+}
 
 
 class TelegramProgressReporter:
@@ -135,10 +145,18 @@ def media_actions_keyboard(
     artifact: Artifact,
     service: MediaActionGateway,
     transcriptions: TranscriptionGateway | None = None,
+    advanced: AdvancedGateway | None = None,
 ) -> InlineKeyboardMarkup | None:
     available = service.available_actions(artifact)
     transcription_available = transcriptions is not None and transcriptions.available(artifact)
-    if not available and not transcription_available:
+    advanced_tasks = (
+        ()
+        if advanced is None
+        else tuple(
+            task for task in advanced.available_tasks(artifact) if task in _ADVANCED_ACTION_LABELS
+        )
+    )
+    if not available and not transcription_available and not advanced_tasks:
         return None
     rows = [
         [
@@ -161,6 +179,15 @@ def media_actions_keyboard(
             ]
             for output in TranscriptExportFormat
         )
+    rows.extend(
+        [
+            InlineKeyboardButton(
+                text=_ADVANCED_ACTION_LABELS[task],
+                callback_data=encode_advanced_callback(AdvancedCallback(task, artifact.id)),
+            )
+        ]
+        for task in advanced_tasks
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -228,22 +255,30 @@ async def handle_media_download_url(
     source_message_id: int,
     video_height: int | None = None,
     audio_bitrate_kbps: int | None = None,
+    time_range: TimeRange | None = None,
 ) -> None:
     if module == "video" and video_height is None:
         video_height = 720
     if module == "audio" and audio_bitrate_kbps is None:
         audio_bitrate_kbps = 192
     quality = video_height if module == "video" else audio_bitrate_kbps
-    progress_message = await message.answer("⏳ Начинаю загрузку…")
+    start_text = (
+        "⏳ Загружаю и обрезаю видео…" if time_range is not None else "⏳ Начинаю загрузку…"
+    )
+    progress_message = await message.answer(start_text)
     progress = TelegramProgressReporter(progress_message.edit_text)
     result = await downloads.execute(
         module,
         url,
         owner_user_id=user_id,
         chat_id=chat_id.value,
-        idempotency_key=(f"telegram:{chat_id}:{source_message_id}:{module}.download:{quality}"),
+        idempotency_key=(
+            f"telegram:{chat_id}:{source_message_id}:{module}.download:{quality}"
+            + ("" if time_range is None else f":trim:{time_range.start_ms}:{time_range.end_ms}")
+        ),
         video_height=video_height,
         audio_bitrate_kbps=audio_bitrate_kbps,
+        time_range=time_range,
         progress=progress.report,
     )
     if result.queued:

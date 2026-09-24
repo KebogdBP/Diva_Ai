@@ -14,6 +14,7 @@ from diva.application.ports.files import ContentSource
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
 from diva.intelligence.durable import TranscriptionGateway
+from diva.intelligence.durable_advanced import AdvancedGateway
 from diva.interfaces.telegram.media_router import media_actions_keyboard
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -35,6 +36,7 @@ async def handle_file_upload(
     chat_id: ChatId,
     actions: MediaActionGateway,
     transcriptions: TranscriptionGateway | None = None,
+    advanced: AdvancedGateway | None = None,
 ) -> None:
     uploaded = _uploaded_file(message)
     is_photo = isinstance(uploaded, PhotoSize)
@@ -53,7 +55,7 @@ async def handle_file_upload(
         policy=policy,
     )
     prefix = "Этот файл уже принят." if result.duplicate else "✅ Файл принят и проверен."
-    keyboard = media_actions_keyboard(result.artifact, actions, transcriptions)
+    keyboard = media_actions_keyboard(result.artifact, actions, transcriptions, advanced)
     text = f"{prefix}\n📎 {result.artifact.filename}\n\n" + (
         "Что вы хотите сделать?" if keyboard is not None else "Для этого формата пока нет действий."
     )
@@ -71,6 +73,7 @@ def build_file_router(
     source_factory: UploadSourceFactory,
     actions: MediaActionGateway,
     transcriptions: TranscriptionGateway | None = None,
+    advanced: AdvancedGateway | None = None,
 ) -> Router:
     router = Router(name="file_intake")
 
@@ -85,6 +88,7 @@ def build_file_router(
             chat_id,
             actions,
             transcriptions,
+            advanced,
         )
 
     router.message.register(upload, F.document | F.video | F.audio | F.photo)

@@ -17,6 +17,7 @@ from diva.application.media_actions import (
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.errors import CapabilityDisabledError, NotFoundError, UnsupportedInputError
 from diva.core.identifiers import ArtifactId, OperationId, UserId
+from diva.core.media import TimeRange
 
 NOW = datetime(2026, 9, 24, 12, tzinfo=UTC)
 ARTIFACT_ID = ArtifactId(UUID("00000000-0000-4000-8000-000000000001"))
@@ -200,8 +201,8 @@ def test_media_download_runs_selected_handler_through_workflow() -> None:
     source = object()
     calls = []
 
-    async def handler(url, video_height, audio_bitrate_kbps, progress):
-        calls.append((url, video_height, audio_bitrate_kbps, progress))
+    async def handler(url, video_height, audio_bitrate_kbps, time_range, progress):
+        calls.append((url, video_height, audio_bitrate_kbps, time_range, progress))
         return source
 
     policy = IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"}))
@@ -213,12 +214,14 @@ def test_media_download_runs_selected_handler_through_workflow() -> None:
             owner_user_id=UserId(42),
             chat_id=100,
             idempotency_key="download:1",
+            time_range=TimeRange(1_000, 2_000),
         )
     )
 
     assert not result.duplicate
     assert calls[0][0] == "https://example.com/video"
     assert calls[0][1:3] == (720, None)
+    assert calls[0][3] == TimeRange(1_000, 2_000)
     assert workflow.calls[0][0] is source
     assert workflow.calls[0][1]["capability_id"] == "video.download"
 

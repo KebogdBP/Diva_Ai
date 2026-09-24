@@ -30,6 +30,7 @@ from diva.core.errors import (
 )
 from diva.core.identifiers import ArtifactId, JobId, OperationId, UserId, UuidFactory
 from diva.core.jobs import Job
+from diva.core.media import TimeRange
 from diva.core.operations import Operation
 from diva.core.time import Clock
 
@@ -108,12 +109,15 @@ class DurableMediaService:
         idempotency_key: str,
         video_height: int | None = None,
         audio_bitrate_kbps: int | None = None,
+        time_range: TimeRange | None = None,
     ) -> MediaActionResult:
         if module not in self._download_handlers:
             raise CapabilityDisabledError("media download is disabled")
         video_height, audio_bitrate_kbps = normalized_download_quality(
             module, video_height, audio_bitrate_kbps
         )
+        if time_range is not None and module != "video":
+            raise UnsupportedInputError("download trimming is only supported for video")
         payload = {
             "handler": "media",
             "kind": "download",
@@ -126,6 +130,9 @@ class DurableMediaService:
             payload["video_height"] = str(video_height)
         if audio_bitrate_kbps is not None:
             payload["audio_bitrate_kbps"] = str(audio_bitrate_kbps)
+        if time_range is not None:
+            payload["trim_start_ms"] = str(time_range.start_ms)
+            payload["trim_end_ms"] = str(time_range.end_ms)
         return self._enqueue(
             f"{module}.download",
             owner_user_id,
@@ -260,14 +267,17 @@ class DurableMediaService:
             handler = self._download_handlers[module]
             video_height = _optional_int(job.payload.get("video_height"))
             audio_bitrate_kbps = _optional_int(job.payload.get("audio_bitrate_kbps"))
+            time_range = _optional_time_range(job.payload)
             video_height, audio_bitrate_kbps = normalized_download_quality(
                 module, video_height, audio_bitrate_kbps
             )
+            if time_range is not None and module != "video":
+                raise ValidationError("durable media trim payload is invalid")
         except (KeyError, ValueError) as error:
             raise ValidationError("durable media download payload is invalid") from error
 
         async def source(progress: ProgressCallback) -> ContentSource:
-            return await handler(url, video_height, audio_bitrate_kbps, progress)
+            return await handler(url, video_height, audio_bitrate_kbps, time_range, progress)
 
         return source
 
@@ -348,6 +358,7 @@ class QueuedMediaDownloads:
         idempotency_key: str,
         video_height: int | None = None,
         audio_bitrate_kbps: int | None = None,
+        time_range: TimeRange | None = None,
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult:
         return await self._service.enqueue_download(
@@ -358,8 +369,19 @@ class QueuedMediaDownloads:
             idempotency_key=idempotency_key,
             video_height=video_height,
             audio_bitrate_kbps=audio_bitrate_kbps,
+            time_range=time_range,
         )
 
 
 def _optional_int(value: str | None) -> int | None:
     return None if value is None else int(value)
+
+
+def _optional_time_range(payload: Mapping[str, str]) -> TimeRange | None:
+    raw_start = payload.get("trim_start_ms")
+    raw_end = payload.get("trim_end_ms")
+    if raw_start is None and raw_end is None:
+        return None
+    if raw_start is None or raw_end is None:
+        raise ValidationError("durable media trim payload is incomplete")
+    return TimeRange(int(raw_start), int(raw_end))

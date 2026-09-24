@@ -8,7 +8,7 @@ import pytest
 from diva.application.ports.media import DownloadJob, FFmpegJob
 from diva.application.ports.processes import ProcessRequest
 from diva.core.errors import ValidationError
-from diva.core.media import MediaKind
+from diva.core.media import MediaKind, TimeRange
 
 
 @pytest.mark.parametrize(
@@ -70,6 +70,20 @@ def test_audio_download_job_rejects_unsupported_bitrate(bitrate: int) -> None:
             10,
             timedelta(seconds=1),
             audio_bitrate_kbps=bitrate,
+        )
+
+
+def test_audio_download_job_rejects_video_trim_range() -> None:
+    with pytest.raises(ValidationError):
+        DownloadJob(
+            "https://example.com/audio",
+            MediaKind.AUDIO,
+            "audio.mp3",
+            1,
+            10,
+            timedelta(seconds=1),
+            audio_bitrate_kbps=192,
+            time_range=TimeRange(0, 1_000),
         )
 
 

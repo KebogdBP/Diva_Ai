@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ArtifactId, ChatId, OperationId, UserId
+from diva.core.identifiers import ArtifactId, ChatId, OperationId, TranscriptId, UserId
 from diva.intelligence.durable import TranscriptionActionResult
 from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram import transcription_router
@@ -18,8 +18,10 @@ from diva.interfaces.telegram.callback_codec import (
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.transcription_router import (
+    TelegramTranscriptReadyNotifier,
     build_transcription_router,
     handle_transcription_callback,
+    knowledge_actions_keyboard,
 )
 
 
@@ -74,3 +76,19 @@ def test_transcription_callback_requires_data_and_router_is_guarded() -> None:
     router = build_transcription_router(Gateway(), RussianPresenter())
     assert router.name == "transcription"
     assert len(router.callback_query.handlers) == 1
+
+
+def test_transcript_ready_notifier_sends_knowledge_buttons() -> None:
+    transcript_id = TranscriptId(UUID("50000000-0000-4000-8000-000000000001"))
+    keyboard = knowledge_actions_keyboard(transcript_id)
+    bot = SimpleNamespace(send_message=AsyncMock())
+
+    asyncio.run(TelegramTranscriptReadyNotifier(bot).notify(100, transcript_id))
+
+    assert len(keyboard.inline_keyboard) == 3
+    assert all(row[0].callback_data.startswith("k:1:") for row in keyboard.inline_keyboard)
+    bot.send_message.assert_awaited_once()
+    assert (
+        bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard
+        == keyboard.inline_keyboard
+    )

@@ -88,6 +88,9 @@ media workers и TTL cleanup и всегда закрывает фоновые �
 Phase 5 media engine использует системные FFmpeg/FFprobe и pinned `yt-dlp`. Video и Audio можно
 независимо отключить через `DIVA_VIDEO_ENABLED` и `DIVA_AUDIO_ENABLED`. Обработка публикует
 нормализованный прогресс в operation events, а Telegram-обновления ограничены по частоте.
+После отправки ссылки Telegram предлагает видео или MP3, затем качество: 480p/720p/1080p для
+видео и 128/192/320 kbps для MP3. Видео можно скачать полностью либо указать начало и конец
+фрагмента в секундах, `MM:SS` или `HH:MM:SS`; обрезка выполняется FFmpeg после безопасной загрузки.
 
 Phase 6 использует встроенную durable-очередь SQLite с atomic claim, lease/heartbeat,
 exponential backoff, per-user/per-resource admission и delivery ledger. Redis сознательно отложен
@@ -95,7 +98,8 @@ exponential backoff, per-user/per-resource admission и delivery ledger. Redis �
 
 Phase 7 добавляет subtitle-first транскрибацию, нормализованные сегменты и экспорты TXT, DOCX,
 PDF, SRT и VTT. Возможность выключена по умолчанию. Для включения задаются
-`DIVA_TRANSCRIPTION_ENABLED=true` и `OPENAI_API_KEY`; ключ хранится только в `.env`. Длинное медиа
+`DIVA_TRANSCRIPTION_ENABLED=true` и `GROQ_API_KEY` (предпочтительно) либо `OPENAI_API_KEY`; ключ
+хранится только в `.env`. Длинное медиа
 подготавливается FFmpeg ограниченными chunks, задача выполняется durable worker `external_ai`, а
 повторный экспорт использует сохранённый transcript. Выбор провайдера и срок миграции описаны в
 ADR-0007.
@@ -106,7 +110,10 @@ grounded Q&A. Команды `/summary <transcript_id> [short|detailed|study|mee
 возвращают текстовый artifact со ссылками на сегменты и таймкоды. Возможность выключена по
 умолчанию; для неё нужны `DIVA_KNOWLEDGE_ENABLED=true` и `OPENAI_API_KEY`. Контекст, число вызовов
 и стоимость ограничены, данные transcript передаются модели как недоверенный JSON, а Q&A получает
-только найденные сегменты. Решение и обязательная evaluation suite описаны в ADR-0008.
+только найденные сегменты. Gemini, Groq, Cloudflare Workers AI и OpenAI объединены versioned
+router с fallback только при временной ошибке. После готовности транскрипта бот показывает кнопки
+summary, глав и вопроса, поэтому копировать внутренний ID не требуется. Решение и обязательная
+evaluation suite описаны в ADR-0008.
 
 Phase 9 добавляет независимый модуль Images и команду `/image`. После загрузки изображения доступны
 анализ, resize до 1280 px, сжатие, WebP, квадратная обрезка, поворот и очистка метаданных. Pillow
@@ -134,8 +141,11 @@ Phase 12 добавляет команды `/ocr`, `/docunderstand`, `/doccompar
 Poppler и Tesseract; document/image AI проходит versioned provider router с fallback только при
 временной недоступности. Все группы выключены по умолчанию (`DIVA_OCR_ENABLED`,
 `DIVA_ADVANCED_DOCUMENT_AI_ENABLED`, `DIVA_ADVANCED_IMAGE_AI_ENABLED`), а внешние группы требуют
-`OPENAI_API_KEY` и Pro entitlement. Фактические integer usage/cost rows сохраняются по operation и
-видны через `/status`. Evaluation budgets и thresholds описаны в
+языковой provider (Gemini/Groq/Cloudflare/OpenAI) или image provider (Replicate/OpenAI).
+При выключенном billing тестовый режим не требует Pro entitlement. После загрузки подходящего
+изображения или документа AI-действия доступны кнопками; `/aigenerate <описание>` создаёт новое
+изображение. Фактические integer usage/cost rows сохраняются по operation и видны через `/status`.
+Evaluation budgets и thresholds описаны в
 [`docs/product/advanced-ai-evaluation.md`](docs/product/advanced-ai-evaluation.md) и ADR-0012.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).

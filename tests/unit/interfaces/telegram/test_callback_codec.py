@@ -8,21 +8,48 @@ from hypothesis import strategies as st
 
 from diva.application.media_actions import MediaAction
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ArtifactId, OperationId
+from diva.core.identifiers import ArtifactId, OperationId, TranscriptId
+from diva.intelligence.durable_advanced import AdvancedTask
 from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import (
     TELEGRAM_CALLBACK_LIMIT,
+    AdvancedCallback,
     CallbackAction,
+    KnowledgeCallback,
+    KnowledgeCallbackAction,
     MediaCallback,
     OperationCallback,
     TranscriptionCallback,
+    decode_advanced_callback,
     decode_callback,
+    decode_knowledge_callback,
     decode_media_callback,
     decode_transcription_callback,
+    encode_advanced_callback,
     encode_callback,
+    encode_knowledge_callback,
     encode_media_callback,
     encode_transcription_callback,
 )
+
+
+@given(st.uuids(version=4), st.sampled_from(list(AdvancedTask)))
+def test_advanced_callback_round_trip(value: UUID, task: AdvancedTask) -> None:
+    callback = AdvancedCallback(task, ArtifactId(value))
+    assert decode_advanced_callback(encode_advanced_callback(callback)) == callback
+
+
+@given(st.uuids(version=4), st.sampled_from(list(KnowledgeCallbackAction)))
+def test_knowledge_callback_round_trip(value: UUID, action: KnowledgeCallbackAction) -> None:
+    callback = KnowledgeCallback(action, TranscriptId(value))
+    assert decode_knowledge_callback(encode_knowledge_callback(callback)) == callback
+
+
+@pytest.mark.parametrize("decoder", [decode_advanced_callback, decode_knowledge_callback])
+@pytest.mark.parametrize("payload", ["", "x" * 65, "a:1:bad:not-base64!", "k:1:q:AAAA"])
+def test_ai_callbacks_reject_malformed_payload(decoder, payload: str) -> None:
+    with pytest.raises(ValidationError):
+        decoder(payload)
 
 
 @given(st.uuids(version=4))

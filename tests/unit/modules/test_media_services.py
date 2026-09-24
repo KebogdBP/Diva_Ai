@@ -119,12 +119,33 @@ def test_video_inspect_and_download_map_to_ports() -> None:
     assert source.job.kind is MediaKind.VIDEO
     assert downloader.calls[0][0].max_items == 10
 
+    trimmed = video.download(
+        VideoDownloadCommand(
+            "https://example.com/v",
+            100,
+            time_range=TimeRange(1_000, 2_000),
+        )
+    )
+    assert trimmed.job.time_range == TimeRange(1_000, 2_000)
+
 
 @pytest.mark.parametrize("items", [0, 11])
 def test_video_download_enforces_playlist_limit(items: int) -> None:
     video, *_ = services()
     with pytest.raises(LimitExceededError):
         video.download(VideoDownloadCommand("https://example.com", 10, items))
+
+
+def test_video_download_rejects_trim_longer_than_two_hours() -> None:
+    video, *_ = services()
+    with pytest.raises(LimitExceededError):
+        video.download(
+            VideoDownloadCommand(
+                "https://example.com",
+                10,
+                time_range=TimeRange(0, 2 * 60 * 60 * 1000 + 1),
+            )
+        )
 
 
 @pytest.mark.parametrize("target", [MediaFormat.MP4, MediaFormat.WEBM, MediaFormat.MKV])

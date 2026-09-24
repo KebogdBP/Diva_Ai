@@ -15,6 +15,7 @@ from diva.application.ports.transactions import UnitOfWork
 from diva.core.artifacts import Artifact, ArtifactKind
 from diva.core.errors import CapabilityDisabledError, NotFoundError, UnsupportedInputError
 from diva.core.identifiers import ArtifactId, OperationId, UserId
+from diva.core.media import TimeRange
 from diva.core.time import Clock
 
 type UnitOfWorkFactory = Callable[[], UnitOfWork]
@@ -23,7 +24,7 @@ type MultiMediaActionHandler = Callable[
     [tuple[Artifact, ...], ProgressCallback], Awaitable[ContentSource]
 ]
 type MediaDownloadHandler = Callable[
-    [str, int | None, int | None, ProgressCallback], Awaitable[ContentSource]
+    [str, int | None, int | None, TimeRange | None, ProgressCallback], Awaitable[ContentSource]
 ]
 
 
@@ -160,6 +161,7 @@ class MediaDownloadGateway(Protocol):
         idempotency_key: str,
         video_height: int | None = None,
         audio_bitrate_kbps: int | None = None,
+        time_range: TimeRange | None = None,
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult: ...
 
@@ -260,6 +262,7 @@ class MediaDownloadService:
         idempotency_key: str,
         video_height: int | None = None,
         audio_bitrate_kbps: int | None = None,
+        time_range: TimeRange | None = None,
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult:
         capability_id = f"{module}.download"
@@ -271,9 +274,10 @@ class MediaDownloadService:
         video_height, audio_bitrate_kbps = normalized_download_quality(
             module, video_height, audio_bitrate_kbps
         )
+        _validate_download_time_range(module, time_range)
 
         async def source_factory(progress: ProgressCallback) -> ContentSource:
-            return await handler(url, video_height, audio_bitrate_kbps, progress)
+            return await handler(url, video_height, audio_bitrate_kbps, time_range, progress)
 
         result = await self._workflow.execute(
             source_factory,
@@ -306,3 +310,8 @@ def normalized_download_quality(
     ):
         raise UnsupportedInputError("audio download quality is invalid")
     return video_height, audio_bitrate_kbps
+
+
+def _validate_download_time_range(module: str, time_range: TimeRange | None) -> None:
+    if time_range is not None and module != "video":
+        raise UnsupportedInputError("download trimming is only supported for video")

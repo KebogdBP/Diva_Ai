@@ -11,10 +11,18 @@ from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, OperationId, TranscriptId, UserId
 from diva.intelligence.durable_knowledge import KnowledgeActionResult
 from diva.intelligence.language import SummaryStyle
+from diva.interfaces.telegram.callback_codec import (
+    KnowledgeCallback,
+    KnowledgeCallbackAction,
+    encode_knowledge_callback,
+)
 from diva.interfaces.telegram.knowledge_router import (
+    KnowledgeQuestionSessions,
     build_knowledge_router,
     handle_answer,
     handle_chapters,
+    handle_knowledge_callback,
+    handle_pending_question,
     handle_summary,
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
@@ -85,4 +93,55 @@ def test_knowledge_router_registers_three_guarded_commands() -> None:
     router = build_knowledge_router(Gateway(), RussianPresenter())
 
     assert router.name == "knowledge"
-    assert len(router.message.handlers) == 3
+    assert len(router.message.handlers) == 4
+    assert len(router.callback_query.handlers) == 1
+
+
+def test_knowledge_callback_enqueues_summary_and_starts_question(monkeypatch) -> None:
+    from diva.interfaces.telegram import knowledge_router
+
+    monkeypatch.setattr(knowledge_router, "Message", SimpleNamespace)
+    transcript_id = TranscriptId(UUID("50000000-0000-4000-8000-000000000001"))
+    gateway = Gateway()
+    sessions = KnowledgeQuestionSessions()
+    telegram_message = SimpleNamespace(answer=AsyncMock())
+
+    async def scenario() -> None:
+        summary = SimpleNamespace(
+            id="callback-summary",
+            data=encode_knowledge_callback(
+                KnowledgeCallback(KnowledgeCallbackAction.SUMMARY, transcript_id)
+            ),
+            answer=AsyncMock(),
+            message=telegram_message,
+        )
+        question = SimpleNamespace(
+            id="callback-question",
+            data=encode_knowledge_callback(
+                KnowledgeCallback(KnowledgeCallbackAction.QUESTION, transcript_id)
+            ),
+            answer=AsyncMock(),
+            message=telegram_message,
+        )
+        await handle_knowledge_callback(summary, gateway, sessions, UserId(42), ChatId(100))
+        await handle_knowledge_callback(question, gateway, sessions, UserId(42), ChatId(100))
+
+    asyncio.run(scenario())
+
+    assert gateway.calls[0][0] == "summary"
+    assert sessions.pending(UserId(42), ChatId(100))
+    assert telegram_message.answer.await_count == 2
+
+
+def test_pending_question_uses_saved_transcript() -> None:
+    transcript_id = TranscriptId(UUID("50000000-0000-4000-8000-000000000001"))
+    sessions = KnowledgeQuestionSessions()
+    sessions.begin(UserId(42), ChatId(100), transcript_id)
+    gateway = Gateway()
+    item = _message("What happened?")
+
+    asyncio.run(handle_pending_question(item, gateway, sessions, UserId(42), ChatId(100)))
+
+    assert gateway.calls[0][0] == "answer"
+    assert gateway.calls[0][1] == (transcript_id, "What happened?")
+    assert not sessions.pending(UserId(42), ChatId(100))

@@ -19,7 +19,7 @@ from diva.core.errors import (
     ValidationError,
 )
 from diva.core.identifiers import ArtifactId, OperationId, UserId
-from diva.core.media import MediaKind
+from diva.core.media import MediaKind, TimeRange
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
 from diva.infrastructure.media.ytdlp import YtDlpAdapter
 
@@ -218,6 +218,40 @@ class DownloadRunner(Runner):
         return ProcessResult(request.argv, self.returncode, b"", b"")
 
 
+class TrimDownloadRunner:
+    def __init__(
+        self,
+        *,
+        probe_stdout: bytes = b'{"format":{"duration":"30.0"}}',
+        probe_returncode: int = 0,
+        ffmpeg_returncode: int = 0,
+        write_trimmed: bool = True,
+    ) -> None:
+        self.probe_stdout = probe_stdout
+        self.probe_returncode = probe_returncode
+        self.ffmpeg_returncode = ffmpeg_returncode
+        self.write_trimmed = write_trimmed
+        self.calls = []
+
+    async def run(self, request):
+        self.calls.append(request)
+        executable = request.argv[0]
+        if executable == "yt-dlp":
+            template = Path(request.argv[request.argv.index("--output") + 1])
+            template.with_name(template.name.replace("%(ext)s", "mp4")).write_bytes(b"source")
+            return ProcessResult(request.argv, 0, b"", b"")
+        if executable == "ffprobe":
+            return ProcessResult(
+                request.argv,
+                self.probe_returncode,
+                self.probe_stdout,
+                b"probe failed",
+            )
+        if self.write_trimmed:
+            Path(request.argv[-1]).write_bytes(b"trimmed")
+        return ProcessResult(request.argv, self.ffmpeg_returncode, b"", b"trim failed")
+
+
 def job(**overrides) -> DownloadJob:
     values = {
         "url": "https://example.com/watch",
@@ -306,6 +340,64 @@ def test_ytdlp_normalizes_byte_progress() -> None:
     assert len(reports) == 1
     assert reports[0].fraction == 0.5
     assert reports[0].unit.value == "bytes"
+
+
+def test_ytdlp_trims_downloaded_video_with_bounded_ffmpeg_command() -> None:
+    runner = TrimDownloadRunner()
+    source = YtDlpAdapter(runner, resolver=Resolver()).download(
+        job(max_bytes=100, time_range=TimeRange(5_000, 12_000))
+    )
+
+    async def consume() -> tuple[str, str, bytes]:
+        async with source.open() as incoming:
+            return (
+                incoming.filename,
+                incoming.declared_mime_type or "",
+                b"".join([part async for part in incoming.chunks]),
+            )
+
+    assert asyncio.run(consume()) == ("video-trimmed.mp4", "video/mp4", b"trimmed")
+    assert [call.argv[0] for call in runner.calls] == ["yt-dlp", "ffprobe", "ffmpeg"]
+    ffmpeg = runner.calls[2].argv
+    assert ffmpeg[ffmpeg.index("-ss") + 1] == "5.000"
+    assert ffmpeg[ffmpeg.index("-t") + 1] == "7.000"
+    assert "+faststart" in ffmpeg
+
+
+@pytest.mark.parametrize(
+    ("runner", "time_range", "error"),
+    [
+        (TrimDownloadRunner(probe_returncode=1), TimeRange(0, 1_000), UnsupportedInputError),
+        (TrimDownloadRunner(probe_stdout=b"bad"), TimeRange(0, 1_000), UnsupportedInputError),
+        (
+            TrimDownloadRunner(probe_stdout=b'{"format":{"duration":"0"}}'),
+            TimeRange(0, 1_000),
+            UnsupportedInputError,
+        ),
+        (TrimDownloadRunner(), TimeRange(20_000, 31_000), ValidationError),
+        (
+            TrimDownloadRunner(ffmpeg_returncode=1),
+            TimeRange(1_000, 2_000),
+            UnsupportedInputError,
+        ),
+        (
+            TrimDownloadRunner(write_trimmed=False),
+            TimeRange(1_000, 2_000),
+            UnsupportedInputError,
+        ),
+    ],
+)
+def test_ytdlp_rejects_invalid_trim_results(runner, time_range, error) -> None:
+    source = YtDlpAdapter(runner, resolver=Resolver()).download(
+        job(max_bytes=100, time_range=time_range)
+    )
+
+    async def open_source() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(error):
+        asyncio.run(open_source())
 
 
 def test_ytdlp_enforces_playlist_and_output_limits() -> None:

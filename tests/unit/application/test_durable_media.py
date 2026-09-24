@@ -26,6 +26,7 @@ from diva.core.errors import (
 )
 from diva.core.identifiers import ArtifactId, JobId, OperationId, UserId
 from diva.core.jobs import Job
+from diva.core.media import TimeRange
 from diva.core.operations import Operation
 from diva.infrastructure.database.connection import connection_factory, open_connection
 from diva.infrastructure.database.migrations import migrate
@@ -91,7 +92,7 @@ def setup_service(
     async def action_handler(artifact, progress):
         return source
 
-    async def download_handler(url, video_height, audio_bitrate_kbps, progress):
+    async def download_handler(url, video_height, audio_bitrate_kbps, time_range, progress):
         return source
 
     async def multi_handler(artifacts, progress):
@@ -219,6 +220,7 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
             owner_user_id=UserId(42),
             chat_id=100,
             idempotency_key="download:1",
+            time_range=TimeRange(5_000, 15_000),
         )
     )
     lease = claim(jobs, "network")
@@ -229,6 +231,8 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
     assert workflow.calls[0][0] is source
     lease_payload = lease.job.payload
     assert lease_payload["video_height"] == "720"
+    assert lease_payload["trim_start_ms"] == "5000"
+    assert lease_payload["trim_end_ms"] == "15000"
 
 
 def test_multi_artifact_action_is_enqueued_and_handled(tmp_path: Path) -> None:

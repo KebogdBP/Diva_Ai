@@ -41,8 +41,6 @@ _LANGUAGE_NAMES = {
 
 
 class OpenAITranscriptionProvider:
-    provider_id = "openai"
-
     def __init__(
         self,
         api_key: str,
@@ -53,6 +51,8 @@ class OpenAITranscriptionProvider:
         cost_microunits_per_minute: int = 6_000,
         proxy_url: str | None = None,
         session_factory: SessionFactory | None = None,
+        provider_id: str = "openai",
+        supported_models: frozenset[str] = frozenset({"whisper-1"}),
     ) -> None:
         if not api_key.strip():
             raise ValueError("OpenAI API key must not be empty")
@@ -60,6 +60,8 @@ class OpenAITranscriptionProvider:
             raise ValueError("OpenAI transcription limits must be positive")
         if cost_microunits_per_minute < 0:
             raise ValueError("OpenAI transcription cost must not be negative")
+        if not provider_id.strip() or not supported_models:
+            raise ValueError("transcription provider ID and models must not be empty")
         self._api_key = api_key.strip()
         self._endpoint = endpoint
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
@@ -67,9 +69,19 @@ class OpenAITranscriptionProvider:
         self._cost_microunits_per_minute = cost_microunits_per_minute
         self._proxy_url = proxy_url
         self._session_factory = session_factory or self._new_session
+        self._provider_id = provider_id.strip()
+        self._supported_models = supported_models
+
+    @property
+    def provider_id(self) -> str:
+        return self._provider_id
 
     def __repr__(self) -> str:
-        return f"OpenAITranscriptionProvider(endpoint={self._endpoint!r}, api_key=<configured>)"
+        return (
+            "OpenAITranscriptionProvider("
+            f"provider_id={self._provider_id!r}, endpoint={self._endpoint!r}, "
+            "api_key=<configured>)"
+        )
 
     def _new_session(self) -> aiohttp.ClientSession:
         return aiohttp.ClientSession(timeout=self._timeout)
@@ -79,10 +91,10 @@ class OpenAITranscriptionProvider:
         audio: tuple[PreparedAudio, ...],
         request: TranscriptionRequest,
     ) -> tuple[TranscriptChunk, ...]:
-        if request.model != "whisper-1":
-            raise UnsupportedInputError("configured transcription adapter requires whisper-1")
+        if request.model not in self._supported_models:
+            raise UnsupportedInputError("configured transcription model is not supported")
         if request.diarization:
-            raise UnsupportedInputError("whisper-1 does not provide speaker diarization")
+            raise UnsupportedInputError("configured transcription model has no speaker diarization")
         if not audio:
             raise ValidationError("prepared audio must contain at least one chunk")
         chunks: list[TranscriptChunk] = []
@@ -111,13 +123,15 @@ class OpenAITranscriptionProvider:
                         payload = await _bounded_response(response, self._max_response_bytes)
                         if response.status == 429 or response.status >= 500:
                             raise ExternalServiceUnavailableError(
-                                "OpenAI transcription is temporarily unavailable"
+                                f"{self._provider_id} transcription is temporarily unavailable"
                             )
                         if response.status >= 400:
-                            raise ValidationError("OpenAI rejected the transcription request")
+                            raise ValidationError(
+                                f"{self._provider_id} rejected the transcription request"
+                            )
                 except (TimeoutError, aiohttp.ClientError) as error:
                     raise ExternalServiceUnavailableError(
-                        "OpenAI transcription request failed"
+                        f"{self._provider_id} transcription request failed"
                     ) from error
                 chunks.append(
                     _parse_transcription(
@@ -125,6 +139,7 @@ class OpenAITranscriptionProvider:
                         prepared,
                         request,
                         self._cost_microunits_per_minute,
+                        self._provider_id,
                     )
                 )
         return tuple(chunks)
@@ -147,6 +162,7 @@ def _parse_transcription(
     prepared: PreparedAudio,
     request: TranscriptionRequest,
     cost_per_minute: int,
+    provider_id: str,
 ) -> TranscriptChunk:
     try:
         root = json.loads(payload)
@@ -159,7 +175,7 @@ def _parse_transcription(
         raw_language = str(root.get("language", "und")).strip().lower()
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
         raise ExternalServiceUnavailableError(
-            "OpenAI returned an invalid transcription response"
+            f"{provider_id} returned an invalid transcription response"
         ) from error
     duration_ms = max(prepared.duration_ms, max(segment.end_ms for segment in segments))
     language = request.language or _LANGUAGE_NAMES.get(raw_language, raw_language)

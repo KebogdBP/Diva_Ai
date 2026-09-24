@@ -6,6 +6,13 @@ All notable changes to Diva_Ai are documented here.
 
 ### Added
 
+- Кнопочный AI flow для OCR, анализа документов, обработки изображений и действий над готовым
+  транскриптом без ручного ввода artifact/transcript ID.
+- Multi-provider routing: Gemini, Groq, Cloudflare Workers AI и OpenAI для structured language
+  tasks; Groq Whisper для транскрибации; Replicate/OpenAI для image AI.
+- Выбор качества 480p/720p/1080p, полный файл или временной фрагмент для video URL downloads и
+  обязательный выбор 128/192/320 kbps для MP3.
+
 - Product baseline: user flows, capability catalog, metrics, limits, and ADR-0001.
 - Python 3.13 project foundation with typed configuration and automated checks.
 - Managed FFmpeg/FFprobe/yt-dlp media toolchain with independent Video and Audio services.

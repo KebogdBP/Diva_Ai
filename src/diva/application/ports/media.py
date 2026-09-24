@@ -10,7 +10,7 @@ from typing import Protocol
 from diva.application.ports.files import ContentSource
 from diva.core.artifacts import Artifact
 from diva.core.errors import ValidationError
-from diva.core.media import MediaInfo, MediaKind, MediaProgress
+from diva.core.media import MediaInfo, MediaKind, MediaProgress, TimeRange
 
 type ProgressCallback = Callable[[MediaProgress], Awaitable[None]]
 
@@ -48,6 +48,7 @@ class DownloadJob:
     timeout: timedelta
     video_height: int | None = None
     audio_bitrate_kbps: int | None = None
+    time_range: TimeRange | None = None
 
     def __post_init__(self) -> None:
         if not self.url.strip():
@@ -64,6 +65,8 @@ class DownloadJob:
             if self.video_height not in {None, 480, 720, 1080}:
                 raise ValidationError("video height must be 480, 720 or 1080")
         elif self.kind is MediaKind.AUDIO:
+            if self.time_range is not None:
+                raise ValidationError("audio download trimming is not supported")
             if self.video_height is not None:
                 raise ValidationError("audio download must not define a video height")
             if self.audio_bitrate_kbps not in {None, 128, 192, 320}:

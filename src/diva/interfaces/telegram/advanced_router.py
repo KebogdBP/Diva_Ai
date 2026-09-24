@@ -5,13 +5,14 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, UserId
 from diva.intelligence.durable_advanced import AdvancedGateway, AdvancedTask
+from diva.interfaces.telegram.callback_codec import decode_advanced_callback
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
     ErrorBoundaryMiddleware,
@@ -65,6 +66,44 @@ async def handle_advanced(
     await message.answer(f"Advanced AI задача {status}. ID операции: {result.operation_id}")
 
 
+async def handle_advanced_callback(
+    callback: CallbackQuery,
+    advanced: AdvancedGateway,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> None:
+    if callback.data is None:
+        raise ValidationError("AI callback has no data")
+    payload = decode_advanced_callback(callback.data)
+    if payload.task not in {
+        AdvancedTask.OCR,
+        AdvancedTask.UNDERSTAND,
+        AdvancedTask.UPSCALE,
+        AdvancedTask.REMOVE_BACKGROUND,
+        AdvancedTask.STYLE,
+    }:
+        raise ValidationError("Эта AI-функция требует дополнительного описания")
+    argument = (
+        "Создай выразительную художественную версию, сохрани главный объект и композицию"
+        if payload.task is AdvancedTask.STYLE
+        else ""
+    )
+    result = await advanced.enqueue(
+        payload.task,
+        (payload.artifact_id,),
+        argument,
+        owner_user_id=user_id,
+        chat_id=chat_id.value,
+        idempotency_key=f"telegram:{chat_id}:{callback.id}:advanced.{payload.task.value}",
+    )
+    await callback.answer("AI-задача поставлена в очередь")
+    if isinstance(callback.message, Message):
+        status = "уже выполняется" if result.duplicate else "принята"
+        await callback.message.answer(
+            f"✨ AI-задача {status}. Я отправлю результат сюда.\nID: {result.operation_id}"
+        )
+
+
 def build_advanced_router(
     advanced: AdvancedGateway,
     presenter: RussianPresenter,
@@ -79,11 +118,20 @@ def build_advanced_router(
 
         return execute
 
+    async def callback(
+        query: CallbackQuery,
+        user_id: UserId,
+        chat_id: ChatId,
+    ) -> None:
+        await handle_advanced_callback(query, advanced, user_id, chat_id)
+
     for command in _COMMANDS:
         router.message.register(handler(command), Command(command))
-    router.message.outer_middleware(ErrorBoundaryMiddleware(presenter))
-    router.message.outer_middleware(CorrelationMiddleware())
-    router.message.outer_middleware(UserContextMiddleware())
+    router.callback_query.register(callback, F.data.startswith("a:"))
+    for observer in (router.message, router.callback_query):
+        observer.outer_middleware(ErrorBoundaryMiddleware(presenter))
+        observer.outer_middleware(CorrelationMiddleware())
+        observer.outer_middleware(UserContextMiddleware())
     return router
 
 

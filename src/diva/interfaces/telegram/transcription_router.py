@@ -2,19 +2,57 @@
 
 from __future__ import annotations
 
-from aiogram import F, Router
-from aiogram.types import CallbackQuery, Message
+from aiogram import Bot, F, Router
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ChatId, UserId
+from diva.core.identifiers import ChatId, TranscriptId, UserId
 from diva.intelligence.durable import TranscriptionGateway
-from diva.interfaces.telegram.callback_codec import decode_transcription_callback
+from diva.interfaces.telegram.callback_codec import (
+    KnowledgeCallback,
+    KnowledgeCallbackAction,
+    decode_transcription_callback,
+    encode_knowledge_callback,
+)
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
+
+
+def knowledge_actions_keyboard(transcript_id: TranscriptId) -> InlineKeyboardMarkup:
+    actions = (
+        ("📝 Краткое содержание", KnowledgeCallbackAction.SUMMARY),
+        ("🧭 Главы и таймкоды", KnowledgeCallbackAction.CHAPTERS),
+        ("❓ Задать вопрос", KnowledgeCallbackAction.QUESTION),
+    )
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=label,
+                    callback_data=encode_knowledge_callback(
+                        KnowledgeCallback(action, transcript_id)
+                    ),
+                )
+            ]
+            for label, action in actions
+        ]
+    )
+
+
+class TelegramTranscriptReadyNotifier:
+    def __init__(self, bot: Bot) -> None:
+        self._bot = bot
+
+    async def notify(self, chat_id: int, transcript_id: TranscriptId) -> None:
+        await self._bot.send_message(
+            chat_id,
+            "✅ Транскрипт готов. Что дальше?",
+            reply_markup=knowledge_actions_keyboard(transcript_id),
+        )
 
 
 async def handle_transcription_callback(

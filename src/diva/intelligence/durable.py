@@ -21,7 +21,14 @@ from diva.core.errors import (
     UnsupportedInputError,
     ValidationError,
 )
-from diva.core.identifiers import ArtifactId, JobId, OperationId, UserId, UuidFactory
+from diva.core.identifiers import (
+    ArtifactId,
+    JobId,
+    OperationId,
+    TranscriptId,
+    UserId,
+    UuidFactory,
+)
 from diva.core.jobs import Job
 from diva.core.operations import Operation, OperationStatus
 from diva.core.time import Clock
@@ -53,6 +60,10 @@ class TranscriptionGateway(Protocol):
     ) -> TranscriptionActionResult: ...
 
 
+class TranscriptReadyNotifier(Protocol):
+    async def notify(self, chat_id: int, transcript_id: TranscriptId) -> None: ...
+
+
 class DurableTranscriptionService:
     def __init__(
         self,
@@ -68,6 +79,7 @@ class DurableTranscriptionService:
         uuid_factory: UuidFactory,
         *,
         model: str,
+        ready_notifier: TranscriptReadyNotifier | None = None,
     ) -> None:
         if not model.strip():
             raise ValidationError("transcription model must not be empty")
@@ -82,6 +94,7 @@ class DurableTranscriptionService:
         self._clock = clock
         self._uuid_factory = uuid_factory
         self._model = model.strip()
+        self._ready_notifier = ready_notifier
 
     def available(self, artifact: Artifact) -> bool:
         capability = self._capabilities.get("transcript.create")
@@ -161,7 +174,26 @@ class DurableTranscriptionService:
         if operation.status is not OperationStatus.DELIVERING or result_artifact is None:
             raise ConflictError("transcription operation cannot be delivered")
         await self._delivery.deliver(result_artifact, DeliveryTarget(chat_id))
+        if self._ready_notifier is not None:
+            transcript_id = self._transcript_id(artifact_id, operation.id, owner_user_id)
+            await self._ready_notifier.notify(chat_id, transcript_id)
         self._transition(operation, OperationStatus.SUCCEEDED)
+
+    def _transcript_id(
+        self,
+        artifact_id: ArtifactId,
+        operation_id: OperationId,
+        owner_user_id: UserId,
+    ) -> TranscriptId:
+        with self._unit_of_work_factory() as unit_of_work:
+            transcripts = tuple(
+                transcript
+                for transcript in unit_of_work.transcripts.list_for_input(artifact_id)
+                if transcript.operation_id == operation_id
+            )
+        if len(transcripts) != 1 or transcripts[0].owner_user_id != owner_user_id:
+            raise ConflictError("transcription operation has invalid transcript")
+        return transcripts[0].id
 
     def _artifact(self, artifact_id: ArtifactId, owner_user_id: UserId) -> Artifact:
         with self._unit_of_work_factory() as unit_of_work:

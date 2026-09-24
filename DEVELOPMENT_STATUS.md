@@ -2,7 +2,7 @@
 
 Последнее обновление: 2026-09-25
 Текущая фаза: **Phase 13 Scale and operations — DONE**
-Состояние продукта: **Все локальные фазы реализованы; live AI evaluation Phase 7/8/12 ожидает API key**
+Состояние продукта: **Все локальные фазы реализованы; multi-provider AI подключён, live evaluation продолжается**
 
 ## 1. Правила этого документа
 
@@ -231,13 +231,19 @@ sdist/wheel. Production invoice UI выключен до утверждения 
 - [x] Реализованы provider-neutral image upscale/background/style/generation contracts и adapter.
 - [x] Versioned routes поддерживают feature flags и fallback только для transient failure.
 - [x] Migration 0006 сохраняет actual operation usage/cost; `/status` показывает microunits.
-- [ ] Выполнить live semantic evaluation всех внешних capabilities. Блокировка: локально и на сервере
-  отсутствует `OPENAI_API_KEY`; mocked score не считается доказательством качества.
+- [ ] Выполнить live semantic evaluation всех внешних capabilities на фиксированном наборе;
+  наличие credentials само по себе не считается доказательством качества.
 
 Evidence локальной реализации Phase 12: `src/diva/intelligence/document_ai.py`, `image_ai.py`,
 `routing.py`, `durable_advanced.py`, local/OpenAI adapters, evaluation dataset v1 и ADR-0012.
 Локальные contract/deterministic gates проходят; Tesseract 5.5.2 и Poppler 4.06 обнаружены. Полный
 gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+Дополнение 2026-09-25: добавлены Gemini/Groq/Cloudflare OpenAI-compatible structured adapters,
+Groq Whisper, Replicate image adapter, ordered transient fallback и кнопочный Telegram UX для
+OCR/document/image AI. После транскрипции доступны кнопки summary, chapters и conversational Q&A.
+Тестовый режим без billing не требует entitlement. Production credentials остаются только во
+внешнем `.env`; секреты не записываются в Git.
 
 ## 16. Phase 13 checklist
 
@@ -266,7 +272,7 @@ backup timer active/enabled; немедленный restore drill заверши
 
 Следующие действия:
 
-1. Добавить `OPENAI_API_KEY` только во внешний server `.env`.
+1. Проверить production credentials Gemini, Groq, Cloudflare и Replicate через server smoke.
 2. Выполнить live evaluations Phase 7, 8 и 12 на фиксированных RU/EN/mixed datasets.
 3. Включать AI feature flags по одному только после прохождения их quality thresholds.
 4. Утвердить production Stars offers/prices перед включением billing UI.

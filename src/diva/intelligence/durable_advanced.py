@@ -62,6 +62,8 @@ class AdvancedActionResult:
 
 
 class AdvancedGateway(Protocol):
+    def available_tasks(self, artifact: Artifact) -> tuple[AdvancedTask, ...]: ...
+
     async def enqueue(
         self,
         task: AdvancedTask,
@@ -93,6 +95,7 @@ class DurableAdvancedService:
         uuid_factory: UuidFactory,
         *,
         max_image_input_bytes: int = 20 * 1024 * 1024,
+        enforce_entitlement: bool = True,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._jobs = jobs
@@ -109,6 +112,17 @@ class DurableAdvancedService:
         self._clock = clock
         self._uuid_factory = uuid_factory
         self._max_image_input_bytes = max_image_input_bytes
+        self._enforce_entitlement = enforce_entitlement
+
+    def available_tasks(self, artifact: Artifact) -> tuple[AdvancedTask, ...]:
+        available: list[AdvancedTask] = []
+        for task in AdvancedTask:
+            if task in {AdvancedTask.COMPARE, AdvancedTask.GENERATE}:
+                continue
+            capability = self._capabilities.get(f"advanced.{task.value}")
+            if capability.enabled and artifact.kind in capability.input_kinds:
+                available.append(task)
+        return tuple(available)
 
     async def enqueue(
         self,
@@ -128,11 +142,12 @@ class DurableAdvancedService:
         capability = self._capabilities.get(f"advanced.{task.value}")
         if not capability.enabled:
             raise CapabilityDisabledError("advanced AI capability is disabled")
-        await asyncio.to_thread(
-            self._billing.require_entitlement,
-            owner_user_id,
-            capability.entitlement,
-        )
+        if self._enforce_entitlement:
+            await asyncio.to_thread(
+                self._billing.require_entitlement,
+                owner_user_id,
+                capability.entitlement,
+            )
         now = self._clock.now()
         operation = Operation.create(
             operation_id=OperationId.new(self._uuid_factory),
@@ -359,6 +374,9 @@ class DurableAdvancedService:
 class QueuedAdvanced:
     def __init__(self, service: DurableAdvancedService) -> None:
         self._service = service
+
+    def available_tasks(self, artifact: Artifact) -> tuple[AdvancedTask, ...]:
+        return self._service.available_tasks(artifact)
 
     async def enqueue(
         self,

@@ -18,6 +18,7 @@ _BOT_COMMANDS = [
     BotCommand(command="audio", description="Возможности для аудио"),
     BotCommand(command="image", description="Возможности для изображений"),
     BotCommand(command="document", description="Возможности для документов"),
+    BotCommand(command="aigenerate", description="Генерация AI-изображения"),
 ]
 
 
