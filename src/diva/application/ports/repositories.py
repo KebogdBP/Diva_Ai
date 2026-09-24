@@ -7,12 +7,19 @@ from datetime import datetime, timedelta
 from typing import Protocol
 
 from diva.core.artifacts import Artifact
+from diva.core.billing import (
+    BillingAccount,
+    CreditReservation,
+    PaymentEvent,
+    QuotaCounter,
+)
 from diva.core.capabilities import ResourceClass
 from diva.core.delivery import DeliveryRecord
 from diva.core.events import OperationEvent
 from diva.core.identifiers import (
     ArtifactId,
     ChatId,
+    CreditReservationId,
     JobId,
     OperationId,
     TranscriptId,
@@ -132,3 +139,52 @@ class TranscriptRepository(Protocol):
     def add(self, transcript: Transcript) -> None: ...
 
     def list_for_input(self, artifact_id: ArtifactId) -> Sequence[Transcript]: ...
+
+
+class BillingRepository(Protocol):
+    """Transactional account, credit, payment and quota persistence."""
+
+    def get_account(self, user_id: UserId) -> BillingAccount | None: ...
+
+    def add_account(self, account: BillingAccount) -> None: ...
+
+    def save_account(self, account: BillingAccount, *, expected_updated_at: datetime) -> None: ...
+
+    def get_reservation(self, reservation_id: CreditReservationId) -> CreditReservation | None: ...
+
+    def get_reservation_for_operation(
+        self,
+        operation_id: OperationId,
+    ) -> CreditReservation | None: ...
+
+    def add_reservation(self, reservation: CreditReservation) -> None: ...
+
+    def save_reservation(
+        self,
+        reservation: CreditReservation,
+        *,
+        expected_updated_at: datetime,
+    ) -> None: ...
+
+    def list_reserved(self, *, limit: int) -> Sequence[CreditReservation]: ...
+
+    def list_reservations_for_user(self, user_id: UserId) -> Sequence[CreditReservation]: ...
+
+    def get_payment_event(self, provider_event_id: str) -> PaymentEvent | None: ...
+
+    def add_payment_event(self, event: PaymentEvent) -> None: ...
+
+    def list_payment_events_for_user(self, user_id: UserId) -> Sequence[PaymentEvent]: ...
+
+    def get_quota(
+        self,
+        user_id: UserId,
+        quota_key: str,
+        period_key: str,
+    ) -> QuotaCounter | None: ...
+
+    def add_quota(self, counter: QuotaCounter) -> None: ...
+
+    def save_quota(self, counter: QuotaCounter, *, expected_updated_at: datetime) -> None: ...
+
+    def list_quotas_for_user(self, user_id: UserId) -> Sequence[QuotaCounter]: ...

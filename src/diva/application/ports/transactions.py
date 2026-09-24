@@ -7,6 +7,7 @@ from typing import Protocol, Self
 
 from diva.application.ports.repositories import (
     ArtifactRepository,
+    BillingRepository,
     DeliveryRepository,
     JobRepository,
     OperationEventRepository,
@@ -39,6 +40,9 @@ class UnitOfWork(Protocol):
 
     @property
     def transcripts(self) -> TranscriptRepository: ...
+
+    @property
+    def billing(self) -> BillingRepository: ...
 
     def __enter__(self) -> Self: ...
 

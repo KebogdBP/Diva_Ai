@@ -39,6 +39,7 @@ class Settings:
     telegram_request_timeout_seconds: int = 60
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
+    billing_enabled: bool = False
     video_enabled: bool = True
     audio_enabled: bool = True
     image_enabled: bool = True
@@ -73,6 +74,7 @@ class Settings:
             f"telegram_request_timeout_seconds={self.telegram_request_timeout_seconds!r}, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
+            f"billing_enabled={self.billing_enabled!r}, "
             f"video_enabled={self.video_enabled!r}, "
             f"audio_enabled={self.audio_enabled!r}, "
             f"image_enabled={self.image_enabled!r}, "
@@ -212,6 +214,7 @@ def load_settings(
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED",
             default=True,
         ),
+        billing_enabled=_parse_boolean(source, "DIVA_BILLING_ENABLED", default=False),
         video_enabled=_parse_boolean(source, "DIVA_VIDEO_ENABLED", default=True),
         audio_enabled=_parse_boolean(source, "DIVA_AUDIO_ENABLED", default=True),
         image_enabled=_parse_boolean(source, "DIVA_IMAGE_ENABLED", default=True),

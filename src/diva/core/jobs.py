@@ -41,6 +41,7 @@ class Job:
     available_at: datetime
     created_at: datetime
     updated_at: datetime
+    priority: int = 0
     error_code: str | None = None
 
     def __post_init__(self) -> None:
@@ -53,6 +54,12 @@ class Job:
             raise ValidationError("job max_attempts must be a positive integer")
         if self.attempt > self.max_attempts:
             raise ValidationError("job attempt must not exceed max_attempts")
+        if (
+            not isinstance(self.priority, int)
+            or isinstance(self.priority, bool)
+            or not 0 <= self.priority <= 100
+        ):
+            raise ValidationError("job priority must be an integer between 0 and 100")
         if any(
             not isinstance(key, str) or not key.strip() or not isinstance(value, str)
             for key, value in self.payload.items()
@@ -89,6 +96,7 @@ class Job:
         payload: Mapping[str, str],
         now: datetime,
         available_at: datetime | None = None,
+        priority: int = 0,
     ) -> Job:
         normalized_now = as_utc(now)
         return cls(
@@ -103,6 +111,7 @@ class Job:
             available_at=normalized_now if available_at is None else available_at,
             created_at=normalized_now,
             updated_at=normalized_now,
+            priority=priority,
         )
 
     def start(self, *, at: datetime) -> Job:

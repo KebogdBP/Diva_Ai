@@ -11,6 +11,7 @@ from uuid import uuid4
 from aiogram import Bot, Dispatcher
 
 from diva.application.artifact_cleanup import ArtifactCleanupService, ArtifactCleanupWorker
+from diva.application.billing import BillingService
 from diva.application.delivery_ledger import DeliveryLedgerService, LedgeredArtifactDelivery
 from diva.application.durable_jobs import ClaimPolicy, DurableJobService
 from diva.application.durable_media import (
@@ -57,6 +58,7 @@ from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLa
 from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
 from diva.infrastructure.media.ytdlp import YtDlpAdapter
+from diva.infrastructure.payments.telegram import TelegramStarsInvoiceSender
 from diva.infrastructure.processes import AsyncioProcessRunner
 from diva.infrastructure.resource_limiter import InProcessResourceLimiter
 from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
@@ -69,6 +71,7 @@ from diva.intelligence.knowledge import KnowledgeService
 from diva.intelligence.language import ModelBudget
 from diva.intelligence.transcription import TranscriptionService
 from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
+from diva.interfaces.telegram.billing_router import build_billing_router
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.file_router import build_file_router
 from diva.interfaces.telegram.knowledge_router import build_knowledge_router
@@ -147,10 +150,16 @@ def build_telegram_application(
         + image_capabilities(enabled=settings.image_enabled)
         + document_capabilities(enabled=settings.document_enabled)
     )
+    billing = BillingService(
+        lambda: SQLiteUnitOfWork(factory),
+        clock,
+        uuid4,
+    )
     durable_jobs = DurableJobService(
         lambda: SQLiteUnitOfWork(factory),
         clock,
         uuid4,
+        billing_lifecycle=billing,
     )
     job_controller = DurableJobController(durable_jobs)
     shell = TelegramShellService(
@@ -165,6 +174,11 @@ def build_telegram_application(
         "common",
         build_common_router(shell, presenter),
         enabled=settings.telegram_common_enabled,
+    )
+    registry.register(
+        "billing",
+        build_billing_router(billing, TelegramStarsInvoiceSender(bot), presenter),
+        enabled=settings.billing_enabled,
     )
 
     store = FilesystemArtifactStore(settings.data_dir / "artifacts")

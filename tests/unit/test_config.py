@@ -24,6 +24,7 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_request_timeout_seconds == 60
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
+    assert settings.billing_enabled is False
     assert settings.video_enabled is True
     assert settings.audio_enabled is True
     assert settings.image_enabled is True
@@ -55,6 +56,7 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_KNOWLEDGE_MODEL": " custom-model ",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
+            "DIVA_BILLING_ENABLED": "yes",
             "DIVA_VIDEO_ENABLED": "false",
             "DIVA_AUDIO_ENABLED": "off",
             "DIVA_IMAGE_ENABLED": "no",
@@ -84,6 +86,7 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.knowledge_model == "custom-model"
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
+    assert settings.billing_enabled is True
     assert settings.video_enabled is False
     assert settings.audio_enabled is False
     assert settings.image_enabled is False
@@ -107,6 +110,7 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_DATA_DIR", "bad\x00path", "null byte"),
         ("DIVA_TELEGRAM_COMMON_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TELEGRAM_FILE_INTAKE_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_BILLING_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_VIDEO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_AUDIO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_IMAGE_ENABLED", "sometimes", "must be a boolean"),

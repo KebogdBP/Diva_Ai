@@ -29,6 +29,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0008-grounded-knowledge-and-responses-api.md`](docs/adr/0008-grounded-knowledge-and-responses-api.md).
 - [`docs/adr/0009-bounded-pillow-image-module.md`](docs/adr/0009-bounded-pillow-image-module.md).
 - [`docs/adr/0010-bounded-local-document-toolchain.md`](docs/adr/0010-bounded-local-document-toolchain.md).
+- [`docs/adr/0011-integer-credit-ledger-and-telegram-stars.md`](docs/adr/0011-integer-credit-ledger-and-telegram-stars.md).
 
 ## Границы проекта
 
@@ -104,6 +105,14 @@ Phase 10 добавляет `/document` и durable-операции PDF: split, 
 `/imagespdf <artifact_id> ...`. pypdf, Poppler, LibreOffice, ReportLab и Pillow скрыты за
 `DocumentProcessor`; page/input/output limits и проверки corrupt/encrypted/empty input обязательны.
 Архитектура и visual QA описаны в ADR-0010.
+
+Phase 11 добавляет планы, entitlements, периодические quota counters и целочисленный credit ledger.
+Покупка кредитов через Telegram Stars (`XTR`) доступна командами `/plans` и `/buy <offer>` только
+при `DIVA_BILLING_ENABLED=true`; до утверждения коммерческих цен флаг выключен. Payment events
+append-only и идемпотентны, credits резервируются на operation и атомарно commit/release вместе с
+terminal transition. План задаёт приоритет durable-очереди, но не обходит resource/per-user limits.
+Support diagnostics показывает только статусы и счётчики без содержимого пользовательских файлов.
+Подробности — ADR-0011.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

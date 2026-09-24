@@ -3,20 +3,33 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Protocol
 
+from diva.application.ports.repositories import BillingRepository
 from diva.application.ports.transactions import UnitOfWork
 from diva.core.capabilities import ResourceClass
 from diva.core.errors import ConflictError, DivaError, ErrorCode, NotFoundError, ValidationError
 from diva.core.events import OperationEvent
-from diva.core.identifiers import EventId, JobId, UuidFactory
+from diva.core.identifiers import EventId, JobId, OperationId, UserId, UuidFactory
 from diva.core.jobs import Job, JobLease, JobStatus
 from diva.core.operations import Operation, OperationStatus
 from diva.core.time import Clock
 
 type UnitOfWorkFactory = Callable[[], UnitOfWork]
+
+
+class BillingLifecycle(Protocol):
+    def queue_priority_in(self, repository: BillingRepository, user_id: UserId) -> int: ...
+
+    def settle_terminal(
+        self,
+        repository: BillingRepository,
+        operation_id: OperationId,
+        status: OperationStatus,
+    ) -> object | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,17 +94,20 @@ class DurableJobService:
         uuid_factory: UuidFactory,
         *,
         retry_policy: RetryPolicy = RetryPolicy(),
+        billing_lifecycle: BillingLifecycle | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._clock = clock
         self._uuid_factory = uuid_factory
         self._retry_policy = retry_policy
+        self._billing_lifecycle = billing_lifecycle
 
     def enqueue(self, job: Job) -> None:
         with self._unit_of_work_factory() as unit_of_work:
             operation = self._operation(unit_of_work, job)
             if operation.status is not OperationStatus.PENDING:
                 raise ConflictError("durable job requires a pending operation")
+            job = self._prioritize(unit_of_work, operation, job)
             queued = operation.transition_to(OperationStatus.QUEUED, at=self._clock.now())
             unit_of_work.jobs.add(job)
             unit_of_work.operations.save(queued, expected_updated_at=operation.updated_at)
@@ -109,6 +125,7 @@ class DurableJobService:
                     raise ConflictError("duplicate operation has no durable job")
                 unit_of_work.commit()
                 return jobs[0], False
+            job = self._prioritize(unit_of_work, persisted, job)
             queued = persisted.transition_to(OperationStatus.QUEUED, at=self._clock.now())
             unit_of_work.jobs.add(job)
             unit_of_work.operations.save(queued, expected_updated_at=persisted.updated_at)
@@ -172,6 +189,11 @@ class DurableJobService:
             if completed is not None:
                 unit_of_work.operations.save(completed, expected_updated_at=operation.updated_at)
             self._event(unit_of_work, current, "job.succeeded", {"attempt": current.attempt})
+            self._settle_billing(
+                unit_of_work,
+                current.operation_id,
+                OperationStatus.SUCCEEDED,
+            )
             unit_of_work.commit()
         return succeeded
 
@@ -204,6 +226,11 @@ class DurableJobService:
                         failed_operation,
                         expected_updated_at=operation.updated_at,
                     )
+                self._settle_billing(
+                    unit_of_work,
+                    current.operation_id,
+                    OperationStatus.FAILED,
+                )
             unit_of_work.jobs.release_lease(current.id, worker_id=lease.worker_id)
             unit_of_work.jobs.save(updated, expected_updated_at=current.updated_at)
             self._event(unit_of_work, current, event_type, data)
@@ -232,6 +259,11 @@ class DurableJobService:
                     expected_updated_at=operation.updated_at,
                 )
             self._event(unit_of_work, current, "job.cancelled", {"attempt": current.attempt})
+            self._settle_billing(
+                unit_of_work,
+                current.operation_id,
+                OperationStatus.CANCELLED,
+            )
             unit_of_work.commit()
         return cancelled
 
@@ -260,6 +292,11 @@ class DurableJobService:
                             terminal,
                             expected_updated_at=operation.updated_at,
                         )
+                    self._settle_billing(
+                        unit_of_work,
+                        current.operation_id,
+                        OperationStatus.FAILED,
+                    )
                 unit_of_work.jobs.release_lease(current.id, worker_id=lease.worker_id)
                 unit_of_work.jobs.save(updated, expected_updated_at=current.updated_at)
                 self._event(
@@ -271,6 +308,28 @@ class DurableJobService:
                 recovered.append(current.id)
             unit_of_work.commit()
         return tuple(recovered)
+
+    def _settle_billing(
+        self,
+        unit_of_work: UnitOfWork,
+        operation_id: OperationId,
+        status: OperationStatus,
+    ) -> None:
+        if self._billing_lifecycle is not None:
+            self._billing_lifecycle.settle_terminal(
+                unit_of_work.billing,
+                operation_id,
+                status,
+            )
+
+    def _prioritize(self, unit_of_work: UnitOfWork, operation: Operation, job: Job) -> Job:
+        if self._billing_lifecycle is None:
+            return job
+        plan_priority = self._billing_lifecycle.queue_priority_in(
+            unit_of_work.billing,
+            operation.owner_user_id,
+        )
+        return replace(job, priority=max(job.priority, plan_priority))
 
     def observe(self) -> Sequence[QueueObservation]:
         now = self._clock.now()

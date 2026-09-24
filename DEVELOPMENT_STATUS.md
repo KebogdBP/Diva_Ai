@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 11 Billing and plans — IN PROGRESS**
-Состояние продукта: **Phase 10 завершена локально; live AI evaluation Phase 7/8 ожидает API key**
+Текущая фаза: **Phase 12 Advanced AI — IN PROGRESS**
+Состояние продукта: **Phase 11 завершена локально; live AI evaluation Phase 7/8 ожидает API key**
 
 ## 1. Правила этого документа
 
@@ -35,8 +35,8 @@
 | 8. Summary/Q&A | IN PROGRESS | 8/9 | Live model evaluation требует API key |
 | 9. Images | DONE | 7/7 | — |
 | 10. Documents | DONE | 8/8 | — |
-| 11. Billing | NOT STARTED | 0/8 | Measured usage/cost |
-| 12. Advanced AI | NOT STARTED | 0/6 | Billing + evaluations |
+| 11. Billing | DONE | 8/8 | — |
+| 12. Advanced AI | IN PROGRESS | 0/6 | Live providers require API key |
 | 13. Scale/operations | NOT STARTED | 0/8 | Measured bottleneck |
 
 ## 3. Phase 0 checklist
@@ -208,25 +208,41 @@ LibreOffice: 1 страница, 28,570 bytes; повторный PNG-render в�
 Полный gate Phase 10: 948 тестов, 95.12% общей line/branch coverage, Ruff, strict mypy и сборка
 sdist/wheel.
 
-## 14. Ближайший milestone
+## 14. Phase 11 checklist
 
-**Milestone M11 — Billing and plans**
+- [x] Добавлены immutable plans, entitlements и server-owned credit offers.
+- [x] Добавлены integer-only balances и reserve/commit/release state machine без `float`.
+- [x] Миграция 0005 хранит accounts, reservations, append-only payments и quota counters.
+- [x] Telegram Stars boundary проверяет user-bound payload, `XTR` и точную сумму offer.
+- [x] Payment callbacks идемпотентны при повторной доставке и рестарте процесса.
+- [x] Terminal durable-job transition атомарно commit/release существующий резерв.
+- [x] Queue claim учитывает plan priority, сохраняя per-user/resource admission limits.
+- [x] Reconciliation и support diagnostics без пользовательского содержимого покрыты тестами.
+
+Evidence завершения Phase 11: `src/diva/core/billing.py`,
+`src/diva/application/billing.py`, `src/diva/infrastructure/payments`, migration 0005 и ADR-0011.
+Полный gate Phase 11: 974 теста, 94.03% общей line/branch coverage, Ruff, strict mypy и сборка
+sdist/wheel. Production invoice UI выключен до утверждения владельцем реальных offers/prices.
+
+## 15. Ближайший milestone
+
+**Milestone M12 — Advanced AI**
 
 Результат:
 
-- планы, entitlements и quota counters;
-- целочисленный credit ledger reservation/commit/release;
-- Telegram Stars adapter и идемпотентные callbacks;
-- reconciliation и безопасная support diagnostics.
+- OCR и понимание документов;
+- сравнение и структурированное извлечение;
+- image AI capabilities;
+- versioned provider routing, fallback, budgets и evaluation sets.
 
 Следующие действия:
 
-1. Зафиксировать денежные/credit contracts без `float`.
-2. Добавить schema/repositories для plans, balances, reservations и payment events.
-3. Реализовать Telegram Stars boundary и callback idempotency.
-4. Проверить release-on-failure и reconciliation restart matrix.
+1. Зафиксировать provider-neutral contracts и operation cost reporting.
+2. Реализовать bounded OCR/document understanding и evaluation corpus.
+3. Добавить compare/extract schemas и adversarial cases.
+4. Добавить feature-flagged image AI provider routing и fallback.
 
-## 15. Активные решения
+## 16. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -244,8 +260,9 @@ sdist/wheel.
 | Transcript knowledge | bounded retrieval + OpenAI Responses structured output | `docs/adr/0008-grounded-knowledge-and-responses-api.md` |
 | Images | bounded Pillow adapter за независимым port | `docs/adr/0009-bounded-pillow-image-module.md` |
 | Documents | bounded pypdf/Poppler/LibreOffice toolchain за port | `docs/adr/0010-bounded-local-document-toolchain.md` |
+| Billing | integer ledger + idempotent Telegram Stars boundary | `docs/adr/0011-integer-credit-ledger-and-telegram-stars.md` |
 
-## 16. Риски текущей фазы
+## 17. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -265,8 +282,9 @@ sdist/wheel.
 | AI-ответ правдоподобен без основания | обязательные segment references либо явный not-found; regression dataset и live eval |
 | Image decompression bomb исчерпывает память | decoded pixel/dimension limits до load и output byte limit |
 | PDF/office parser зависает или раздувает output | page/input/output limits и managed subprocess timeout |
+| Повторный или изменённый payment callback начисляет credits дважды | unique provider IDs, exact offer validation и atomic replay test |
 
-## 17. Журнал обновлений
+## 18. Журнал обновлений
 
 ### 2026-09-23
 
@@ -316,3 +334,4 @@ sdist/wheel.
 - Принят ADR-0008; добавлен versioned RU/EN/mixed retrieval dataset с precision=1.0/recall=1.0 и prompt-injection case.
 - Phase 9 завершена: отдельный bounded Pillow image module, семь durable actions, golden/property tests и явные orientation/alpha/animation/ICC policies.
 - Phase 10 завершена: bounded PDF/office toolchain, multi-file durable commands, structural tests и повторный DOCX render/visual QA.
+- Phase 11 завершена: integer credit ledger, quotas/plans, Telegram Stars boundary, priority queue, atomic settlement и restart reconciliation.

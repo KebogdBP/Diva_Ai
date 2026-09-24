@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from aiogram import BaseMiddleware
-from aiogram.types import CallbackQuery, Message, TelegramObject
+from aiogram.types import CallbackQuery, Message, PreCheckoutQuery, TelegramObject
 
 from diva.core.errors import DivaError, ValidationError
 from diva.core.identifiers import ChatId, UserId
@@ -48,6 +48,8 @@ class UserContextMiddleware(BaseMiddleware):
             data["user_id"] = UserId(event.from_user.id)
             if isinstance(event.message, Message):
                 data["chat_id"] = ChatId(event.message.chat.id)
+        elif isinstance(event, PreCheckoutQuery):
+            data["user_id"] = UserId(event.from_user.id)
         return await handler(event, data)
 
 
@@ -87,3 +89,5 @@ class ErrorBoundaryMiddleware(BaseMiddleware):
             await event.answer(text)
         elif isinstance(event, CallbackQuery):
             await event.answer(text, show_alert=True)
+        elif isinstance(event, PreCheckoutQuery):
+            await event.answer(ok=False, error_message=text[:200])
