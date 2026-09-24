@@ -21,6 +21,7 @@ from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.infrastructure.intake.telegram import TelegramContentSource
 from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
+from diva.infrastructure.telegram.session import build_telegram_session
 from diva.interfaces.telegram.app import TelegramApplication
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.file_router import build_file_router
@@ -56,7 +57,13 @@ def build_telegram_application(
         connection.close()
 
     factory = connection_factory(database_path)
-    bot = Bot(settings.telegram_bot_token)
+    bot = Bot(
+        settings.telegram_bot_token,
+        session=build_telegram_session(
+            api_base_url=settings.telegram_api_base_url,
+            timeout_seconds=settings.telegram_request_timeout_seconds,
+        ),
+    )
     capabilities = CapabilityRegistry(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)

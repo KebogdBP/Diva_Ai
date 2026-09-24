@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
+from urllib.parse import urlsplit
 
 Environment = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -27,6 +28,8 @@ class Settings:
     data_dir: Path
     log_level: LogLevel
     telegram_bot_token: str | None
+    telegram_api_base_url: str | None = None
+    telegram_request_timeout_seconds: int = 60
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
     video_enabled: bool = True
@@ -37,12 +40,15 @@ class Settings:
 
     def __repr__(self) -> str:
         token_state = "configured" if self.telegram_bot_token else "not configured"
+        api_state = "configured" if self.telegram_api_base_url else "not configured"
         return (
             "Settings("
             f"environment={self.environment!r}, "
             f"data_dir={self.data_dir!r}, "
             f"log_level={self.log_level!r}, "
             f"telegram_bot_token=<{token_state}>, "
+            f"telegram_api_base_url=<{api_state}>, "
+            f"telegram_request_timeout_seconds={self.telegram_request_timeout_seconds!r}, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
             f"video_enabled={self.video_enabled!r}, "
@@ -90,6 +96,7 @@ def load_settings(
     raw_log_level = source.get("DIVA_LOG_LEVEL", "INFO").strip().upper()
     raw_data_dir = source.get("DIVA_DATA_DIR", "var").strip()
     raw_token = source.get("TELEGRAM_BOT_TOKEN", "").strip()
+    raw_api_base_url = source.get("TELEGRAM_API_BASE_URL", "").strip()
 
     if raw_environment not in _ENVIRONMENTS:
         choices = ", ".join(sorted(_ENVIRONMENTS))
@@ -103,12 +110,24 @@ def load_settings(
         raise ConfigurationError("DIVA_DATA_DIR contains an invalid null byte")
     if require_telegram and not raw_token:
         raise ConfigurationError("TELEGRAM_BOT_TOKEN is required for Telegram startup")
+    if raw_api_base_url:
+        parsed_api_url = urlsplit(raw_api_base_url)
+        if parsed_api_url.scheme not in {"http", "https"} or parsed_api_url.hostname is None:
+            raise ConfigurationError("TELEGRAM_API_BASE_URL must be an absolute HTTP(S) URL")
+        if parsed_api_url.username is not None or parsed_api_url.password is not None:
+            raise ConfigurationError("TELEGRAM_API_BASE_URL must not contain credentials")
 
     return Settings(
         environment=cast(Environment, raw_environment),
         data_dir=Path(raw_data_dir),
         log_level=cast(LogLevel, raw_log_level),
         telegram_bot_token=raw_token or None,
+        telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
+        telegram_request_timeout_seconds=_parse_positive_integer(
+            source,
+            "TELEGRAM_REQUEST_TIMEOUT_SECONDS",
+            default=60,
+        ),
         telegram_common_enabled=_parse_boolean(
             source,
             "DIVA_TELEGRAM_COMMON_ENABLED",

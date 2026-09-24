@@ -208,6 +208,7 @@ Evidence текущего Phase 5 slice: 556 тестов, 97.64% общей lin
 - Добавлены filesystem storage, HTTP/Telegram content sources, Telegram delivery, signed download endpoint и TTL worker.
 - Начат Phase 5: добавлены независимые Video/Audio services, managed subprocess, FFmpeg/FFprobe и yt-dlp adapters.
 - Добавлены resource concurrency limiter, media result workflow, module flags/menus и golden toolchain integration tests.
+- Diva_Ai развёрнут на Raspberry Pi как отдельный `diva-ai.service`: versioned release, закрытый external `.env`, local Telegram Bot API и persistent `/srv/apps/diva-ai/var`. `getMe` подтвердил `@idivaibot`; старый DIVA service не изменялся.
 - Failure-path tests подтверждают cleanup при oversize, partial body, persistence failure, отмене и expiry.
 - Новые async file dependencies проверены во временном virtualenv Raspberry Pi; доступно 10,182,361,088 bytes, выше watermark 5 GiB.
 - Phase 4 завершена: 439 тестов, 97.79% общей coverage, contract/integration suites и полный quality gate проходят.

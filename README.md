@@ -66,3 +66,11 @@ Phase 5 media engine использует системные FFmpeg/FFprobe и p
 следующим изменением Phase 5.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
+
+## Raspberry Pi deployment
+
+Production process запускается отдельным systemd unit
+[`deploy/systemd/diva-ai.service`](deploy/systemd/diva-ai.service). Release-код хранится в
+`/srv/apps/diva-ai/releases/<git-commit>`, активная версия выбирается symlink `current`, runtime
+данные остаются в `/srv/apps/diva-ai/var`, а секреты — в недоступном для Git
+`/srv/apps/diva-ai/shared/.env` с mode `0600`.

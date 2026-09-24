@@ -1,0 +1,27 @@
+[Unit]
+Description=Diva_Ai Telegram Bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=kebogd
+Group=kebogd
+WorkingDirectory=/srv/apps/diva-ai/current
+EnvironmentFile=/srv/apps/diva-ai/shared/.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/apps/diva-ai/current/.venv/bin/diva --run-telegram
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20s
+KillMode=control-group
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/apps/diva-ai/var
+
+[Install]
+WantedBy=multi-user.target
