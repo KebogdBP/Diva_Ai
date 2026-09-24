@@ -23,6 +23,9 @@ def test_release_script_is_valid_bash_and_has_health_rollback_backup() -> None:
     assert "--health-check" in source
     assert "--telegram-smoke" in source
     assert "TELEGRAM_BOT_TOKEN" not in source
+    assert 'source "${ENV_FILE}"' in source
+    assert 'runuser -u "${APP_USER}"' in source
+    assert '"${EUID}" -ne 0' in source
 
 
 def test_systemd_units_have_hardening_health_and_daily_restore_drill() -> None:
@@ -31,6 +34,7 @@ def test_systemd_units_have_hardening_health_and_daily_restore_drill() -> None:
     timer = (PROJECT_ROOT / "deploy/systemd/diva-ai-backup.timer").read_text(encoding="utf-8")
 
     assert "--health-check" in service
+    assert "current/.venv/bin:/usr/local/sbin" in service
     assert "NoNewPrivileges=true" in service
     assert "--backup-now" in backup
     assert "OnCalendar=daily" in timer

@@ -53,3 +53,19 @@ def test_health_fails_for_missing_database_and_binary(tmp_path: Path, monkeypatc
     assert not report.healthy
     assert any(check.name == "database" and not check.healthy for check in report.checks)
     assert any(check.name == "binary:tesseract" and not check.healthy for check in report.checks)
+
+
+def test_health_finds_console_script_next_to_runtime(tmp_path: Path, monkeypatch: object) -> None:
+    from pytest import MonkeyPatch
+
+    assert isinstance(monkeypatch, MonkeyPatch)
+    runtime = tmp_path / "venv" / "bin" / "python"
+    runtime.parent.mkdir(parents=True)
+    runtime.touch()
+    (runtime.parent / "yt-dlp").touch()
+    monkeypatch.setattr("diva.infrastructure.health.sys.executable", str(runtime))
+    monkeypatch.setattr("diva.infrastructure.health.shutil.which", lambda name: None)
+
+    from diva.infrastructure.health import _binary_check
+
+    assert _binary_check("yt-dlp").healthy
