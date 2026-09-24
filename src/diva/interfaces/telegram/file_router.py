@@ -9,7 +9,7 @@ from aiogram.types import Audio, Document, Message, Video
 
 from diva.application.file_intake import IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
-from diva.application.media_actions import MediaActionService
+from diva.application.media_actions import MediaActionGateway
 from diva.application.ports.files import ContentSource
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
@@ -32,7 +32,7 @@ async def handle_file_upload(
     source_factory: UploadSourceFactory,
     user_id: UserId,
     chat_id: ChatId,
-    actions: MediaActionService,
+    actions: MediaActionGateway,
 ) -> None:
     uploaded = _uploaded_file(message)
     source = source_factory(
@@ -60,7 +60,7 @@ def build_file_router(
     bot: Bot,
     presenter: RussianPresenter,
     source_factory: UploadSourceFactory,
-    actions: MediaActionService,
+    actions: MediaActionGateway,
 ) -> Router:
     router = Router(name="file_intake")
 

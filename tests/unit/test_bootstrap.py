@@ -30,6 +30,7 @@ def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: 
         "file_intake",
         "video",
     ]
+    assert len(application.background_services) == 4
     asyncio.run(application.bot.session.close())
 
 

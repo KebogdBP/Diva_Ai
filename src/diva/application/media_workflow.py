@@ -69,7 +69,7 @@ class MediaWorkflow:
         policy: IntakePolicy,
         progress_callback: ProgressCallback | None = None,
     ) -> MediaWorkflowResult:
-        capability = self._capabilities.get(capability_id)
+        self._capabilities.get(capability_id)
         operation, created = await asyncio.to_thread(
             self._get_or_create,
             owner_user_id,
@@ -77,12 +77,97 @@ class MediaWorkflow:
             capability_id,
         )
         if not created:
+            if operation.status is not OperationStatus.SUCCEEDED:
+                raise ConflictError("media operation is already being processed")
             artifact = await asyncio.to_thread(self._existing_artifact, operation)
             if artifact is None:
                 raise ConflictError("media operation is already being processed")
             return MediaWorkflowResult(operation.id, artifact, None, True)
 
         running = await asyncio.to_thread(self._mark_running, operation)
+        return await self._execute_running(
+            running,
+            source_factory,
+            owner_user_id=owner_user_id,
+            target=target,
+            policy=policy,
+            progress_callback=progress_callback,
+        )
+
+    async def execute_existing(
+        self,
+        source_factory: MediaSourceFactory,
+        *,
+        operation_id: OperationId,
+        owner_user_id: UserId,
+        target: DeliveryTarget,
+        policy: IntakePolicy,
+        progress_callback: ProgressCallback | None = None,
+        defer_failure_terminal: bool = False,
+    ) -> MediaWorkflowResult:
+        operation = await asyncio.to_thread(self._existing_operation, operation_id)
+        if operation.owner_user_id != owner_user_id:
+            raise ConflictError("media operation belongs to another user")
+        self._capabilities.get(operation.capability_id)
+        if operation.status is OperationStatus.SUCCEEDED:
+            artifact = await asyncio.to_thread(self._existing_artifact, operation)
+            if artifact is None:
+                raise ConflictError("successful media operation has no result")
+            return MediaWorkflowResult(operation.id, artifact, None, True)
+        if operation.status is OperationStatus.DELIVERING:
+            artifact = await asyncio.to_thread(self._existing_artifact, operation)
+            if artifact is None:
+                raise ConflictError("delivering media operation has no result")
+            try:
+                receipt = await self._delivery.deliver(artifact, target)
+                await asyncio.to_thread(
+                    self._transition,
+                    operation,
+                    OperationStatus.SUCCEEDED,
+                )
+            except asyncio.CancelledError:
+                await self._intake.discard(artifact)
+                if not defer_failure_terminal:
+                    await asyncio.to_thread(
+                        self._mark_terminal,
+                        operation,
+                        OperationStatus.CANCELLED,
+                    )
+                raise
+            except BaseException:
+                if not defer_failure_terminal:
+                    await self._intake.discard(artifact)
+                    await asyncio.to_thread(
+                        self._mark_terminal,
+                        operation,
+                        OperationStatus.FAILED,
+                    )
+                raise
+            return MediaWorkflowResult(operation.id, artifact, receipt, False)
+        if operation.status is not OperationStatus.RUNNING:
+            raise ConflictError("media operation is not claimed for execution")
+        return await self._execute_running(
+            operation,
+            source_factory,
+            owner_user_id=owner_user_id,
+            target=target,
+            policy=policy,
+            progress_callback=progress_callback,
+            defer_failure_terminal=defer_failure_terminal,
+        )
+
+    async def _execute_running(
+        self,
+        running: Operation,
+        source_factory: MediaSourceFactory,
+        *,
+        owner_user_id: UserId,
+        target: DeliveryTarget,
+        policy: IntakePolicy,
+        progress_callback: ProgressCallback | None,
+        defer_failure_terminal: bool = False,
+    ) -> MediaWorkflowResult:
+        capability = self._capabilities.get(running.capability_id)
         progress = OperationProgressRecorder(
             self._unit_of_work_factory,
             running.id,
@@ -101,6 +186,7 @@ class MediaWorkflow:
                     return
 
         result_artifact: Artifact | None = None
+        delivering: Operation | None = None
         try:
             async with self._limiter.acquire(capability.resource_class):
                 source = await source_factory(report)
@@ -121,14 +207,23 @@ class MediaWorkflow:
         except asyncio.CancelledError:
             if result_artifact is not None:
                 await self._intake.discard(result_artifact)
-            await asyncio.to_thread(self._mark_terminal, running, OperationStatus.CANCELLED)
+            if not defer_failure_terminal:
+                await asyncio.to_thread(self._mark_terminal, running, OperationStatus.CANCELLED)
             raise
         except BaseException:
-            if result_artifact is not None:
+            if result_artifact is not None and (delivering is None or not defer_failure_terminal):
                 await self._intake.discard(result_artifact)
-            await asyncio.to_thread(self._mark_terminal, running, OperationStatus.FAILED)
+            if not defer_failure_terminal:
+                await asyncio.to_thread(self._mark_terminal, running, OperationStatus.FAILED)
             raise
         return MediaWorkflowResult(running.id, result_artifact, receipt, False)
+
+    def _existing_operation(self, operation_id: OperationId) -> Operation:
+        with self._unit_of_work_factory() as unit_of_work:
+            operation = unit_of_work.operations.get(operation_id)
+        if operation is None:
+            raise ConflictError("media operation does not exist")
+        return operation
 
     def _get_or_create(
         self,
@@ -149,7 +244,7 @@ class MediaWorkflow:
         return persisted, created
 
     def _existing_artifact(self, operation: Operation) -> Artifact | None:
-        if operation.status is not OperationStatus.SUCCEEDED:
+        if operation.status not in {OperationStatus.DELIVERING, OperationStatus.SUCCEEDED}:
             return None
         with self._unit_of_work_factory() as unit_of_work:
             artifacts = unit_of_work.artifacts.list_for_operation(operation.id)

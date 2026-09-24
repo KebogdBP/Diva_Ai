@@ -9,7 +9,11 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from diva.application.media_actions import MediaAction, MediaActionService, MediaDownloadService
+from diva.application.media_actions import (
+    MediaAction,
+    MediaActionGateway,
+    MediaDownloadGateway,
+)
 from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShell
 from diva.core.artifacts import Artifact
@@ -86,7 +90,7 @@ class TelegramProgressReporter:
 
 def media_actions_keyboard(
     artifact: Artifact,
-    service: MediaActionService,
+    service: MediaActionGateway,
 ) -> InlineKeyboardMarkup | None:
     available = service.available_actions(artifact)
     if not available:
@@ -105,7 +109,7 @@ def media_actions_keyboard(
 
 async def handle_media_callback(
     callback: CallbackQuery,
-    actions: MediaActionService,
+    actions: MediaActionGateway,
     user_id: UserId,
     chat_id: ChatId,
 ) -> None:
@@ -127,13 +131,17 @@ async def handle_media_callback(
         progress=progress,
     )
     if progress_message is not None:
-        status = "уже готов" if result.duplicate else "готов"
-        await progress_message.edit_text(f"Результат {status}. ID операции: {result.operation_id}")
+        if result.queued:
+            text = f"Задача поставлена в очередь. ID операции: {result.operation_id}"
+        else:
+            status = "уже готов" if result.duplicate else "готов"
+            text = f"Результат {status}. ID операции: {result.operation_id}"
+        await progress_message.edit_text(text)
 
 
 async def handle_media_download(
     message: Message,
-    downloads: MediaDownloadService,
+    downloads: MediaDownloadGateway,
     module: str,
     user_id: UserId,
     chat_id: ChatId,
@@ -153,15 +161,19 @@ async def handle_media_download(
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:{module}.download",
         progress=progress.report,
     )
-    status = "уже готов" if result.duplicate else "готов"
-    await progress_message.edit_text(f"Результат {status}. ID операции: {result.operation_id}")
+    if result.queued:
+        text = f"Задача поставлена в очередь. ID операции: {result.operation_id}"
+    else:
+        status = "уже готов" if result.duplicate else "готов"
+        text = f"Результат {status}. ID операции: {result.operation_id}"
+    await progress_message.edit_text(text)
 
 
 def build_media_router(
     module: str,
     shell: TelegramShell,
-    actions: MediaActionService,
-    downloads: MediaDownloadService,
+    actions: MediaActionGateway,
+    downloads: MediaDownloadGateway,
     presenter: RussianPresenter,
 ) -> Router:
     if module not in {"video", "audio"}:

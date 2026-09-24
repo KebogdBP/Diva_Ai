@@ -11,7 +11,7 @@ import pytest
 from diva.core.capabilities import ResourceClass
 from diva.core.errors import ConflictError, ValidationError
 from diva.core.identifiers import JobId, OperationId
-from diva.core.jobs import Job, JobStatus
+from diva.core.jobs import Job, JobLease, JobStatus
 
 NOW = datetime(2026, 9, 23, 18, tzinfo=UTC)
 
@@ -186,3 +186,62 @@ def test_retry_availability_must_follow_retry_time() -> None:
 def test_transition_time_cannot_move_backwards() -> None:
     with pytest.raises(ValidationError, match="must not move backwards"):
         queued_job().start(at=NOW - timedelta(microseconds=1))
+
+
+def test_job_lease_lifecycle_and_expiry() -> None:
+    running = queued_job().start(at=NOW)
+    lease = JobLease.create(
+        running,
+        worker_id=" worker-1 ",
+        at=NOW,
+        lease_for=timedelta(seconds=30),
+    )
+    renewed = lease.heartbeat(
+        at=NOW + timedelta(seconds=10),
+        lease_for=timedelta(seconds=30),
+    )
+
+    assert lease.worker_id == "worker-1"
+    assert not lease.is_expired(at=NOW + timedelta(seconds=29))
+    assert lease.is_expired(at=NOW + timedelta(seconds=30))
+    assert renewed.expires_at == NOW + timedelta(seconds=40)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: JobLease.create(
+            queued_job(), worker_id="worker", at=NOW, lease_for=timedelta(seconds=1)
+        ),
+        lambda: JobLease.create(
+            queued_job().start(at=NOW),
+            worker_id=" ",
+            at=NOW,
+            lease_for=timedelta(seconds=1),
+        ),
+        lambda: JobLease.create(
+            queued_job().start(at=NOW),
+            worker_id="worker",
+            at=NOW,
+            lease_for=timedelta(0),
+        ),
+    ],
+)
+def test_job_lease_rejects_invalid_values(build) -> None:
+    with pytest.raises(ValidationError):
+        build()
+
+
+def test_job_lease_rejects_late_or_backwards_heartbeat() -> None:
+    lease = JobLease.create(
+        queued_job().start(at=NOW),
+        worker_id="worker",
+        at=NOW,
+        lease_for=timedelta(seconds=30),
+    )
+    with pytest.raises(ValidationError, match="backwards"):
+        lease.heartbeat(at=NOW - timedelta(seconds=1), lease_for=timedelta(seconds=30))
+    with pytest.raises(ConflictError, match="expired"):
+        lease.heartbeat(at=NOW + timedelta(seconds=30), lease_for=timedelta(seconds=30))
+    with pytest.raises(ValidationError, match="expiry"):
+        replace(lease, expires_at=lease.heartbeat_at)

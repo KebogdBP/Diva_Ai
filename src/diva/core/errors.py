@@ -124,3 +124,9 @@ class OperationTimeoutError(TemporaryUnavailableError):
 class DeliveryError(TemporaryUnavailableError):
     code = ErrorCode.DELIVERY
     public_message = "The result could not be delivered."
+
+
+class DeliveryReconciliationRequiredError(DeliveryError):
+    """Delivery may have happened, so automatic retry could duplicate the side effect."""
+
+    retryable = False

@@ -12,7 +12,8 @@ from diva.application.session_service import CancelOutcome, TelegramShellService
 from diva.core.artifacts import ArtifactKind
 from diva.core.capabilities import Capability, CapabilityRegistry, ResourceClass, RetryPolicy
 from diva.core.errors import ForbiddenError, NotFoundError
-from diva.core.identifiers import ChatId, OperationId, UserId
+from diva.core.identifiers import ChatId, JobId, OperationId, UserId
+from diva.core.jobs import Job
 from diva.core.operations import Operation, OperationStatus
 from diva.infrastructure.database.connection import connection_factory, open_connection
 from diva.infrastructure.database.migrations import migrate
@@ -137,3 +138,78 @@ def test_explicit_cancel_rejects_foreign_or_missing_and_is_idempotent(
 
     assert asyncio.run(shell.cancel(UserId(42), item.id)) is CancelOutcome.CANCELLED
     assert asyncio.run(shell.cancel(UserId(42), item.id)) is CancelOutcome.ALREADY_FINISHED
+
+
+def test_cancel_routes_durable_job_through_controller(
+    service: tuple[TelegramShellService, object],
+) -> None:
+    _, factory = service
+    parent = _operation(1)
+    queued_parent = parent.transition_to(OperationStatus.QUEUED, at=NOW)
+    queued_job = Job.create(
+        job_id=JobId(UUID("10000000-0000-4000-8000-000000000001")),
+        operation_id=parent.id,
+        resource_class=ResourceClass.CPU_MEDIA,
+        queue="media_cpu",
+        max_attempts=1,
+        payload={"handler": "media"},
+        now=NOW,
+    )
+    with SQLiteUnitOfWork(factory) as unit_of_work:  # type: ignore[arg-type]
+        unit_of_work.operations.get_or_add(parent)
+        unit_of_work.operations.save(queued_parent, expected_updated_at=parent.updated_at)
+        unit_of_work.jobs.add(queued_job)
+        unit_of_work.commit()
+
+    class Canceller:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def cancel(self, job_id: JobId) -> bool:
+            self.calls.append(job_id)
+            return True
+
+    canceller = Canceller()
+    shell = TelegramShellService(
+        lambda: SQLiteUnitOfWork(factory),  # type: ignore[arg-type]
+        FixedClock(NOW + timedelta(hours=1)),
+        CapabilityRegistry(),
+        canceller,
+    )
+    assert asyncio.run(shell.cancel(UserId(42))) is CancelOutcome.CANCELLED
+    assert canceller.calls == [queued_job.id]
+
+
+def test_cancel_with_controller_falls_back_when_no_active_job(
+    service: tuple[TelegramShellService, object],
+) -> None:
+    _, factory = service
+    pending = _operation(7)
+    with SQLiteUnitOfWork(factory) as unit_of_work:  # type: ignore[arg-type]
+        unit_of_work.operations.get_or_add(pending)
+        unit_of_work.commit()
+
+    class Canceller:
+        async def cancel(self, job_id: JobId) -> bool:
+            raise AssertionError("there is no durable job to cancel")
+
+    shell = TelegramShellService(
+        lambda: SQLiteUnitOfWork(factory),  # type: ignore[arg-type]
+        FixedClock(NOW + timedelta(hours=1)),
+        CapabilityRegistry(),
+        Canceller(),
+    )
+    assert asyncio.run(shell.cancel(UserId(42))) is CancelOutcome.CANCELLED
+
+
+def test_job_lookup_ignores_terminal_operation(
+    service: tuple[TelegramShellService, object],
+) -> None:
+    shell, factory = service
+    pending = _operation(8)
+    cancelled = pending.transition_to(OperationStatus.CANCELLED, at=NOW)
+    with SQLiteUnitOfWork(factory) as unit_of_work:  # type: ignore[arg-type]
+        unit_of_work.operations.get_or_add(pending)
+        unit_of_work.operations.save(cancelled, expected_updated_at=pending.updated_at)
+        unit_of_work.commit()
+    assert shell._job_to_cancel(UserId(42), pending.id) is None

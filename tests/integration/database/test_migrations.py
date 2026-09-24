@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -20,8 +21,8 @@ APPLIED_AT = datetime(2026, 9, 23, 18, tzinfo=UTC)
 def test_migrate_empty_database_and_repeat_safely(tmp_path: Path) -> None:
     connection = open_connection(tmp_path / "diva.sqlite3")
 
-    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 2
-    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 2
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 3
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 3
 
     tables = {
         str(row[0])
@@ -40,10 +41,13 @@ def test_migrate_empty_database_and_repeat_safely(tmp_path: Path) -> None:
         "sessions",
         "jobs",
         "artifacts",
+        "job_leases",
+        "delivery_records",
     } <= tables
     assert [tuple(row) for row in migration_rows] == [
         (1, "0001_operation_lifecycle.sql", APPLIED_AT.isoformat(timespec="microseconds")),
         (2, "0002_execution_metadata.sql", APPLIED_AT.isoformat(timespec="microseconds")),
+        (3, "0003_durable_execution.sql", APPLIED_AT.isoformat(timespec="microseconds")),
     ]
     assert foreign_keys == 1
 
@@ -62,18 +66,35 @@ def test_migrate_detects_changed_applied_file(tmp_path: Path) -> None:
     connection.close()
 
 
+def test_migrate_existing_phase_five_database_to_durable_schema(tmp_path: Path) -> None:
+    old_migrations = tmp_path / "old-migrations"
+    old_migrations.mkdir()
+    for name in ("0001_operation_lifecycle.sql", "0002_execution_metadata.sql"):
+        shutil.copy(MIGRATIONS_DIR / name, old_migrations / name)
+    connection = open_connection(tmp_path / "upgrade.sqlite3")
+    assert migrate(connection, old_migrations, applied_at=APPLIED_AT) == 2
+
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 3
+    tables = {
+        str(row[0])
+        for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    connection.close()
+    assert {"job_leases", "delivery_records"} <= tables
+
+
 def test_migrate_rejects_database_newer_than_available_code(tmp_path: Path) -> None:
     connection = open_connection(tmp_path / "diva.sqlite3")
     migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT)
     connection.execute(
         """
         INSERT INTO schema_migrations(version, name, checksum, applied_at)
-        VALUES (3, '0003_future.sql', 'future', ?)
+        VALUES (4, '0004_future.sql', 'future', ?)
         """,
         (APPLIED_AT.isoformat(timespec="microseconds"),),
     )
 
-    with pytest.raises(MigrationError, match="unknown migration versions: 3"):
+    with pytest.raises(MigrationError, match="unknown migration versions: 4"):
         migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT)
     connection.close()
 

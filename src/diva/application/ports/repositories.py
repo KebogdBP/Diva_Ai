@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from diva.core.artifacts import Artifact
+from diva.core.capabilities import ResourceClass
+from diva.core.delivery import DeliveryRecord
 from diva.core.events import OperationEvent
 from diva.core.identifiers import ArtifactId, ChatId, JobId, OperationId, UserId
-from diva.core.jobs import Job
+from diva.core.jobs import Job, JobLease
 from diva.core.operations import Operation
 from diva.core.sessions import Session
 
@@ -63,6 +65,34 @@ class JobRepository(Protocol):
 
     def list_unfinished(self) -> Sequence[Job]: ...
 
+    def list_for_operation(self, operation_id: OperationId) -> Sequence[Job]: ...
+
+    def claim_next(
+        self,
+        *,
+        queue: str,
+        worker_id: str,
+        at: datetime,
+        lease_for: timedelta,
+        per_user_limit: int,
+        resource_limits: Mapping[ResourceClass, int],
+    ) -> JobLease | None: ...
+
+    def get_lease(self, job_id: JobId) -> JobLease | None: ...
+
+    def heartbeat(
+        self,
+        job_id: JobId,
+        *,
+        worker_id: str,
+        at: datetime,
+        lease_for: timedelta,
+    ) -> JobLease: ...
+
+    def release_lease(self, job_id: JobId, *, worker_id: str) -> bool: ...
+
+    def list_expired_leases(self, *, at: datetime, limit: int) -> Sequence[JobLease]: ...
+
 
 class ArtifactRepository(Protocol):
     def get(self, artifact_id: ArtifactId) -> Artifact | None: ...
@@ -76,3 +106,11 @@ class ArtifactRepository(Protocol):
     def list_expired(self, *, at: datetime, limit: int) -> Sequence[Artifact]: ...
 
     def delete(self, artifact_id: ArtifactId, owner_user_id: UserId) -> bool: ...
+
+
+class DeliveryRepository(Protocol):
+    def get(self, idempotency_key: str) -> DeliveryRecord | None: ...
+
+    def get_or_add(self, record: DeliveryRecord) -> tuple[DeliveryRecord, bool]: ...
+
+    def save(self, record: DeliveryRecord, *, expected_updated_at: datetime) -> None: ...

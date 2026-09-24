@@ -11,6 +11,7 @@ from diva.core.errors import (
     CapabilityNotFoundError,
     ConflictError,
     DeliveryError,
+    DeliveryReconciliationRequiredError,
     DivaError,
     DuplicateCapabilityError,
     ExternalServiceUnavailableError,
@@ -66,6 +67,7 @@ def test_presenter_renders_shell_views() -> None:
         ExternalServiceUnavailableError(),
         OperationTimeoutError(),
         DeliveryError(),
+        DeliveryReconciliationRequiredError(),
     ],
 )
 def test_every_public_error_has_a_safe_localized_message(error: DivaError) -> None:

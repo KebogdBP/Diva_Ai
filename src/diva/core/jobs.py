@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
 
@@ -182,3 +182,57 @@ class Job:
         if normalized_at < self.updated_at:
             raise ValidationError("job transition timestamp must not move backwards")
         return normalized_at
+
+
+@dataclass(frozen=True, slots=True)
+class JobLease:
+    """Exclusive, expiring ownership of one running durable job."""
+
+    job: Job
+    worker_id: str
+    heartbeat_at: datetime
+    expires_at: datetime
+
+    def __post_init__(self) -> None:
+        worker_id = self.worker_id.strip()
+        heartbeat_at = as_utc(self.heartbeat_at)
+        expires_at = as_utc(self.expires_at)
+        if self.job.status is not JobStatus.RUNNING:
+            raise ValidationError("job lease requires a running job")
+        if not worker_id:
+            raise ValidationError("job lease worker ID must not be empty")
+        if expires_at <= heartbeat_at:
+            raise ValidationError("job lease expiry must follow its heartbeat")
+        object.__setattr__(self, "worker_id", worker_id)
+        object.__setattr__(self, "heartbeat_at", heartbeat_at)
+        object.__setattr__(self, "expires_at", expires_at)
+
+    @classmethod
+    def create(
+        cls,
+        job: Job,
+        *,
+        worker_id: str,
+        at: datetime,
+        lease_for: timedelta,
+    ) -> JobLease:
+        if lease_for <= timedelta(0):
+            raise ValidationError("job lease duration must be positive")
+        heartbeat_at = as_utc(at)
+        return cls(job, worker_id, heartbeat_at, heartbeat_at + lease_for)
+
+    def heartbeat(self, *, at: datetime, lease_for: timedelta) -> JobLease:
+        heartbeat_at = as_utc(at)
+        if heartbeat_at < self.heartbeat_at:
+            raise ValidationError("job heartbeat timestamp must not move backwards")
+        if heartbeat_at >= self.expires_at:
+            raise ConflictError("job lease has expired")
+        return JobLease.create(
+            self.job,
+            worker_id=self.worker_id,
+            at=heartbeat_at,
+            lease_for=lease_for,
+        )
+
+    def is_expired(self, *, at: datetime) -> bool:
+        return as_utc(at) >= self.expires_at

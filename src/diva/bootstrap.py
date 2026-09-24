@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import socket
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -9,14 +11,20 @@ from uuid import uuid4
 from aiogram import Bot, Dispatcher
 
 from diva.application.artifact_cleanup import ArtifactCleanupService, ArtifactCleanupWorker
+from diva.application.delivery_ledger import DeliveryLedgerService, LedgeredArtifactDelivery
+from diva.application.durable_jobs import ClaimPolicy, DurableJobService
+from diva.application.durable_media import (
+    DurableMediaService,
+    QueuedMediaActions,
+    QueuedMediaDownloads,
+)
+from diva.application.durable_worker import DurableJobController, DurableJobWorker
 from diva.application.file_intake import FileIntakeService, IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
 from diva.application.media_actions import (
     MediaAction,
     MediaActionHandler,
-    MediaActionService,
     MediaDownloadHandler,
-    MediaDownloadService,
 )
 from diva.application.media_workflow import MediaWorkflow
 from diva.application.ports.files import ContentSource
@@ -101,10 +109,17 @@ def build_telegram_application(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)
     )
+    durable_jobs = DurableJobService(
+        lambda: SQLiteUnitOfWork(factory),
+        clock,
+        uuid4,
+    )
+    job_controller = DurableJobController(durable_jobs)
     shell = TelegramShellService(
         lambda: SQLiteUnitOfWork(factory),
         clock,
         capabilities,
+        job_controller,
     )
     presenter = RussianPresenter()
     registry = RouterRegistry()
@@ -158,11 +173,19 @@ def build_telegram_application(
     downloader = YtDlpAdapter(process_runner)
     video_service = VideoService(probe, processor, downloader)
     audio_service = AudioService(probe, processor, downloader)
-    delivery = TelegramArtifactDelivery(
+    telegram_delivery = TelegramArtifactDelivery(
         bot,
         store,
         DisabledTemporaryLinkProvider(),
         max_upload_bytes=settings.http_download_max_bytes,
+    )
+    delivery = LedgeredArtifactDelivery(
+        DeliveryLedgerService(
+            lambda: SQLiteUnitOfWork(factory),
+            clock,
+            uuid4,
+        ),
+        telegram_delivery,
     )
     media_workflow = MediaWorkflow(
         lambda: SQLiteUnitOfWork(factory),
@@ -290,14 +313,19 @@ def build_telegram_application(
 
         download_handlers["audio"] = audio_download
 
-    media_actions = MediaActionService(
+    durable_media = DurableMediaService(
         lambda: SQLiteUnitOfWork(factory),
+        durable_jobs,
         media_workflow,
         action_handlers,
+        download_handlers,
+        capabilities,
         media_policy,
         clock,
+        uuid4,
     )
-    media_downloads = MediaDownloadService(media_workflow, download_handlers, media_policy)
+    media_actions = QueuedMediaActions(durable_media)
+    media_downloads = QueuedMediaDownloads(durable_media)
     registry.register(
         "file_intake",
         build_file_router(
@@ -338,4 +366,42 @@ def build_telegram_application(
         interval_seconds=300,
         batch_size=100,
     )
-    return TelegramApplication(bot, dispatcher, (cleanup_worker,))
+    claim_policy = ClaimPolicy(
+        lease_for=timedelta(seconds=60),
+        per_user_limit=1,
+        resource_limits={
+            ResourceClass.CPU_MEDIA: 1,
+            ResourceClass.NETWORK: 2,
+        },
+    )
+    worker_prefix = f"{socket.gethostname()}:{os.getpid()}"
+    media_workers = (
+        DurableJobWorker(
+            durable_jobs,
+            {"media": durable_media.handle},
+            queue="media_cpu",
+            worker_id=f"{worker_prefix}:media",
+            claim_policy=claim_policy,
+            heartbeat_interval_seconds=20,
+            controller=job_controller,
+        ),
+        DurableJobWorker(
+            durable_jobs,
+            {"media": durable_media.handle},
+            queue="network",
+            worker_id=f"{worker_prefix}:network:1",
+            claim_policy=claim_policy,
+            heartbeat_interval_seconds=20,
+            controller=job_controller,
+        ),
+        DurableJobWorker(
+            durable_jobs,
+            {"media": durable_media.handle},
+            queue="network",
+            worker_id=f"{worker_prefix}:network:2",
+            claim_policy=claim_policy,
+            heartbeat_interval_seconds=20,
+            controller=job_controller,
+        ),
+    )
+    return TelegramApplication(bot, dispatcher, (cleanup_worker, *media_workers))

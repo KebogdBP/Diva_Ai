@@ -14,6 +14,9 @@ from uuid import UUID
 
 import pytest
 
+from diva.application.durable_jobs import ClaimPolicy, DurableJobService
+from diva.application.durable_media import DurableMediaService
+from diva.application.durable_worker import DurableJobWorker
 from diva.application.file_intake import FileIntakeService, IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
 from diva.application.media_actions import MediaAction, MediaActionService, MediaDownloadService
@@ -22,6 +25,7 @@ from diva.application.ports.files import DeliveryReceipt, IncomingContent
 from diva.core.artifacts import ArtifactRole
 from diva.core.capabilities import CapabilityRegistry, ResourceClass
 from diva.core.identifiers import UserId
+from diva.core.jobs import JobStatus
 from diva.infrastructure.database.connection import connection_factory, open_connection
 from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
@@ -259,3 +263,76 @@ def test_local_link_real_ytdlp_download_and_stub_delivery(tmp_path: Path) -> Non
     downloaded = delivery.calls[0][0]
     assert downloaded.mime_type == "video/mp4"
     assert asyncio.run(store.verify(downloaded))
+
+
+def test_durable_worker_processes_uploaded_video_after_queue_boundary(tmp_path: Path) -> None:
+    fixture = tmp_path / "golden.mp4"
+    golden_video(fixture)
+    factory, store, intake, delivery, media_workflow, policy, ids = platform(tmp_path)
+    upload_workflow = FileIntakeWorkflow(lambda: SQLiteUnitOfWork(factory), intake, Clock(), ids)
+    uploaded = asyncio.run(
+        upload_workflow.execute(
+            LocalFileSource(fixture),
+            owner_user_id=UserId(42),
+            idempotency_key="e2e:durable-upload",
+            policy=policy,
+        )
+    )
+    runner = AsyncioProcessRunner()
+    audio = AudioService(
+        FFprobeAdapter(store, runner),
+        FFmpegAdapter(store, runner),
+        YtDlpAdapter(runner),
+    )
+
+    async def extract(artifact, progress):
+        return await audio.extract_from_video(
+            AudioExtractCommand(artifact, bitrate_kbps=64), progress=progress
+        )
+
+    capabilities = CapabilityRegistry(
+        video_capabilities(enabled=True) + audio_capabilities(enabled=True)
+    )
+    jobs = DurableJobService(lambda: SQLiteUnitOfWork(factory), Clock(), ids)
+    media = DurableMediaService(
+        lambda: SQLiteUnitOfWork(factory),
+        jobs,
+        media_workflow,
+        {MediaAction.AUDIO_EXTRACT: extract},
+        {},
+        capabilities,
+        policy,
+        Clock(),
+        ids,
+    )
+    queued = asyncio.run(
+        media.enqueue_action(
+            MediaAction.AUDIO_EXTRACT,
+            uploaded.artifact.id,
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="e2e:durable-extract",
+        )
+    )
+    worker = DurableJobWorker(
+        jobs,
+        {"media": media.handle},
+        queue="media_cpu",
+        worker_id="e2e-worker",
+        claim_policy=ClaimPolicy(
+            timedelta(seconds=30),
+            1,
+            {ResourceClass.CPU_MEDIA: 1},
+        ),
+        heartbeat_interval_seconds=5,
+    )
+
+    assert asyncio.run(worker.run_once())
+    with SQLiteUnitOfWork(factory) as unit_of_work:
+        durable_jobs = unit_of_work.jobs.list_for_operation(queued.operation_id)
+        operation = unit_of_work.operations.get(queued.operation_id)
+    assert len(durable_jobs) == 1
+    assert durable_jobs[0].status is JobStatus.SUCCEEDED
+    assert operation is not None and operation.status.value == "succeeded"
+    assert len(delivery.calls) == 1
+    assert asyncio.run(store.verify(delivery.calls[0][0]))
