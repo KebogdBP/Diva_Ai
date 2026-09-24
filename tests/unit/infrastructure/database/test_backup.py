@@ -47,3 +47,15 @@ def test_backup_rejects_overwrite_and_tampering(tmp_path: Path) -> None:
 def test_backup_requires_existing_source(tmp_path: Path) -> None:
     with pytest.raises(BackupError, match="does not exist"):
         create_verified_backup(tmp_path / "missing.sqlite3", tmp_path / "backup.sqlite3")
+
+
+def test_verify_rejects_symlink_and_wrong_extension(tmp_path: Path) -> None:
+    target = tmp_path / "target.sqlite3"
+    target.write_bytes(b"not-a-database")
+    link = tmp_path / "link.sqlite3"
+    link.symlink_to(target)
+
+    with pytest.raises(BackupError, match="regular"):
+        verify_backup(link)
+    with pytest.raises(BackupError, match="regular"):
+        verify_backup(tmp_path / "backup.db")

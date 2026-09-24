@@ -55,8 +55,9 @@ def create_verified_backup(database_path: Path, destination: Path) -> BackupMani
 
 def verify_backup(backup_path: Path) -> BackupManifest:
     """Verify manifest, checksum, integrity, and an isolated restore copy."""
+    backup_path = _validated_backup_path(backup_path)
     sidecar = manifest_path(backup_path)
-    if not backup_path.is_file() or not sidecar.is_file():
+    if not sidecar.is_file() or sidecar.is_symlink():
         raise BackupError("backup or manifest does not exist")
     try:
         raw = json.loads(sidecar.read_text(encoding="utf-8"))
@@ -68,7 +69,15 @@ def verify_backup(backup_path: Path) -> BackupManifest:
         raise BackupError("backup manifest does not match database")
     with TemporaryDirectory(prefix="diva-restore-drill-") as temp_dir:
         restored = Path(temp_dir) / "restored.sqlite3"
-        restored.write_bytes(backup_path.read_bytes())
+        source = open_connection(backup_path)
+        target = open_connection(restored)
+        try:
+            source.backup(target)
+        except sqlite3.Error as error:
+            raise BackupError("isolated restore failed") from error
+        finally:
+            target.close()
+            source.close()
         if _inspect_database(restored) != manifest.schema_version:
             raise BackupError("restored database schema does not match manifest")
     return manifest
@@ -80,16 +89,30 @@ def manifest_path(backup_path: Path) -> Path:
 
 def _inspect_backup(path: Path, *, created_at: str | None = None) -> BackupManifest:
     try:
-        payload = path.read_bytes()
+        with path.open("rb") as stream:
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        size_bytes = path.stat().st_size
     except OSError as error:
         raise BackupError("backup cannot be read") from error
     return BackupManifest(
         database_file=path.name,
-        sha256=hashlib.sha256(payload).hexdigest(),
-        size_bytes=len(payload),
+        sha256=checksum,
+        size_bytes=size_bytes,
         schema_version=_inspect_database(path),
         created_at=created_at or datetime.now(UTC).isoformat(timespec="seconds"),
     )
+
+
+def _validated_backup_path(path: Path) -> Path:
+    if path.suffix != ".sqlite3" or path.is_symlink():
+        raise BackupError("backup must be a regular .sqlite3 file")
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as error:
+        raise BackupError("backup or manifest does not exist") from error
+    if not resolved.is_file():
+        raise BackupError("backup must be a regular .sqlite3 file")
+    return resolved
 
 
 def _inspect_database(path: Path) -> int:
