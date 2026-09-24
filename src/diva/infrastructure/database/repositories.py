@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from diva.application.ports.repositories import (
     ArtifactRepository,
+    DeliveryRepository,
     JobRepository,
     OperationEventRepository,
     OperationRepository,
@@ -16,10 +17,11 @@ from diva.application.ports.repositories import (
 )
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.capabilities import ResourceClass
+from diva.core.delivery import DeliveryRecord, DeliveryStatus
 from diva.core.errors import ConflictError, NotFoundError, ValidationError
 from diva.core.events import EventValue, OperationEvent
 from diva.core.identifiers import ArtifactId, ChatId, EventId, JobId, OperationId, UserId
-from diva.core.jobs import Job, JobStatus
+from diva.core.jobs import Job, JobLease, JobStatus
 from diva.core.operations import Operation, OperationStatus
 from diva.core.sessions import Session
 from diva.core.time import as_utc
@@ -396,6 +398,258 @@ class SQLiteJobRepository(JobRepository):
             """
         ).fetchall()
         return [_job_from_row(row) for row in rows]
+
+    def list_for_operation(self, operation_id: OperationId) -> list[Job]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM jobs
+            WHERE operation_id = ?
+            ORDER BY created_at, id
+            """,
+            (str(operation_id),),
+        ).fetchall()
+        return [_job_from_row(row) for row in rows]
+
+    def claim_next(
+        self,
+        *,
+        queue: str,
+        worker_id: str,
+        at: datetime,
+        lease_for: timedelta,
+        per_user_limit: int,
+        resource_limits: Mapping[ResourceClass, int],
+    ) -> JobLease | None:
+        normalized_queue = queue.strip()
+        normalized_worker = worker_id.strip()
+        if not normalized_queue or not normalized_worker:
+            raise ValidationError("job claim queue and worker ID must not be empty")
+        if isinstance(per_user_limit, bool) or per_user_limit <= 0:
+            raise ValidationError("per-user job limit must be a positive integer")
+        if not resource_limits or any(
+            isinstance(limit, bool) or limit <= 0 for limit in resource_limits.values()
+        ):
+            raise ValidationError("resource job limits must be positive integers")
+        if lease_for <= timedelta(0):
+            raise ValidationError("job lease duration must be positive")
+        encoded_at = _encode_time(at)
+        rows = self._connection.execute(
+            """
+            SELECT jobs.*, operations.owner_user_id
+            FROM jobs
+            JOIN operations ON operations.id = jobs.operation_id
+            WHERE jobs.queue = ? AND jobs.status = 'queued' AND jobs.available_at <= ?
+            ORDER BY jobs.available_at, jobs.id
+            """,
+            (normalized_queue, encoded_at),
+        ).fetchall()
+        for row in rows:
+            job = _job_from_row(row)
+            resource_limit = resource_limits.get(job.resource_class)
+            if resource_limit is None:
+                continue
+            active_resource = int(
+                self._connection.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM job_leases
+                    JOIN jobs ON jobs.id = job_leases.job_id
+                    WHERE jobs.resource_class = ? AND job_leases.expires_at > ?
+                    """,
+                    (job.resource_class.value, encoded_at),
+                ).fetchone()[0]
+            )
+            if active_resource >= resource_limit:
+                continue
+            active_user = int(
+                self._connection.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM job_leases
+                    JOIN jobs ON jobs.id = job_leases.job_id
+                    JOIN operations ON operations.id = jobs.operation_id
+                    WHERE operations.owner_user_id = ? AND job_leases.expires_at > ?
+                    """,
+                    (int(row["owner_user_id"]), encoded_at),
+                ).fetchone()[0]
+            )
+            if active_user >= per_user_limit:
+                continue
+            running = job.start(at=at)
+            self.save(running, expected_updated_at=job.updated_at)
+            lease = JobLease.create(
+                running,
+                worker_id=normalized_worker,
+                at=at,
+                lease_for=lease_for,
+            )
+            self._connection.execute(
+                """
+                INSERT INTO job_leases(job_id, worker_id, heartbeat_at, expires_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    str(running.id),
+                    lease.worker_id,
+                    _encode_time(lease.heartbeat_at),
+                    _encode_time(lease.expires_at),
+                ),
+            )
+            return lease
+        return None
+
+    def get_lease(self, job_id: JobId) -> JobLease | None:
+        row = self._connection.execute(
+            "SELECT worker_id, heartbeat_at, expires_at FROM job_leases WHERE job_id = ?",
+            (str(job_id),),
+        ).fetchone()
+        if row is None:
+            return None
+        job = self.get(job_id)
+        if job is None:
+            raise NotFoundError(f"leased job does not exist: {job_id}")
+        return JobLease(
+            job,
+            str(row["worker_id"]),
+            _decode_time(str(row["heartbeat_at"])),
+            _decode_time(str(row["expires_at"])),
+        )
+
+    def heartbeat(
+        self,
+        job_id: JobId,
+        *,
+        worker_id: str,
+        at: datetime,
+        lease_for: timedelta,
+    ) -> JobLease:
+        current = self.get_lease(job_id)
+        if current is None:
+            raise NotFoundError(f"job lease does not exist: {job_id}")
+        if current.worker_id != worker_id.strip():
+            raise ConflictError("job lease belongs to another worker")
+        updated = current.heartbeat(at=at, lease_for=lease_for)
+        cursor = self._connection.execute(
+            """
+            UPDATE job_leases SET heartbeat_at = ?, expires_at = ?
+            WHERE job_id = ? AND worker_id = ? AND heartbeat_at = ?
+            """,
+            (
+                _encode_time(updated.heartbeat_at),
+                _encode_time(updated.expires_at),
+                str(job_id),
+                current.worker_id,
+                _encode_time(current.heartbeat_at),
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise ConflictError("job lease was modified concurrently")
+        return updated
+
+    def release_lease(self, job_id: JobId, *, worker_id: str) -> bool:
+        current = self.get_lease(job_id)
+        if current is None:
+            return False
+        if current.worker_id != worker_id.strip():
+            raise ConflictError("job lease belongs to another worker")
+        cursor = self._connection.execute(
+            "DELETE FROM job_leases WHERE job_id = ? AND worker_id = ?",
+            (str(job_id), current.worker_id),
+        )
+        return cursor.rowcount == 1
+
+    def list_expired_leases(self, *, at: datetime, limit: int) -> list[JobLease]:
+        if isinstance(limit, bool) or limit <= 0:
+            raise ValidationError("job lease query limit must be a positive integer")
+        rows = self._connection.execute(
+            """
+            SELECT job_id FROM job_leases
+            WHERE expires_at <= ?
+            ORDER BY expires_at, job_id
+            LIMIT ?
+            """,
+            (_encode_time(at), limit),
+        ).fetchall()
+        leases: list[JobLease] = []
+        for row in rows:
+            lease = self.get_lease(JobId.parse(str(row["job_id"])))
+            if lease is not None:
+                leases.append(lease)
+        return leases
+
+
+def _delivery_from_row(row: sqlite3.Row) -> DeliveryRecord:
+    return DeliveryRecord(
+        idempotency_key=str(row["idempotency_key"]),
+        operation_id=OperationId.parse(str(row["operation_id"])),
+        target=str(row["target"]),
+        status=DeliveryStatus(str(row["status"])),
+        external_id=None if row["external_id"] is None else str(row["external_id"]),
+        created_at=_decode_time(str(row["created_at"])),
+        updated_at=_decode_time(str(row["updated_at"])),
+    )
+
+
+class SQLiteDeliveryRepository(DeliveryRepository):
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get(self, idempotency_key: str) -> DeliveryRecord | None:
+        row = self._connection.execute(
+            "SELECT * FROM delivery_records WHERE idempotency_key = ?",
+            (idempotency_key,),
+        ).fetchone()
+        return None if row is None else _delivery_from_row(row)
+
+    def get_or_add(self, record: DeliveryRecord) -> tuple[DeliveryRecord, bool]:
+        existing = self.get(record.idempotency_key)
+        if existing is not None:
+            return existing, False
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO delivery_records(
+                    idempotency_key, operation_id, target, status, external_id,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.idempotency_key,
+                    str(record.operation_id),
+                    record.target,
+                    record.status.value,
+                    record.external_id,
+                    _encode_time(record.created_at),
+                    _encode_time(record.updated_at),
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            existing = self.get(record.idempotency_key)
+            if existing is not None:
+                return existing, False
+            raise ConflictError("delivery record could not be created") from error
+        return record, True
+
+    def save(self, record: DeliveryRecord, *, expected_updated_at: datetime) -> None:
+        cursor = self._connection.execute(
+            """
+            UPDATE delivery_records
+            SET status = ?, external_id = ?, updated_at = ?
+            WHERE idempotency_key = ? AND updated_at = ?
+            """,
+            (
+                record.status.value,
+                record.external_id,
+                _encode_time(record.updated_at),
+                record.idempotency_key,
+                _encode_time(expected_updated_at),
+            ),
+        )
+        if cursor.rowcount == 1:
+            return
+        if self.get(record.idempotency_key) is None:
+            raise NotFoundError("delivery record does not exist")
+        raise ConflictError("delivery record was modified concurrently")
 
 
 def _artifact_from_row(row: sqlite3.Row) -> Artifact:

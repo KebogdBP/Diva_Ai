@@ -10,6 +10,7 @@ from diva.application.ports.transactions import UnitOfWork
 from diva.infrastructure.database.connection import ConnectionFactory
 from diva.infrastructure.database.repositories import (
     SQLiteArtifactRepository,
+    SQLiteDeliveryRepository,
     SQLiteJobRepository,
     SQLiteOperationEventRepository,
     SQLiteOperationRepository,
@@ -28,6 +29,7 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._sessions: SQLiteSessionRepository | None = None
         self._jobs: SQLiteJobRepository | None = None
         self._artifacts: SQLiteArtifactRepository | None = None
+        self._deliveries: SQLiteDeliveryRepository | None = None
         self._finished = False
 
     @property
@@ -60,6 +62,12 @@ class SQLiteUnitOfWork(UnitOfWork):
             raise RuntimeError("unit of work is not active")
         return self._artifacts
 
+    @property
+    def deliveries(self) -> SQLiteDeliveryRepository:
+        if self._deliveries is None:
+            raise RuntimeError("unit of work is not active")
+        return self._deliveries
+
     def __enter__(self) -> Self:
         if self._connection is not None:
             raise RuntimeError("unit of work is already active")
@@ -75,6 +83,7 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._sessions = SQLiteSessionRepository(connection)
         self._jobs = SQLiteJobRepository(connection)
         self._artifacts = SQLiteArtifactRepository(connection)
+        self._deliveries = SQLiteDeliveryRepository(connection)
         self._finished = False
         return self
 
@@ -96,6 +105,7 @@ class SQLiteUnitOfWork(UnitOfWork):
             self._sessions = None
             self._jobs = None
             self._artifacts = None
+            self._deliveries = None
             self._finished = False
 
     def commit(self) -> None:

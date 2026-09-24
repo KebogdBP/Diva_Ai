@@ -7,6 +7,7 @@ import pytest
 from diva.core.errors import (
     CapabilityNotFoundError,
     ConflictError,
+    DeliveryReconciliationRequiredError,
     DivaError,
     DuplicateCapabilityError,
     ErrorCode,
@@ -34,6 +35,7 @@ from diva.core.errors import (
         (CapabilityNotFoundError(), ErrorCode.CAPABILITY_NOT_FOUND, False),
         (DuplicateCapabilityError(), ErrorCode.DUPLICATE_CAPABILITY, False),
         (TemporaryUnavailableError(), ErrorCode.TEMPORARY_UNAVAILABLE, True),
+        (DeliveryReconciliationRequiredError(), ErrorCode.DELIVERY, False),
     ],
 )
 def test_error_has_stable_classification(

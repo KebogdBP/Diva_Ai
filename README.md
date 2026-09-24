@@ -24,6 +24,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0003-aiogram-telegram-adapter.md`](docs/adr/0003-aiogram-telegram-adapter.md).
 - [`docs/adr/0004-streamed-artifact-platform.md`](docs/adr/0004-streamed-artifact-platform.md).
 - [`docs/adr/0005-managed-media-toolchain.md`](docs/adr/0005-managed-media-toolchain.md).
+- [`docs/adr/0006-sqlite-durable-execution.md`](docs/adr/0006-sqlite-durable-execution.md).
 
 ## Границы проекта
 
@@ -55,8 +56,10 @@ uv run diva --run-telegram
 `/vdownload URL` и `/adownload URL`. Боту также можно отправить document, video или audio: файл
 будет потоково проверен, сохранён в приватный workspace и связан с идемпотентной operation. Для
 video/audio после загрузки появляются кнопки обработки; результат автоматически доставляется в
-тот же чат. Запуск выполняет миграции SQLite до начала long polling, запускает TTL cleanup и всегда
-закрывает фоновые задачи и HTTP-сессию бота при остановке.
+тот же чат. Запуск выполняет миграции SQLite до начала long polling, запускает durable media workers
+и TTL cleanup и всегда закрывает фоновые задачи и HTTP-сессию бота при остановке. Принятая
+медиаоперация остаётся в SQLite-очереди при рестарте; `/cancel` останавливает как ожидающую, так и
+активную job.
 
 Начальные файловые лимиты настраиваются переменными из `.env.example`: 100 MiB для Telegram,
 500 MiB для HTTP и минимальный резерв диска 5 GiB. Эти значения не следует увеличивать без
@@ -65,6 +68,10 @@ video/audio после загрузки появляются кнопки обр
 Phase 5 media engine использует системные FFmpeg/FFprobe и pinned `yt-dlp`. Video и Audio можно
 независимо отключить через `DIVA_VIDEO_ENABLED` и `DIVA_AUDIO_ENABLED`. Обработка публикует
 нормализованный прогресс в operation events, а Telegram-обновления ограничены по частоте.
+
+Phase 6 использует встроенную durable-очередь SQLite с atomic claim, lease/heartbeat,
+exponential backoff, per-user/per-resource admission и delivery ledger. Redis сознательно отложен
+до измеренной необходимости в нескольких process/host или недостаточной claim throughput.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

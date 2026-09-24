@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Protocol
 
 from diva.application.file_intake import IntakePolicy
 from diva.application.media_workflow import MediaWorkflow
@@ -31,7 +32,7 @@ class MediaAction(StrEnum):
     AUDIO_TRIM = "at"
 
 
-_ACTION_CAPABILITIES = {
+MEDIA_ACTION_CAPABILITIES = {
     MediaAction.VIDEO_CONVERT: "video.convert",
     MediaAction.VIDEO_TRIM: "video.trim",
     MediaAction.VIDEO_GIF: "video.gif",
@@ -57,6 +58,43 @@ _AUDIO_ACTIONS = (
 class MediaActionResult:
     operation_id: OperationId
     duplicate: bool
+    queued: bool = False
+
+
+class MediaActionGateway(Protocol):
+    def available_actions(self, artifact: Artifact) -> tuple[MediaAction, ...]: ...
+
+    async def execute(
+        self,
+        action: MediaAction,
+        artifact_id: ArtifactId,
+        *,
+        owner_user_id: UserId,
+        chat_id: int,
+        idempotency_key: str,
+        progress: ProgressCallback | None = None,
+    ) -> MediaActionResult: ...
+
+
+class MediaDownloadGateway(Protocol):
+    async def execute(
+        self,
+        module: str,
+        url: str,
+        *,
+        owner_user_id: UserId,
+        chat_id: int,
+        idempotency_key: str,
+        progress: ProgressCallback | None = None,
+    ) -> MediaActionResult: ...
+
+
+def supported_media_actions(artifact: Artifact) -> tuple[MediaAction, ...]:
+    if artifact.kind is ArtifactKind.VIDEO:
+        return _VIDEO_ACTIONS
+    if artifact.kind is ArtifactKind.AUDIO:
+        return _AUDIO_ACTIONS
+    return ()
 
 
 class MediaActionService:
@@ -75,16 +113,8 @@ class MediaActionService:
         self._clock = clock
 
     def available_actions(self, artifact: Artifact) -> tuple[MediaAction, ...]:
-        candidates = self._supported_actions(artifact)
+        candidates = supported_media_actions(artifact)
         return tuple(action for action in candidates if action in self._handlers)
-
-    @staticmethod
-    def _supported_actions(artifact: Artifact) -> tuple[MediaAction, ...]:
-        if artifact.kind is ArtifactKind.VIDEO:
-            return _VIDEO_ACTIONS
-        if artifact.kind is ArtifactKind.AUDIO:
-            return _AUDIO_ACTIONS
-        return ()
 
     async def execute(
         self,
@@ -97,7 +127,7 @@ class MediaActionService:
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult:
         artifact = self._artifact(artifact_id, owner_user_id)
-        if action not in self._supported_actions(artifact):
+        if action not in supported_media_actions(artifact):
             raise UnsupportedInputError("media action does not support this artifact")
         try:
             handler = self._handlers[action]
@@ -111,7 +141,7 @@ class MediaActionService:
             source_factory,
             owner_user_id=owner_user_id,
             idempotency_key=idempotency_key,
-            capability_id=_ACTION_CAPABILITIES[action],
+            capability_id=MEDIA_ACTION_CAPABILITIES[action],
             target=DeliveryTarget(chat_id),
             policy=self._policy,
             progress_callback=progress,

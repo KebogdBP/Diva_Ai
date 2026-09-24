@@ -1,7 +1,7 @@
 # Diva_Ai — целевая архитектура
 
-Версия: 1.0  
-Дата: 2026-09-23
+Версия: 1.1
+Дата: 2026-09-24
 
 ## 1. Архитектурный стиль
 
@@ -68,13 +68,19 @@ diva-ai/
 │       ├── core/
 │       │   ├── artifacts.py
 │       │   ├── capabilities.py
+│       │   ├── delivery.py
 │       │   ├── errors.py
 │       │   ├── identifiers.py
+│       │   ├── jobs.py
 │       │   ├── operations.py
 │       │   ├── result.py
 │       │   └── time.py
 │       │
 │       ├── application/
+│       │   ├── durable_jobs.py
+│       │   ├── durable_media.py
+│       │   ├── durable_worker.py
+│       │   ├── delivery_ledger.py
 │       │   ├── operation_runner.py
 │       │   ├── workflow_registry.py
 │       │   ├── session_service.py
@@ -206,7 +212,7 @@ diva-ai/
 
 - SQLite/PostgreSQL;
 - файловая система;
-- Redis/in-process queue;
+- SQLite durable queue; Redis adapter только после отдельного решения;
 - Telegram delivery;
 - FFmpeg, yt-dlp, LibreOffice;
 - внешние AI SDK;
@@ -347,7 +353,14 @@ metadata
 
 У каждого класса свои concurrency, timeout, retry и priority. Глобального единственного лимита недостаточно.
 
-Сначала порт `JobQueue` реализуется in-process. Контракт не должен обещать durability, которой нет. Переход на Redis выполняется после появления требования восстановления очереди и нескольких процессов.
+Для production media используется SQLite durable queue: atomic claim под `BEGIN IMMEDIATE`,
+lease/heartbeat, `available_at`, bounded retry и recovery просроченных jobs. Per-user и
+per-resource admission вычисляется в той же транзакции claim. Внешняя работа никогда не держит
+DB lock. In-process executor остаётся только для коротких недолговечных задач.
+
+Redis не является обязательной частью начальной topology. Переход рассматривается отдельным ADR
+после появления нескольких host/process либо измеренного bottleneck SQLite; application contracts
+не должны зависеть от выбранного queue adapter. Подробности: ADR-0006.
 
 ## 10. Работа с AI
 
@@ -449,7 +462,7 @@ metadata
 ```text
 Linux host
 ├── Telegram bot process
-├── Worker process
+│   └── embedded durable workers
 ├── SQLite
 ├── workspace/artifact storage
 └── optional local Telegram Bot API

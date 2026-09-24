@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 5 Video and Audio MVP — DONE**
-Состояние продукта: **Video/Audio MVP готов локально; ожидает CI и production deployment**
+Текущая фаза: **Phase 6 Durable execution and recovery — DONE**
+Состояние продукта: **Durable Video/Audio MVP готов; ожидает CI и production deployment Phase 6**
 
 ## 1. Правила этого документа
 
@@ -30,7 +30,7 @@
 | 3. Telegram shell | DONE | 9/9 | — |
 | 4. File intake/delivery | DONE | 10/10 | — |
 | 5. Video/Audio MVP | DONE | 12/12 | — |
-| 6. Durable execution | NOT STARTED | 0/8 | MVP measurements |
+| 6. Durable execution | DONE | 8/8 | — |
 | 7. Transcription/exports | NOT STARTED | 0/10 | Media MVP + provider evaluation |
 | 8. Summary/Q&A | NOT STARTED | 0/9 | Stable transcripts |
 | 9. Images | NOT STARTED | 0/7 | Stable platform |
@@ -129,25 +129,38 @@ Evidence завершения Phase 4: 439 тестов, 97.79% общей line/
 
 Evidence завершения Phase 5: 600 тестов, 96.98% общей line/branch coverage, 100% `diva.core` и `diva.application`; golden FFmpeg/FFprobe integration и два E2E smoke на динамическом 1-second fixture, subprocess cancellation/timeout, command construction, output failure, progress throttling, callback codec, playlist/quality/bitrate/time boundaries и architecture isolation tests. Локально доступны FFmpeg/FFprobe 8.1.2 и pinned yt-dlp 2026.8.19; Raspberry Pi имеет FFmpeg/FFprobe 7.1.5, Python 3.13.5 и принимает dry-run установки yt-dlp 2026.8.19. Evidence: `src/diva/{modules,application/media_actions.py,application/media_workflow.py,application/progress.py,infrastructure/media,interfaces/telegram/media_router.py}`, `tests/e2e/test_media_mvp.py`, ADR-0005.
 
-## 9. Ближайший milestone
+## 9. Phase 6 checklist
 
-**Milestone M6 — Durable execution and recovery**
+- [x] Реализован immutable durable Job/JobLease contract со stage, attempt, `available_at`, terminal states и проверяемыми переходами.
+- [x] Реализованы атомарный SQLite claim и lease heartbeat без удержания DB lock во время внешней работы.
+- [x] Добавлены классификация transient/permanent ошибок и ограниченный exponential backoff.
+- [x] Добавлены terminal failed/dead-letter semantics после исчерпания попыток и audit events для каждого исхода.
+- [x] Реализовано восстановление просроченных lease и продолжение operation из `RUNNING`/`DELIVERING` после рестарта.
+- [x] Claim применяет per-user и per-resource concurrency limits между worker одного SQLite-файла.
+- [x] Добавлен delivery ledger: стабильный idempotency key, сохранённый external ID и безопасная остановка неопределённого повтора.
+- [x] Выполнен Redis/worker spike: для single-process Raspberry Pi оставлена SQLite queue; условия пересмотра зафиксированы в ADR-0006.
+
+Evidence завершения Phase 6: 708 тестов, 96.93% общей line/branch coverage и 100% `diva.core`/`diva.application`; unit, SQLite integration и real-FFmpeg E2E проверяют duplicate claim, lost heartbeat, retryable/non-retryable failure, queued/running cancellation, crash до/после delivery side effect, восстановление `DELIVERING`, повторную доставку без повторной обработки и restart state matrix. Evidence: `migrations/versions/0003_durable_execution.sql`, `src/diva/{core/jobs.py,core/delivery.py,application/durable_jobs.py,application/durable_worker.py,application/durable_media.py,application/delivery_ledger.py}`, `tests/{unit,integration,e2e}`, ADR-0006.
+
+## 10. Ближайший milestone
+
+**Milestone M7 — Transcription and exports**
 
 Результат:
 
-- atomic durable claim и heartbeat;
-- retry/backoff и failed/dead-letter state;
-- recovery незавершённых jobs после рестарта;
-- идемпотентная доставка и per-user/per-resource admission.
+- SubtitleSource и TranscriptionProvider contracts;
+- нормализованные transcript segments и timecodes;
+- TXT/DOCX/PDF/SRT/VTT exports;
+- provider evaluation, cache и измеримый usage/cost.
 
 Следующие действия:
 
-1. Зафиксировать durable job state machine и lease semantics в ADR.
-2. Добавить atomic SQLite claim, heartbeat, attempt и next-attempt timestamps.
-3. Реализовать worker recovery, retry/backoff и idempotent delivery record.
-4. Проверить restart/crash matrix и измерить queue latency на Raspberry Pi.
+1. Зафиксировать transcript/segment/export domain contracts.
+2. Реализовать готовые subtitles как первый источник и подготовку аудиодорожки как fallback.
+3. Провести provider evaluation на фиксированном наборе русского, английского и смешанного аудио.
+4. Добавить exports и доказать, что повторный экспорт не запускает транскрибацию.
 
-## 10. Активные решения
+## 11. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -160,10 +173,10 @@ Evidence завершения Phase 5: 600 тестов, 96.98% общей line/
 | File platform | streamed local ArtifactStore | `docs/adr/0004-streamed-artifact-platform.md` |
 | Media execution | managed subprocess + FFmpeg/FFprobe/yt-dlp adapters | `docs/adr/0005-managed-media-toolchain.md` |
 | Production Python | Python 3.13 | `.python-version`, целевой Raspberry Pi 3.13.5 |
-| Durable queue technology | отложено до измерения | Phase 6 ADR |
+| Durable queue technology | SQLite leases; Redis отложен до bottleneck/multi-host | `docs/adr/0006-sqlite-durable-execution.md` |
 | Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
 
-## 11. Риски текущей фазы
+## 12. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -177,8 +190,10 @@ Evidence завершения Phase 5: 600 тестов, 96.98% общей line/
 | Недоверенный файл исчерпывает RAM или диск | streaming hard limits, magic validation, disk watermark и cleanup во всех исходах |
 | Media subprocess зависает или оставляет дочерние процессы | timeout, process groups, cooperative cancel и forced termination tests |
 | yt-dlp после initial DNS следует на private redirect/rebinding | перед публичным запуском обязателен OS/container egress policy; initial guard не объявляется полной защитой |
+| Crash после Telegram send, но до фиксации external ID | delivery остаётся reserved и требует reconciliation; автоматический дубль запрещён |
+| SQLite writer становится bottleneck | короткие claim-транзакции, измерение latency; Redis только по порогу ADR-0006 |
 
-## 12. Журнал обновлений
+## 13. Журнал обновлений
 
 ### 2026-09-23
 
@@ -216,3 +231,7 @@ Evidence завершения Phase 5: 600 тестов, 96.98% общей line/
 - Telegram callbacks запускают typed video/audio actions; URL downloads доступны через `/vdownload` и `/adownload`.
 - Progress FFmpeg/yt-dlp сохраняется в operation events и безопасно throttled при Telegram message edits.
 - Реальный local-link E2E обнаружил и исправил exit code 101 от конфликтующего `yt-dlp --max-downloads 1`; playlist/size/output limits сохранены.
+- Phase 6 завершена локально: SQLite durable queue, leases/heartbeat, recovery/backoff, admission, cancellation и delivery ledger подключены к Telegram media flow.
+- Restart/crash matrix покрыта unit/integration/E2E; application и core сохраняют 100% line/branch coverage.
+- Принят ADR-0006: Redis не добавляется на single-host Raspberry Pi до измеренного bottleneck или перехода к нескольким host.
+- Интеграционный retry-тест подтвердил: временный сбой delivery сохраняет operation в `DELIVERING`, повтор использует готовый Artifact и не запускает media processing второй раз; неопределённая отправка требует reconciliation и не ретраится автоматически.

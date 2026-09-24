@@ -11,7 +11,7 @@ from typing import Protocol
 from diva.application.ports.transactions import UnitOfWork
 from diva.core.capabilities import CapabilityRegistry
 from diva.core.errors import ForbiddenError, NotFoundError
-from diva.core.identifiers import ChatId, OperationId, UserId
+from diva.core.identifiers import ChatId, JobId, OperationId, UserId
 from diva.core.operations import Operation, OperationStatus
 from diva.core.sessions import Session
 from diva.core.time import Clock
@@ -54,6 +54,10 @@ class TelegramShell(Protocol):
     ) -> CancelOutcome: ...
 
 
+class JobCanceller(Protocol):
+    async def cancel(self, job_id: JobId) -> bool: ...
+
+
 class TelegramShellService(TelegramShell):
     """Coordinate shell commands without depending on the Telegram SDK."""
 
@@ -62,10 +66,12 @@ class TelegramShellService(TelegramShell):
         unit_of_work_factory: UnitOfWorkFactory,
         clock: Clock,
         capabilities: CapabilityRegistry,
+        job_canceller: JobCanceller | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._clock = clock
         self._capabilities = capabilities
+        self._job_canceller = job_canceller
 
     async def start(self, user_id: UserId, chat_id: ChatId) -> None:
         await asyncio.to_thread(self._start_sync, user_id, chat_id)
@@ -81,7 +87,24 @@ class TelegramShellService(TelegramShell):
         user_id: UserId,
         operation_id: OperationId | None = None,
     ) -> CancelOutcome:
+        if self._job_canceller is not None:
+            job_id = await asyncio.to_thread(self._job_to_cancel, user_id, operation_id)
+            if job_id is not None:
+                await self._job_canceller.cancel(job_id)
+                return CancelOutcome.CANCELLED
         return await asyncio.to_thread(self._cancel_sync, user_id, operation_id)
+
+    def _job_to_cancel(
+        self,
+        user_id: UserId,
+        operation_id: OperationId | None,
+    ) -> JobId | None:
+        with self._unit_of_work_factory() as unit_of_work:
+            operation = self._operation_to_cancel(unit_of_work, user_id, operation_id)
+            if operation is None or operation.status.is_terminal:
+                return None
+            jobs = unit_of_work.jobs.list_for_operation(operation.id)
+        return next((job.id for job in jobs if not job.status.is_terminal), None)
 
     def _start_sync(self, user_id: UserId, chat_id: ChatId) -> None:
         session = Session(user_id, chat_id, "ready", {}, self._clock.now())
