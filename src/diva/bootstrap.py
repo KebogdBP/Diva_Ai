@@ -18,7 +18,11 @@ from diva.application.durable_media import (
     QueuedMediaActions,
     QueuedMediaDownloads,
 )
-from diva.application.durable_worker import DurableJobController, DurableJobWorker
+from diva.application.durable_worker import (
+    DurableJobController,
+    DurableJobHandler,
+    DurableJobWorker,
+)
 from diva.application.file_intake import FileIntakeService, IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
 from diva.application.media_actions import (
@@ -44,6 +48,7 @@ from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
 from diva.infrastructure.intake.telegram import TelegramContentSource
 from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
 from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
+from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLanguageModel
 from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
 from diva.infrastructure.media.ytdlp import YtDlpAdapter
@@ -53,11 +58,15 @@ from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.infrastructure.telegram.session import build_telegram_session
 from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
+from diva.intelligence.durable_knowledge import DurableKnowledgeService, QueuedKnowledge
 from diva.intelligence.exports import TranscriptExporter
+from diva.intelligence.knowledge import KnowledgeService
+from diva.intelligence.language import ModelBudget
 from diva.intelligence.transcription import TranscriptionService
 from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.file_router import build_file_router
+from diva.interfaces.telegram.knowledge_router import build_knowledge_router
 from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.router_registry import RouterRegistry
@@ -70,6 +79,7 @@ from diva.modules.audio.service import (
     AudioService,
     AudioTrimCommand,
 )
+from diva.modules.knowledge.manifest import knowledge_capabilities
 from diva.modules.transcript.manifest import transcript_capabilities
 from diva.modules.video.manifest import video_capabilities
 from diva.modules.video.service import (
@@ -117,6 +127,7 @@ def build_telegram_application(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)
         + transcript_capabilities(enabled=settings.transcription_enabled)
+        + knowledge_capabilities(enabled=settings.knowledge_enabled)
     )
     durable_jobs = DurableJobService(
         lambda: SQLiteUnitOfWork(factory),
@@ -335,8 +346,14 @@ def build_telegram_application(
     )
     media_actions = QueuedMediaActions(durable_media)
     media_downloads = QueuedMediaDownloads(durable_media)
+    text_result_policy = IntakePolicy(
+        max_bytes=25 * 1024 * 1024,
+        minimum_free_bytes=settings.minimum_free_disk_bytes,
+        ttl=timedelta(hours=1),
+        allowed_mime_types=frozenset({"application/pdf", "application/zip", "text/plain"}),
+    )
+    external_ai_handlers: dict[str, DurableJobHandler] = {}
     transcription_gateway: QueuedTranscriptions | None = None
-    transcription_worker: DurableJobWorker | None = None
     if settings.transcription_enabled:
         if settings.openai_api_key is None:
             raise ConfigurationError("OPENAI_API_KEY is required when transcription is enabled")
@@ -359,20 +376,44 @@ def build_telegram_application(
             intake,
             delivery,
             capabilities,
-            IntakePolicy(
-                max_bytes=25 * 1024 * 1024,
-                minimum_free_bytes=settings.minimum_free_disk_bytes,
-                ttl=timedelta(hours=1),
-                allowed_mime_types=frozenset({"application/pdf", "application/zip", "text/plain"}),
-            ),
+            text_result_policy,
             clock,
             uuid4,
             model=settings.transcription_model,
         )
         transcription_gateway = QueuedTranscriptions(transcription_service)
-        transcription_worker = DurableJobWorker(
+        external_ai_handlers["transcription"] = transcription_service.handle
+
+    knowledge_gateway: QueuedKnowledge | None = None
+    if settings.knowledge_enabled:
+        if settings.openai_api_key is None:
+            raise ConfigurationError("OPENAI_API_KEY is required when knowledge is enabled")
+        knowledge_service = DurableKnowledgeService(
+            lambda: SQLiteUnitOfWork(factory),
             durable_jobs,
-            {"transcription": transcription_service.handle},
+            KnowledgeService(
+                OpenAIStructuredLanguageModel(
+                    settings.openai_api_key,
+                    endpoint=settings.openai_responses_endpoint,
+                ),
+                model=settings.knowledge_model,
+                budget=ModelBudget(),
+            ),
+            intake,
+            delivery,
+            capabilities,
+            text_result_policy,
+            clock,
+            uuid4,
+        )
+        knowledge_gateway = QueuedKnowledge(knowledge_service)
+        external_ai_handlers["knowledge"] = knowledge_service.handle
+
+    external_ai_worker: DurableJobWorker | None = None
+    if external_ai_handlers:
+        external_ai_worker = DurableJobWorker(
+            durable_jobs,
+            external_ai_handlers,
             queue="external_ai",
             worker_id=f"{socket.gethostname()}:{os.getpid()}:external-ai",
             claim_policy=ClaimPolicy(
@@ -415,6 +456,12 @@ def build_telegram_application(
         registry.register(
             "transcription",
             build_transcription_router(transcription_gateway, presenter),
+            enabled=True,
+        )
+    if knowledge_gateway is not None:
+        registry.register(
+            "knowledge",
+            build_knowledge_router(knowledge_gateway, presenter),
             enabled=True,
         )
 
@@ -470,6 +517,6 @@ def build_telegram_application(
         ),
     )
     workers: list[BackgroundService] = [cleanup_worker, *media_workers]
-    if transcription_worker is not None:
-        workers.append(transcription_worker)
+    if external_ai_worker is not None:
+        workers.append(external_ai_worker)
     return TelegramApplication(bot, dispatcher, tuple(workers))

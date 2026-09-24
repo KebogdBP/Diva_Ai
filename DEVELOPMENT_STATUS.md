@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 7 Transcription and exports — IN PROGRESS**
-Состояние продукта: **Durable Video/Audio MVP работает в production; создаётся transcript platform**
+Текущая фаза: **Phase 8 Summary, chapters and grounded Q&A — IN PROGRESS**
+Состояние продукта: **Phase 7/8 реализованы локально; live AI evaluation ожидает OpenAI API key**
 
 ## 1. Правила этого документа
 
@@ -32,7 +32,7 @@
 | 5. Video/Audio MVP | DONE | 12/12 | — |
 | 6. Durable execution | DONE | 8/8 | — |
 | 7. Transcription/exports | IN PROGRESS | 9/10 | Live provider evaluation требует API key |
-| 8. Summary/Q&A | NOT STARTED | 0/9 | Stable transcripts |
+| 8. Summary/Q&A | IN PROGRESS | 8/9 | Live model evaluation требует API key |
 | 9. Images | NOT STARTED | 0/7 | Stable platform |
 | 10. Documents | NOT STARTED | 0/8 | Images contracts + platform |
 | 11. Billing | NOT STARTED | 0/8 | Measured usage/cost |
@@ -157,25 +157,43 @@ Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565
 - [x] Подключён durable Telegram flow транскрибации и всех пяти экспортов.
 - [ ] Провести provider evaluation на фиксированном русском/английском/mixed evaluation set.
 
-## 11. Ближайший milestone
+## 11. Phase 8 checklist
 
-**Milestone M7 — Transcription and exports**
+- [x] Добавлены provider-neutral structured model contracts, provenance и usage/cost accounting.
+- [x] Реализованы summary templates: short, detailed, study и meeting.
+- [x] Реализована bounded hierarchical summarization длинных transcript.
+- [x] Главы получают time ranges только из подтверждающих transcript segments.
+- [x] Создан deterministic retrieval index; Q&A получает только bounded subset сегментов.
+- [x] Grounded answers требуют segment references и явно отказываются при отсутствии данных.
+- [x] Transcript изолирован как недоверенный JSON; prompt injection и schema violations покрыты тестами.
+- [x] Добавлен versioned RU/EN/mixed evaluation dataset с retrieval precision/recall regression gate.
+- [ ] Выполнить live regression evaluation configured model по summary, groundedness, refusal, latency и cost.
+
+Evidence реализации Phase 8: `src/diva/intelligence/{language,retrieval,knowledge,durable_knowledge}.py`,
+OpenAI Responses adapter, durable Telegram commands, `tests/fixtures/knowledge/evaluation-v1.json`,
+ADR-0008. Локальный фиксированный retrieval dataset проходит с precision=1.0 и recall=1.0; live
+model evaluation не запускается без внешнего секрета. Полный локальный gate: 887 тестов, 95.63%
+общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+## 12. Ближайший milestone
+
+**Milestone M8 — Grounded transcript knowledge**
 
 Результат:
 
-- SubtitleSource и TranscriptionProvider contracts;
-- нормализованные transcript segments и timecodes;
-- TXT/DOCX/PDF/SRT/VTT exports;
-- provider evaluation, cache и измеримый usage/cost.
+- четыре управляемых стиля summary;
+- главы с подтверждёнными time ranges;
+- Q&A с обязательными segment references и корректным отказом;
+- измеримые token usage, latency и cost на фиксированной evaluation suite.
 
 Следующие действия:
 
-1. Зафиксировать transcript/segment/export domain contracts.
-2. Реализовать готовые subtitles как первый источник и подготовку аудиодорожки как fallback.
-3. Провести provider evaluation на фиксированном наборе русского, английского и смешанного аудио.
-4. Добавить exports и доказать, что повторный экспорт не запускает транскрибацию.
+1. Добавить OpenAI API key только во внешнее окружение.
+2. Провести Phase 7 provider evaluation на русском/английском/mixed audio set.
+3. Провести Phase 8 live model regression evaluation и зафиксировать latency/cost.
+4. После зелёных evaluation gates объединить и развернуть Phase 7/8 release.
 
-## 12. Активные решения
+## 13. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -190,8 +208,9 @@ Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565
 | Production Python | Python 3.13 | `.python-version`, целевой Raspberry Pi 3.13.5 |
 | Durable queue technology | SQLite leases; Redis отложен до bottleneck/multi-host | `docs/adr/0006-sqlite-durable-execution.md` |
 | Транскрибация | OpenAI `whisper-1` как временный timestamp-capable adapter | `docs/adr/0007-transcription-provider-and-exports.md` |
+| Transcript knowledge | bounded retrieval + OpenAI Responses structured output | `docs/adr/0008-grounded-knowledge-and-responses-api.md` |
 
-## 13. Риски текущей фазы
+## 14. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -207,8 +226,10 @@ Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565
 | yt-dlp после initial DNS следует на private redirect/rebinding | перед публичным запуском обязателен OS/container egress policy; initial guard не объявляется полной защитой |
 | Crash после Telegram send, но до фиксации external ID | delivery остаётся reserved и требует reconciliation; автоматический дубль запрещён |
 | SQLite writer становится bottleneck | короткие claim-транзакции, измерение latency; Redis только по порогу ADR-0006 |
+| Transcript содержит prompt injection | fragment JSON считается недоверенным; citations валидируются по переданному subset |
+| AI-ответ правдоподобен без основания | обязательные segment references либо явный not-found; regression dataset и live eval |
 
-## 14. Журнал обновлений
+## 15. Журнал обновлений
 
 ### 2026-09-23
 
@@ -253,3 +274,6 @@ Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565
 - Phase 6 PR #11 прошёл CI/CodeQL и развёрнут на Raspberry Pi; claim p95 на 100 jobs составил 5.379 ms.
 - Начат Phase 7: transcript domain, provider contracts, normalization, SQLite cache/repository и пять экспортных форматов реализованы и покрыты тестами.
 - DOCX/PDF exporters прошли обязательный render/visual QA; исправлен скрытый border стандартного Word Title style.
+- Завершена локальная реализация Phase 7: subtitle-first provider, persistent transcripts и durable exports TXT/DOCX/PDF/SRT/VTT; live evaluation ожидает API key.
+- Начата Phase 8: четыре summary style, hierarchical merge, chapters, bounded retrieval, grounded Q&A и durable Telegram commands.
+- Принят ADR-0008; добавлен versioned RU/EN/mixed retrieval dataset с precision=1.0/recall=1.0 и prompt-injection case.

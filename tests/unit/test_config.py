@@ -16,8 +16,11 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
     assert settings.openai_api_key is None
+    assert settings.openai_responses_endpoint == "https://api.openai.com/v1/responses"
     assert settings.transcription_enabled is False
     assert settings.transcription_model == "whisper-1"
+    assert settings.knowledge_enabled is False
+    assert settings.knowledge_model == "gpt-6-luna"
     assert settings.telegram_request_timeout_seconds == 60
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
@@ -39,7 +42,10 @@ def test_load_settings_normalizes_values() -> None:
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "OPENAI_API_KEY": " openai-secret ",
             "OPENAI_TRANSCRIPTION_ENDPOINT": " http://localhost:9000/transcribe ",
+            "OPENAI_RESPONSES_ENDPOINT": " http://localhost:9001/responses ",
             "DIVA_TRANSCRIPTION_ENABLED": "yes",
+            "DIVA_KNOWLEDGE_ENABLED": "on",
+            "DIVA_KNOWLEDGE_MODEL": " custom-model ",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
             "DIVA_VIDEO_ENABLED": "false",
@@ -58,7 +64,10 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_request_timeout_seconds == 90
     assert settings.openai_api_key == "openai-secret"
     assert settings.openai_transcription_endpoint == "http://localhost:9000/transcribe"
+    assert settings.openai_responses_endpoint == "http://localhost:9001/responses"
     assert settings.transcription_enabled is True
+    assert settings.knowledge_enabled is True
+    assert settings.knowledge_model == "custom-model"
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
     assert settings.video_enabled is False
@@ -80,12 +89,16 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_VIDEO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_AUDIO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TRANSCRIPTION_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_KNOWLEDGE_ENABLED", "sometimes", "must be a boolean"),
         ("TELEGRAM_API_BASE_URL", "localhost:8081", "absolute HTTP"),
         ("TELEGRAM_API_BASE_URL", "http://user:pass@localhost", "credentials"),
         ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("OPENAI_RESPONSES_ENDPOINT", "localhost", "absolute HTTP"),
+        ("OPENAI_RESPONSES_ENDPOINT", "http://u:p@localhost", "credentials"),
         ("DIVA_TRANSCRIPTION_MODEL", " ", "must not be empty"),
+        ("DIVA_KNOWLEDGE_MODEL", " ", "must not be empty"),
         ("DIVA_TELEGRAM_UPLOAD_MAX_BYTES", "0", "positive integer"),
         ("DIVA_HTTP_DOWNLOAD_MAX_BYTES", "-1", "positive integer"),
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
@@ -141,6 +154,19 @@ def test_enabled_transcription_requires_key_and_supported_model() -> None:
                 "DIVA_TRANSCRIPTION_MODEL": "gpt-transcribe",
             }
         )
+
+
+def test_enabled_knowledge_requires_openai_key() -> None:
+    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+        load_settings({"DIVA_KNOWLEDGE_ENABLED": "true"})
+
+    configured = load_settings(
+        {
+            "DIVA_KNOWLEDGE_ENABLED": "true",
+            "OPENAI_API_KEY": "secret",
+        }
+    )
+    assert configured.knowledge_enabled is True
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", " TRUE "])

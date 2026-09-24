@@ -26,6 +26,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0005-managed-media-toolchain.md`](docs/adr/0005-managed-media-toolchain.md).
 - [`docs/adr/0006-sqlite-durable-execution.md`](docs/adr/0006-sqlite-durable-execution.md).
 - [`docs/adr/0007-transcription-provider-and-exports.md`](docs/adr/0007-transcription-provider-and-exports.md).
+- [`docs/adr/0008-grounded-knowledge-and-responses-api.md`](docs/adr/0008-grounded-knowledge-and-responses-api.md).
 
 ## Границы проекта
 
@@ -80,6 +81,14 @@ PDF, SRT и VTT. Возможность выключена по умолчани
 подготавливается FFmpeg ограниченными chunks, задача выполняется durable worker `external_ai`, а
 повторный экспорт использует сохранённый transcript. Выбор провайдера и срок миграции описаны в
 ADR-0007.
+
+Phase 8 добавляет четыре стиля summary, главы с вычисленными по сегментам time ranges и
+grounded Q&A. Команды `/summary <transcript_id> [short|detailed|study|meeting]`,
+`/chapters <transcript_id>` и `/ask <transcript_id> <вопрос>` ставят задачи в durable-очередь и
+возвращают текстовый artifact со ссылками на сегменты и таймкоды. Возможность выключена по
+умолчанию; для неё нужны `DIVA_KNOWLEDGE_ENABLED=true` и `OPENAI_API_KEY`. Контекст, число вызовов
+и стоимость ограничены, данные transcript передаются модели как недоверенный JSON, а Q&A получает
+только найденные сегменты. Решение и обязательная evaluation suite описаны в ADR-0008.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

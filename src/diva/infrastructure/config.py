@@ -31,8 +31,11 @@ class Settings:
     telegram_api_base_url: str | None = None
     openai_api_key: str | None = None
     openai_transcription_endpoint: str = "https://api.openai.com/v1/audio/transcriptions"
+    openai_responses_endpoint: str = "https://api.openai.com/v1/responses"
     transcription_enabled: bool = False
     transcription_model: str = "whisper-1"
+    knowledge_enabled: bool = False
+    knowledge_model: str = "gpt-6-luna"
     telegram_request_timeout_seconds: int = 60
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
@@ -55,8 +58,11 @@ class Settings:
             f"telegram_api_base_url=<{api_state}>, "
             f"openai_api_key=<{openai_state}>, "
             f"openai_transcription_endpoint={self.openai_transcription_endpoint!r}, "
+            f"openai_responses_endpoint={self.openai_responses_endpoint!r}, "
             f"transcription_enabled={self.transcription_enabled!r}, "
             f"transcription_model={self.transcription_model!r}, "
+            f"knowledge_enabled={self.knowledge_enabled!r}, "
+            f"knowledge_model={self.knowledge_model!r}, "
             f"telegram_request_timeout_seconds={self.telegram_request_timeout_seconds!r}, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
@@ -111,12 +117,18 @@ def load_settings(
         "OPENAI_TRANSCRIPTION_ENDPOINT",
         "https://api.openai.com/v1/audio/transcriptions",
     ).strip()
+    raw_responses_endpoint = source.get(
+        "OPENAI_RESPONSES_ENDPOINT",
+        "https://api.openai.com/v1/responses",
+    ).strip()
     transcription_enabled = _parse_boolean(
         source,
         "DIVA_TRANSCRIPTION_ENABLED",
         default=False,
     )
     transcription_model = source.get("DIVA_TRANSCRIPTION_MODEL", "whisper-1").strip()
+    knowledge_enabled = _parse_boolean(source, "DIVA_KNOWLEDGE_ENABLED", default=False)
+    knowledge_model = source.get("DIVA_KNOWLEDGE_MODEL", "gpt-6-luna").strip()
 
     if raw_environment not in _ENVIRONMENTS:
         choices = ", ".join(sorted(_ENVIRONMENTS))
@@ -141,12 +153,22 @@ def load_settings(
         raise ConfigurationError("OPENAI_TRANSCRIPTION_ENDPOINT must be an absolute HTTP(S) URL")
     if parsed_openai_url.username is not None or parsed_openai_url.password is not None:
         raise ConfigurationError("OPENAI_TRANSCRIPTION_ENDPOINT must not contain credentials")
-    if transcription_enabled and not raw_openai_api_key:
-        raise ConfigurationError("OPENAI_API_KEY is required when transcription is enabled")
+    parsed_responses_url = urlsplit(raw_responses_endpoint)
+    if (
+        parsed_responses_url.scheme not in {"http", "https"}
+        or parsed_responses_url.hostname is None
+    ):
+        raise ConfigurationError("OPENAI_RESPONSES_ENDPOINT must be an absolute HTTP(S) URL")
+    if parsed_responses_url.username is not None or parsed_responses_url.password is not None:
+        raise ConfigurationError("OPENAI_RESPONSES_ENDPOINT must not contain credentials")
+    if (transcription_enabled or knowledge_enabled) and not raw_openai_api_key:
+        raise ConfigurationError("OPENAI_API_KEY is required when OpenAI features are enabled")
     if not transcription_model:
         raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must not be empty")
     if transcription_enabled and transcription_model != "whisper-1":
         raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must be whisper-1")
+    if not knowledge_model:
+        raise ConfigurationError("DIVA_KNOWLEDGE_MODEL must not be empty")
 
     return Settings(
         environment=cast(Environment, raw_environment),
@@ -156,8 +178,11 @@ def load_settings(
         telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
         openai_api_key=raw_openai_api_key or None,
         openai_transcription_endpoint=raw_openai_endpoint,
+        openai_responses_endpoint=raw_responses_endpoint,
         transcription_enabled=transcription_enabled,
         transcription_model=transcription_model,
+        knowledge_enabled=knowledge_enabled,
+        knowledge_model=knowledge_model,
         telegram_request_timeout_seconds=_parse_positive_integer(
             source,
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS",
