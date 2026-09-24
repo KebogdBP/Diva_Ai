@@ -104,7 +104,7 @@ def artifact() -> Artifact:
     ],
 )
 def test_media_router_exposes_only_its_enabled_menu(module: str, title: str, expected: str) -> None:
-    router = build_media_router(module, Shell(), Actions(), Downloads(), RussianPresenter())
+    router = build_media_router(module, Shell(), Actions(), RussianPresenter())
     handler = router.message.handlers[0].callback
     message = SimpleNamespace(answer=AsyncMock())
     asyncio.run(handler(message))
@@ -118,7 +118,7 @@ def test_media_router_exposes_only_its_enabled_menu(module: str, title: str, exp
 
 def test_media_router_rejects_unknown_module() -> None:
     with pytest.raises(ValueError):
-        build_media_router("documents", Shell(), Actions(), Downloads(), RussianPresenter())
+        build_media_router("documents", Shell(), Actions(), RussianPresenter())
 
 
 def test_media_keyboard_contains_compact_artifact_callback() -> None:
@@ -167,28 +167,23 @@ def test_media_callback_requires_data() -> None:
         )
 
 
-def test_media_download_command_runs_typed_download() -> None:
-    downloads = Downloads()
+def test_media_download_command_requires_quality_choice() -> None:
     message = SimpleNamespace(
         text="/vdownload https://example.com/watch?v=1",
         message_id=77,
-        answer=AsyncMock(),
+        reply=AsyncMock(),
     )
 
     asyncio.run(
         handle_media_download(
             message,  # type: ignore[arg-type]
-            downloads,  # type: ignore[arg-type]
             "video",
-            UserId(42),
-            ChatId(100),
         )
     )
 
-    assert downloads.calls[0][0:2] == ("video", "https://example.com/watch?v=1")
-    assert downloads.calls[0][2]["video_height"] == 720
-    assert downloads.calls[0][2]["idempotency_key"] == "telegram:100:77:video.download:720"
-    message.answer.assert_awaited_once()
+    message.reply.assert_awaited_once()
+    keyboard = message.reply.await_args.kwargs["reply_markup"]
+    assert keyboard.inline_keyboard[0][1].callback_data == "l:v:720"
 
 
 def test_multi_document_command_parses_artifacts_and_enqueues() -> None:
@@ -244,10 +239,7 @@ def test_media_download_command_requires_url(text: str | None) -> None:
         asyncio.run(
             handle_media_download(
                 message,  # type: ignore[arg-type]
-                Downloads(),  # type: ignore[arg-type]
                 "audio",
-                UserId(42),
-                ChatId(100),
             )
         )
 

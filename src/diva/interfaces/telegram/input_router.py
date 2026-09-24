@@ -6,12 +6,17 @@ import re
 from urllib.parse import urlsplit
 
 from aiogram import F, Router
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, Message
 
 from diva.application.media_actions import MediaDownloadGateway
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
 from diva.interfaces.telegram.common_router import main_menu_keyboard
+from diva.interfaces.telegram.download_menus import (
+    audio_quality_keyboard,
+    link_actions_keyboard,
+    video_quality_keyboard,
+)
 from diva.interfaces.telegram.media_router import handle_media_download_url
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -21,46 +26,6 @@ from diva.interfaces.telegram.middleware import (
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
-
-
-def link_actions_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="🎬 Скачать видео", callback_data="l:v"),
-                InlineKeyboardButton(text="🎧 Скачать MP3", callback_data="l:a"),
-            ],
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
-        ]
-    )
-
-
-def video_quality_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="📱 480p", callback_data="l:v:480"),
-                InlineKeyboardButton(text="📺 720p", callback_data="l:v:720"),
-                InlineKeyboardButton(text="🖥 1080p", callback_data="l:v:1080"),
-            ],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:b")],
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
-        ]
-    )
-
-
-def audio_quality_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="🎵 MP3 128", callback_data="l:a:128"),
-                InlineKeyboardButton(text="🎵 MP3 192", callback_data="l:a:192"),
-            ],
-            [InlineKeyboardButton(text="💿 MP3 320", callback_data="l:a:320")],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:b")],
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
-        ]
-    )
 
 
 def extract_first_url(text: str | None) -> str | None:

@@ -48,7 +48,7 @@ def test_plain_link_gets_large_action_buttons() -> None:
     keyboard = message.reply.await_args.kwargs["reply_markup"]
     assert [button.text for button in keyboard.inline_keyboard[0]] == [
         "🎬 Скачать видео",
-        "🎧 Скачать MP3",
+        "🎧 MP3 — выбрать качество",
     ]
 
 

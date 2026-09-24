@@ -391,3 +391,5 @@ backup timer active/enabled; немедленный restore drill заверши
 - Кнопочный URL-flow расширен выбором видео 480p/720p/1080p и MP3 128/192/320 kbps; параметры
   качества сохраняются в durable job и применяются `yt-dlp` вместе с retries, fragment retries и
   проверенными format fallback из старого DIVA. Старый проект остаётся read-only.
+- Выбор качества сделан обязательным и для `/vdownload URL`/`/adownload URL`; первая MP3-кнопка
+  явно сообщает, что следующим шагом будет выбор 128/192/320 kbps.

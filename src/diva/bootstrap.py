@@ -798,22 +798,22 @@ def build_telegram_application(
     )
     registry.register(
         "video",
-        build_media_router("video", shell, media_actions, media_downloads, presenter),
+        build_media_router("video", shell, media_actions, presenter),
         enabled=settings.video_enabled,
     )
     registry.register(
         "audio",
-        build_media_router("audio", shell, media_actions, media_downloads, presenter),
+        build_media_router("audio", shell, media_actions, presenter),
         enabled=settings.audio_enabled,
     )
     registry.register(
         "image",
-        build_media_router("image", shell, media_actions, media_downloads, presenter),
+        build_media_router("image", shell, media_actions, presenter),
         enabled=settings.image_enabled,
     )
     registry.register(
         "document",
-        build_media_router("document", shell, media_actions, media_downloads, presenter),
+        build_media_router("document", shell, media_actions, presenter),
         enabled=settings.document_enabled,
     )
     registry.register(

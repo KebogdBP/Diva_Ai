@@ -1,0 +1,46 @@
+"""Shared button-first menus for URL media downloads."""
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+
+def link_actions_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎬 Скачать видео", callback_data="l:v"),
+                InlineKeyboardButton(
+                    text="🎧 MP3 — выбрать качество",
+                    callback_data="l:a",
+                ),
+            ],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
+        ]
+    )
+
+
+def video_quality_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📱 480p", callback_data="l:v:480"),
+                InlineKeyboardButton(text="📺 720p", callback_data="l:v:720"),
+                InlineKeyboardButton(text="🖥 1080p", callback_data="l:v:1080"),
+            ],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:b")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
+        ]
+    )
+
+
+def audio_quality_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎵 MP3 128", callback_data="l:a:128"),
+                InlineKeyboardButton(text="🎵 MP3 192", callback_data="l:a:192"),
+            ],
+            [InlineKeyboardButton(text="💿 MP3 320", callback_data="l:a:320")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:b")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
+        ]
+    )

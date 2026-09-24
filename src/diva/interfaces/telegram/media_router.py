@@ -31,6 +31,10 @@ from diva.interfaces.telegram.callback_codec import (
     encode_media_callback,
     encode_transcription_callback,
 )
+from diva.interfaces.telegram.download_menus import (
+    audio_quality_keyboard,
+    video_quality_keyboard,
+)
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
     ErrorBoundaryMiddleware,
@@ -194,24 +198,22 @@ async def handle_media_callback(
 
 async def handle_media_download(
     message: Message,
-    downloads: MediaDownloadGateway,
     module: str,
-    user_id: UserId,
-    chat_id: ChatId,
 ) -> None:
     text = message.text or ""
     _, separator, url = text.partition(" ")
     if not separator or not url.strip():
         command = "vdownload" if module == "video" else "adownload"
         raise ValidationError(f"Укажите ссылку: /{command} https://example.com/media")
-    await handle_media_download_url(
-        message,
-        downloads,
-        module,
-        url.strip(),
-        user_id,
-        chat_id,
-        source_message_id=message.message_id,
+    prompt = (
+        "🎬 Выберите качество видео. Бот скачает не выше выбранного разрешения:"
+        if module == "video"
+        else "🎧 Выберите качество MP3:"
+    )
+    keyboard = video_quality_keyboard() if module == "video" else audio_quality_keyboard()
+    await message.reply(
+        prompt,
+        reply_markup=keyboard,
     )
 
 
@@ -286,7 +288,6 @@ def build_media_router(
     module: str,
     shell: TelegramShell,
     actions: MediaActionGateway,
-    downloads: MediaDownloadGateway,
     presenter: RussianPresenter,
 ) -> Router:
     if module not in {"video", "audio", "image", "document"}:
@@ -311,8 +312,8 @@ def build_media_router(
     ) -> None:
         await handle_media_callback(callback, actions, user_id, chat_id)
 
-    async def download(message: Message, user_id: UserId, chat_id: ChatId) -> None:
-        await handle_media_download(message, downloads, module, user_id, chat_id)
+    async def download(message: Message) -> None:
+        await handle_media_download(message, module)
 
     async def multi_action(message: Message, user_id: UserId, chat_id: ChatId) -> None:
         action = MediaAction.PDF_MERGE if module == "document" else MediaAction.IMAGE_TO_PDF
