@@ -31,7 +31,7 @@
 | 4. File intake/delivery | DONE | 10/10 | — |
 | 5. Video/Audio MVP | DONE | 12/12 | — |
 | 6. Durable execution | DONE | 8/8 | — |
-| 7. Transcription/exports | IN PROGRESS | 7/10 | Provider evaluation и production adapter |
+| 7. Transcription/exports | IN PROGRESS | 9/10 | Live provider evaluation требует API key |
 | 8. Summary/Q&A | NOT STARTED | 0/9 | Stable transcripts |
 | 9. Images | NOT STARTED | 0/7 | Stable platform |
 | 10. Documents | NOT STARTED | 0/8 | Images contracts + platform |
@@ -153,8 +153,8 @@ Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565
 - [x] Реализован subtitle-first fallback к provider и ownership/input validation.
 - [x] Реализован cache по checksum и параметрам; повтор не вызывает provider.
 - [x] Реализованы TXT, DOCX, PDF, SRT и VTT exporters; DOCX/PDF прошли render + visual QA.
-- [ ] Реализовать production SubtitleSource, AudioPreparer и выбранный TranscriptionProvider adapter.
-- [ ] Подключить durable Telegram flow транскрибации и экспортов.
+- [x] Реализованы production FFmpeg SubtitleSource, bounded AudioPreparer и OpenAI adapter.
+- [x] Подключён durable Telegram flow транскрибации и всех пяти экспортов.
 - [ ] Провести provider evaluation на фиксированном русском/английском/mixed evaluation set.
 
 ## 11. Ближайший milestone
@@ -189,7 +189,7 @@ Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565
 | Media execution | managed subprocess + FFmpeg/FFprobe/yt-dlp adapters | `docs/adr/0005-managed-media-toolchain.md` |
 | Production Python | Python 3.13 | `.python-version`, целевой Raspberry Pi 3.13.5 |
 | Durable queue technology | SQLite leases; Redis отложен до bottleneck/multi-host | `docs/adr/0006-sqlite-durable-execution.md` |
-| Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
+| Транскрибация | OpenAI `whisper-1` как временный timestamp-capable adapter | `docs/adr/0007-transcription-provider-and-exports.md` |
 
 ## 13. Риски текущей фазы
 

@@ -29,6 +29,10 @@ class Settings:
     log_level: LogLevel
     telegram_bot_token: str | None
     telegram_api_base_url: str | None = None
+    openai_api_key: str | None = None
+    openai_transcription_endpoint: str = "https://api.openai.com/v1/audio/transcriptions"
+    transcription_enabled: bool = False
+    transcription_model: str = "whisper-1"
     telegram_request_timeout_seconds: int = 60
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
@@ -41,6 +45,7 @@ class Settings:
     def __repr__(self) -> str:
         token_state = "configured" if self.telegram_bot_token else "not configured"
         api_state = "configured" if self.telegram_api_base_url else "not configured"
+        openai_state = "configured" if self.openai_api_key else "not configured"
         return (
             "Settings("
             f"environment={self.environment!r}, "
@@ -48,6 +53,10 @@ class Settings:
             f"log_level={self.log_level!r}, "
             f"telegram_bot_token=<{token_state}>, "
             f"telegram_api_base_url=<{api_state}>, "
+            f"openai_api_key=<{openai_state}>, "
+            f"openai_transcription_endpoint={self.openai_transcription_endpoint!r}, "
+            f"transcription_enabled={self.transcription_enabled!r}, "
+            f"transcription_model={self.transcription_model!r}, "
             f"telegram_request_timeout_seconds={self.telegram_request_timeout_seconds!r}, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
@@ -97,6 +106,17 @@ def load_settings(
     raw_data_dir = source.get("DIVA_DATA_DIR", "var").strip()
     raw_token = source.get("TELEGRAM_BOT_TOKEN", "").strip()
     raw_api_base_url = source.get("TELEGRAM_API_BASE_URL", "").strip()
+    raw_openai_api_key = source.get("OPENAI_API_KEY", "").strip()
+    raw_openai_endpoint = source.get(
+        "OPENAI_TRANSCRIPTION_ENDPOINT",
+        "https://api.openai.com/v1/audio/transcriptions",
+    ).strip()
+    transcription_enabled = _parse_boolean(
+        source,
+        "DIVA_TRANSCRIPTION_ENABLED",
+        default=False,
+    )
+    transcription_model = source.get("DIVA_TRANSCRIPTION_MODEL", "whisper-1").strip()
 
     if raw_environment not in _ENVIRONMENTS:
         choices = ", ".join(sorted(_ENVIRONMENTS))
@@ -116,6 +136,17 @@ def load_settings(
             raise ConfigurationError("TELEGRAM_API_BASE_URL must be an absolute HTTP(S) URL")
         if parsed_api_url.username is not None or parsed_api_url.password is not None:
             raise ConfigurationError("TELEGRAM_API_BASE_URL must not contain credentials")
+    parsed_openai_url = urlsplit(raw_openai_endpoint)
+    if parsed_openai_url.scheme not in {"http", "https"} or parsed_openai_url.hostname is None:
+        raise ConfigurationError("OPENAI_TRANSCRIPTION_ENDPOINT must be an absolute HTTP(S) URL")
+    if parsed_openai_url.username is not None or parsed_openai_url.password is not None:
+        raise ConfigurationError("OPENAI_TRANSCRIPTION_ENDPOINT must not contain credentials")
+    if transcription_enabled and not raw_openai_api_key:
+        raise ConfigurationError("OPENAI_API_KEY is required when transcription is enabled")
+    if not transcription_model:
+        raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must not be empty")
+    if transcription_enabled and transcription_model != "whisper-1":
+        raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must be whisper-1")
 
     return Settings(
         environment=cast(Environment, raw_environment),
@@ -123,6 +154,10 @@ def load_settings(
         log_level=cast(LogLevel, raw_log_level),
         telegram_bot_token=raw_token or None,
         telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
+        openai_api_key=raw_openai_api_key or None,
+        openai_transcription_endpoint=raw_openai_endpoint,
+        transcription_enabled=transcription_enabled,
+        transcription_model=transcription_model,
         telegram_request_timeout_seconds=_parse_positive_integer(
             source,
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS",

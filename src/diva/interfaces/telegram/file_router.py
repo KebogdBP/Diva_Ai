@@ -13,6 +13,7 @@ from diva.application.media_actions import MediaActionGateway
 from diva.application.ports.files import ContentSource
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
+from diva.intelligence.durable import TranscriptionGateway
 from diva.interfaces.telegram.media_router import media_actions_keyboard
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -33,6 +34,7 @@ async def handle_file_upload(
     user_id: UserId,
     chat_id: ChatId,
     actions: MediaActionGateway,
+    transcriptions: TranscriptionGateway | None = None,
 ) -> None:
     uploaded = _uploaded_file(message)
     source = source_factory(
@@ -51,7 +53,10 @@ async def handle_file_upload(
         text = f"Файл уже принят. ID операции: {result.operation_id}"
     else:
         text = f"Файл принят и проверен. ID операции: {result.operation_id}"
-    await message.answer(text, reply_markup=media_actions_keyboard(result.artifact, actions))
+    await message.answer(
+        text,
+        reply_markup=media_actions_keyboard(result.artifact, actions, transcriptions),
+    )
 
 
 def build_file_router(
@@ -61,6 +66,7 @@ def build_file_router(
     presenter: RussianPresenter,
     source_factory: UploadSourceFactory,
     actions: MediaActionGateway,
+    transcriptions: TranscriptionGateway | None = None,
 ) -> Router:
     router = Router(name="file_intake")
 
@@ -74,6 +80,7 @@ def build_file_router(
             user_id,
             chat_id,
             actions,
+            transcriptions,
         )
 
     router.message.register(upload, F.document | F.video | F.audio)

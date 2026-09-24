@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from docx import Document
 from docx.enum.section import WD_SECTION_START
@@ -178,7 +179,9 @@ def _pdf(transcript: Transcript, configured_font: Path | None) -> bytes:
     )
     story = [Paragraph("Transcript", title), Spacer(1, 12)]
     for segment in transcript.segments:
-        story.append(Paragraph(f"<b>{_label(segment)}</b><br/>{segment.text}", body))
+        label = escape(_label(segment))
+        segment_text = escape(segment.text)
+        story.append(Paragraph(f"<b>{label}</b><br/>{segment_text}", body))
     document.build(story)
     return stream.getvalue()
 

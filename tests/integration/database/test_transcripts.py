@@ -113,6 +113,20 @@ def test_transcript_survives_restart_and_is_found_by_cache_and_input(tmp_path: P
     assert listed == [first, second]
 
 
+def test_transcript_survives_source_artifact_cleanup(tmp_path: Path) -> None:
+    factory, operation, artifact = setup(tmp_path)
+    transcript = make_transcript(operation, artifact)
+    with SQLiteUnitOfWork(factory) as unit_of_work:
+        unit_of_work.transcripts.add(transcript)
+        unit_of_work.commit()
+    with SQLiteUnitOfWork(factory) as unit_of_work:
+        unit_of_work.artifacts.delete(artifact.id, artifact.owner_user_id)
+        unit_of_work.commit()
+
+    with SQLiteUnitOfWork(factory) as restarted:
+        assert restarted.transcripts.get(transcript.id) == transcript
+
+
 @pytest.mark.parametrize("duplicate", ["id", "cache", "segment"])
 def test_transcript_constraints_are_atomic(tmp_path: Path, duplicate: str) -> None:
     factory, operation, artifact = setup(tmp_path)

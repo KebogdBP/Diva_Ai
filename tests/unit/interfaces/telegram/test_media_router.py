@@ -13,6 +13,8 @@ from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, OperationId, UserId
 from diva.core.media import MediaProgress
+from diva.intelligence.durable import TranscriptionActionResult
+from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import MediaCallback, encode_media_callback
 from diva.interfaces.telegram.media_router import (
     TelegramProgressReporter,
@@ -48,6 +50,18 @@ class Downloads:
     async def execute(self, module, url, **kwargs):
         self.calls.append((module, url, kwargs))
         return MediaActionResult(OperationId(UUID("00000000-0000-4000-8000-000000000004")), False)
+
+
+class Transcriptions:
+    def available(self, item):
+        return True
+
+    async def execute(self, artifact_id, output, **kwargs):
+        return TranscriptionActionResult(
+            OperationId(UUID("00000000-0000-4000-8000-000000000005")),
+            False,
+            True,
+        )
 
 
 def artifact() -> Artifact:
@@ -96,6 +110,14 @@ def test_media_keyboard_contains_compact_artifact_callback() -> None:
     button = keyboard.inline_keyboard[0][0]
     assert button.text == "MP4"
     assert button.callback_data is not None and button.callback_data.startswith("m:1:vc:")
+
+
+def test_media_keyboard_adds_every_transcript_export() -> None:
+    keyboard = media_actions_keyboard(artifact(), Actions(), Transcriptions())
+    assert keyboard is not None
+    transcript_buttons = [row[0] for row in keyboard.inline_keyboard[1:]]
+    assert len(transcript_buttons) == len(TranscriptExportFormat)
+    assert all(button.callback_data.startswith("t:1:") for button in transcript_buttons)
 
 
 def test_media_callback_starts_typed_action() -> None:

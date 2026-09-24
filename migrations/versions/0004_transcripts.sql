@@ -1,7 +1,7 @@
 CREATE TABLE transcripts (
     id TEXT PRIMARY KEY,
     operation_id TEXT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
-    input_artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE RESTRICT,
+    input_artifact_id TEXT NOT NULL,
     owner_user_id INTEGER NOT NULL CHECK (owner_user_id > 0),
     input_checksum TEXT NOT NULL CHECK (length(input_checksum) = 64),
     cache_key TEXT NOT NULL UNIQUE CHECK (length(cache_key) = 64),

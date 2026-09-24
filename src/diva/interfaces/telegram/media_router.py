@@ -20,10 +20,14 @@ from diva.core.artifacts import Artifact
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
 from diva.core.media import MediaProgress
+from diva.intelligence.durable import TranscriptionGateway
+from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import (
     MediaCallback,
+    TranscriptionCallback,
     decode_media_callback,
     encode_media_callback,
+    encode_transcription_callback,
 )
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -91,9 +95,11 @@ class TelegramProgressReporter:
 def media_actions_keyboard(
     artifact: Artifact,
     service: MediaActionGateway,
+    transcriptions: TranscriptionGateway | None = None,
 ) -> InlineKeyboardMarkup | None:
     available = service.available_actions(artifact)
-    if not available:
+    transcription_available = transcriptions is not None and transcriptions.available(artifact)
+    if not available and not transcription_available:
         return None
     rows = [
         [
@@ -104,6 +110,18 @@ def media_actions_keyboard(
         ]
         for action in available
     ]
+    if transcription_available:
+        rows.extend(
+            [
+                InlineKeyboardButton(
+                    text=f"Транскрипт {output.value.upper()}",
+                    callback_data=encode_transcription_callback(
+                        TranscriptionCallback(output, artifact.id)
+                    ),
+                )
+            ]
+            for output in TranscriptExportFormat
+        )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

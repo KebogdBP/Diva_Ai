@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from uuid import UUID
 
@@ -17,6 +19,7 @@ from diva.infrastructure.database.connection import connection_factory, open_con
 from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.intelligence.contracts import (
+    PreparedAudio,
     RawTranscriptSegment,
     TranscriptChunk,
     TranscriptionRequest,
@@ -55,13 +58,17 @@ class Subtitle:
 
 
 class Preparer:
-    def __init__(self, prepared) -> None:
+    def __init__(self, prepared: tuple[PreparedAudio, ...]) -> None:
         self.prepared = prepared
         self.calls = 0
 
-    async def prepare(self, artifact):
+    def open(self, artifact):
+        return self._open()
+
+    @asynccontextmanager
+    async def _open(self):
         self.calls += 1
-        return self.prepared
+        yield self.prepared
 
 
 class Provider:
@@ -70,11 +77,11 @@ class Provider:
     def __init__(self, chunks) -> None:
         self.chunks = chunks
         self.calls = 0
-        self.artifacts = []
+        self.audio = []
 
-    async def transcribe(self, artifact, request):
+    async def transcribe(self, audio, request):
         self.calls += 1
-        self.artifacts.append(artifact)
+        self.audio.append(audio)
         return self.chunks
 
 
@@ -87,6 +94,10 @@ def candidate(language: str = "ru") -> TranscriptChunk:
         2_000,
         25,
     )
+
+
+def prepared_audio() -> tuple[PreparedAudio, ...]:
+    return (PreparedAudio("audio.mp3", "audio/mpeg", BytesIO(b"audio"), 0, 2_000),)
 
 
 def setup(tmp_path: Path, *, kind: ArtifactKind = ArtifactKind.VIDEO):
@@ -135,7 +146,7 @@ def setup(tmp_path: Path, *, kind: ArtifactKind = ArtifactKind.VIDEO):
 def test_subtitles_have_priority_and_result_is_cached(tmp_path: Path) -> None:
     factory, operation, artifact = setup(tmp_path)
     subtitle = Subtitle(candidate())
-    preparer = Preparer(artifact)
+    preparer = Preparer(prepared_audio())
     provider = Provider((candidate(),))
     service = TranscriptionService(
         lambda: SQLiteUnitOfWork(factory),
@@ -169,14 +180,11 @@ def test_subtitles_have_priority_and_result_is_cached(tmp_path: Path) -> None:
     assert subtitle.calls == 1 and preparer.calls == 0 and provider.calls == 0
 
 
-@pytest.mark.parametrize("kind,prepare_calls", [(ArtifactKind.VIDEO, 1), (ArtifactKind.AUDIO, 0)])
-def test_provider_fallback_prepares_only_video(
-    tmp_path: Path, kind: ArtifactKind, prepare_calls: int
-) -> None:
+@pytest.mark.parametrize("kind", [ArtifactKind.VIDEO, ArtifactKind.AUDIO])
+def test_provider_fallback_prepares_audio_and_video(tmp_path: Path, kind: ArtifactKind) -> None:
     factory, operation, artifact = setup(tmp_path, kind=kind)
-    prepared = artifact
     subtitle = Subtitle()
-    preparer = Preparer(prepared)
+    preparer = Preparer(prepared_audio())
     provider = Provider((candidate("en"),))
     service = TranscriptionService(
         lambda: SQLiteUnitOfWork(factory), (subtitle,), preparer, provider, Clock(), Ids()
@@ -192,7 +200,7 @@ def test_provider_fallback_prepares_only_video(
     assert result.transcript.source is TranscriptSource.PROVIDER
     assert result.transcript.billed_duration_ms == 2_000
     assert result.transcript.cost_microunits == 25
-    assert preparer.calls == prepare_calls and provider.calls == 1
+    assert preparer.calls == 1 and provider.calls == 1
 
 
 @pytest.mark.parametrize("case", ["missing-artifact", "missing-operation", "foreign", "kind"])
@@ -203,7 +211,7 @@ def test_transcription_validates_owned_inputs(tmp_path: Path, case: str) -> None
     service = TranscriptionService(
         lambda: SQLiteUnitOfWork(factory),
         (),
-        Preparer(artifact),
+        Preparer(prepared_audio()),
         Provider((candidate(),)),
         Clock(),
         Ids(),
@@ -237,7 +245,7 @@ def test_persist_resolves_cache_race_but_preserves_unrelated_conflict(tmp_path: 
     service = TranscriptionService(
         lambda: SQLiteUnitOfWork(factory),
         (Subtitle(candidate()),),
-        Preparer(artifact),
+        Preparer(prepared_audio()),
         Provider((candidate(),)),
         Clock(),
         Ids(),

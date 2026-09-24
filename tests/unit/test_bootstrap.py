@@ -74,3 +74,20 @@ def test_composition_root_requires_token_before_creating_data(tmp_path: Path) ->
         build_telegram_application(settings(tmp_path, token=None), migrations_dir=MIGRATIONS_DIR)
 
     assert not (tmp_path / "var").exists()
+
+
+def test_composition_root_builds_transcription_worker_and_router(tmp_path: Path) -> None:
+    configured = settings(tmp_path)
+    configured = Settings(
+        environment=configured.environment,
+        data_dir=configured.data_dir,
+        log_level=configured.log_level,
+        telegram_bot_token=configured.telegram_bot_token,
+        openai_api_key="openai-test-key",
+        transcription_enabled=True,
+    )
+    application = build_telegram_application(configured, migrations_dir=MIGRATIONS_DIR)
+
+    assert "transcription" in [router.name for router in application.dispatcher.sub_routers]
+    assert len(application.background_services) == 5
+    asyncio.run(application.bot.session.close())

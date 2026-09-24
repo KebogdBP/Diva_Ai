@@ -99,10 +99,8 @@ class TranscriptionService:
             )
             return TranscriptionResult(await asyncio.to_thread(self._persist, transcript), False)
 
-        prepared = artifact
-        if artifact.kind is ArtifactKind.VIDEO:
-            prepared = await self._audio_preparer.prepare(artifact)
-        chunks = await self._provider.transcribe(prepared, request)
+        async with self._audio_preparer.open(artifact) as prepared:
+            chunks = await self._provider.transcribe(prepared, request)
         normalized = normalize_chunks(
             chunks,
             self._uuid_factory,

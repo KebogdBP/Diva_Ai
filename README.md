@@ -25,6 +25,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0004-streamed-artifact-platform.md`](docs/adr/0004-streamed-artifact-platform.md).
 - [`docs/adr/0005-managed-media-toolchain.md`](docs/adr/0005-managed-media-toolchain.md).
 - [`docs/adr/0006-sqlite-durable-execution.md`](docs/adr/0006-sqlite-durable-execution.md).
+- [`docs/adr/0007-transcription-provider-and-exports.md`](docs/adr/0007-transcription-provider-and-exports.md).
 
 ## Границы проекта
 
@@ -72,6 +73,13 @@ Phase 5 media engine использует системные FFmpeg/FFprobe и p
 Phase 6 использует встроенную durable-очередь SQLite с atomic claim, lease/heartbeat,
 exponential backoff, per-user/per-resource admission и delivery ledger. Redis сознательно отложен
 до измеренной необходимости в нескольких process/host или недостаточной claim throughput.
+
+Phase 7 добавляет subtitle-first транскрибацию, нормализованные сегменты и экспорты TXT, DOCX,
+PDF, SRT и VTT. Возможность выключена по умолчанию. Для включения задаются
+`DIVA_TRANSCRIPTION_ENABLED=true` и `OPENAI_API_KEY`; ключ хранится только в `.env`. Длинное медиа
+подготавливается FFmpeg ограниченными chunks, задача выполняется durable worker `external_ai`, а
+повторный экспорт использует сохранённый transcript. Выбор провайдера и срок миграции описаны в
+ADR-0007.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

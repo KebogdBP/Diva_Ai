@@ -12,3 +12,4 @@ ADR фиксирует значимое решение, его контекст,
 - [ADR-0004: потоковый файловый контур и локальный ArtifactStore](0004-streamed-artifact-platform.md)
 - [ADR-0005: управляемый media toolchain](0005-managed-media-toolchain.md)
 - [ADR-0006: durable-очередь на SQLite с lease и delivery ledger](0006-sqlite-durable-execution.md)
+- [ADR-0007: subtitle-first транскрибация и timestamp-capable provider](0007-transcription-provider-and-exports.md)

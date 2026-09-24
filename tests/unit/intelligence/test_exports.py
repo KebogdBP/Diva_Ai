@@ -92,3 +92,36 @@ def test_pdf_requires_available_unicode_font(tmp_path: Path) -> None:
         TranscriptExporter(pdf_font_path=tmp_path / "missing.ttf").render(
             transcript(), TranscriptExportFormat.PDF
         )
+
+
+def test_pdf_escapes_user_supplied_markup() -> None:
+    source = transcript()
+    malicious = Transcript(
+        source.id,
+        source.operation_id,
+        source.input_artifact_id,
+        source.owner_user_id,
+        source.input_checksum,
+        source.cache_key,
+        source.source,
+        source.language,
+        source.provider,
+        source.model,
+        source.duration_ms,
+        source.billed_duration_ms,
+        source.cost_microunits,
+        source.created_at,
+        (
+            TranscriptSegment(
+                source.segments[0].id,
+                0,
+                0,
+                1_000,
+                "5 < 7 & <font color='red'>safe</font>",
+            ),
+        ),
+    )
+
+    exported = TranscriptExporter().render(malicious, TranscriptExportFormat.PDF)
+
+    assert exported.content.startswith(b"%PDF-")

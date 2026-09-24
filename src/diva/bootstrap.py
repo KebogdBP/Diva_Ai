@@ -42,6 +42,9 @@ from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.infrastructure.delivery.disabled_links import DisabledTemporaryLinkProvider
 from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
 from diva.infrastructure.intake.telegram import TelegramContentSource
+from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
+from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
+from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
 from diva.infrastructure.media.ytdlp import YtDlpAdapter
 from diva.infrastructure.processes import AsyncioProcessRunner
@@ -49,12 +52,16 @@ from diva.infrastructure.resource_limiter import InProcessResourceLimiter
 from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.infrastructure.telegram.session import build_telegram_session
-from diva.interfaces.telegram.app import TelegramApplication
+from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
+from diva.intelligence.exports import TranscriptExporter
+from diva.intelligence.transcription import TranscriptionService
+from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.file_router import build_file_router
 from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.router_registry import RouterRegistry
+from diva.interfaces.telegram.transcription_router import build_transcription_router
 from diva.modules.audio.manifest import audio_capabilities
 from diva.modules.audio.service import (
     AudioConvertCommand,
@@ -63,6 +70,7 @@ from diva.modules.audio.service import (
     AudioService,
     AudioTrimCommand,
 )
+from diva.modules.transcript.manifest import transcript_capabilities
 from diva.modules.video.manifest import video_capabilities
 from diva.modules.video.service import (
     VideoConvertCommand,
@@ -108,6 +116,7 @@ def build_telegram_application(
     capabilities = CapabilityRegistry(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)
+        + transcript_capabilities(enabled=settings.transcription_enabled)
     )
     durable_jobs = DurableJobService(
         lambda: SQLiteUnitOfWork(factory),
@@ -326,6 +335,54 @@ def build_telegram_application(
     )
     media_actions = QueuedMediaActions(durable_media)
     media_downloads = QueuedMediaDownloads(durable_media)
+    transcription_gateway: QueuedTranscriptions | None = None
+    transcription_worker: DurableJobWorker | None = None
+    if settings.transcription_enabled:
+        if settings.openai_api_key is None:
+            raise ConfigurationError("OPENAI_API_KEY is required when transcription is enabled")
+        transcription = TranscriptionService(
+            lambda: SQLiteUnitOfWork(factory),
+            (FFmpegSubtitleSource(store, process_runner),),
+            FFmpegAudioPreparer(store, probe, process_runner),
+            OpenAITranscriptionProvider(
+                settings.openai_api_key,
+                endpoint=settings.openai_transcription_endpoint,
+            ),
+            clock,
+            uuid4,
+        )
+        transcription_service = DurableTranscriptionService(
+            lambda: SQLiteUnitOfWork(factory),
+            durable_jobs,
+            transcription,
+            TranscriptExporter(),
+            intake,
+            delivery,
+            capabilities,
+            IntakePolicy(
+                max_bytes=25 * 1024 * 1024,
+                minimum_free_bytes=settings.minimum_free_disk_bytes,
+                ttl=timedelta(hours=1),
+                allowed_mime_types=frozenset({"application/pdf", "application/zip", "text/plain"}),
+            ),
+            clock,
+            uuid4,
+            model=settings.transcription_model,
+        )
+        transcription_gateway = QueuedTranscriptions(transcription_service)
+        transcription_worker = DurableJobWorker(
+            durable_jobs,
+            {"transcription": transcription_service.handle},
+            queue="external_ai",
+            worker_id=f"{socket.gethostname()}:{os.getpid()}:external-ai",
+            claim_policy=ClaimPolicy(
+                lease_for=timedelta(seconds=60),
+                per_user_limit=1,
+                resource_limits={ResourceClass.EXTERNAL_AI: 1},
+            ),
+            heartbeat_interval_seconds=20,
+            controller=job_controller,
+        )
     registry.register(
         "file_intake",
         build_file_router(
@@ -340,6 +397,7 @@ def build_telegram_application(
                 declared_mime_type=mime_type,
             ),
             media_actions,
+            transcription_gateway,
         ),
         enabled=settings.telegram_file_intake_enabled,
     )
@@ -353,6 +411,12 @@ def build_telegram_application(
         build_media_router("audio", shell, media_actions, media_downloads, presenter),
         enabled=settings.audio_enabled,
     )
+    if transcription_gateway is not None:
+        registry.register(
+            "transcription",
+            build_transcription_router(transcription_gateway, presenter),
+            enabled=True,
+        )
 
     dispatcher = Dispatcher()
     registry.include_in(dispatcher)
@@ -372,6 +436,7 @@ def build_telegram_application(
         resource_limits={
             ResourceClass.CPU_MEDIA: 1,
             ResourceClass.NETWORK: 2,
+            ResourceClass.EXTERNAL_AI: 1,
         },
     )
     worker_prefix = f"{socket.gethostname()}:{os.getpid()}"
@@ -404,4 +469,7 @@ def build_telegram_application(
             controller=job_controller,
         ),
     )
-    return TelegramApplication(bot, dispatcher, (cleanup_worker, *media_workers))
+    workers: list[BackgroundService] = [cleanup_worker, *media_workers]
+    if transcription_worker is not None:
+        workers.append(transcription_worker)
+    return TelegramApplication(bot, dispatcher, tuple(workers))

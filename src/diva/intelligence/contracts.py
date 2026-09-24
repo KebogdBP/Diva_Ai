@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import BinaryIO, Protocol
 
 from diva.core.artifacts import Artifact
 from diva.core.errors import ValidationError
@@ -56,6 +57,27 @@ class TranscriptionRequest:
             raise ValidationError("transcription language must not be empty")
 
 
+@dataclass(frozen=True, slots=True)
+class PreparedAudio:
+    """Seekable audio chunk kept alive by the preparer's context manager."""
+
+    filename: str
+    mime_type: str
+    content: BinaryIO
+    offset_ms: int
+    duration_ms: int
+
+    def __post_init__(self) -> None:
+        if not self.filename or "/" in self.filename or "\\" in self.filename:
+            raise ValidationError("prepared audio filename must be plain")
+        if self.mime_type.count("/") != 1:
+            raise ValidationError("prepared audio MIME type is invalid")
+        if isinstance(self.offset_ms, bool) or self.offset_ms < 0:
+            raise ValidationError("prepared audio offset must be non-negative")
+        if isinstance(self.duration_ms, bool) or self.duration_ms <= 0:
+            raise ValidationError("prepared audio duration must be positive")
+
+
 class SubtitleSource(Protocol):
     @property
     def source_id(self) -> str: ...
@@ -69,7 +91,10 @@ class SubtitleSource(Protocol):
 
 
 class AudioPreparer(Protocol):
-    async def prepare(self, artifact: Artifact) -> Artifact: ...
+    def open(
+        self,
+        artifact: Artifact,
+    ) -> AbstractAsyncContextManager[tuple[PreparedAudio, ...]]: ...
 
 
 class TranscriptionProvider(Protocol):
@@ -78,6 +103,6 @@ class TranscriptionProvider(Protocol):
 
     async def transcribe(
         self,
-        artifact: Artifact,
+        audio: tuple[PreparedAudio, ...],
         request: TranscriptionRequest,
     ) -> tuple[TranscriptChunk, ...]: ...

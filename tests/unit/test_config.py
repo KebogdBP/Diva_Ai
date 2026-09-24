@@ -15,6 +15,9 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.log_level == "INFO"
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
+    assert settings.openai_api_key is None
+    assert settings.transcription_enabled is False
+    assert settings.transcription_model == "whisper-1"
     assert settings.telegram_request_timeout_seconds == 60
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
@@ -34,6 +37,9 @@ def test_load_settings_normalizes_values() -> None:
             "TELEGRAM_BOT_TOKEN": " secret-value ",
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
+            "OPENAI_API_KEY": " openai-secret ",
+            "OPENAI_TRANSCRIPTION_ENDPOINT": " http://localhost:9000/transcribe ",
+            "DIVA_TRANSCRIPTION_ENABLED": "yes",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
             "DIVA_VIDEO_ENABLED": "false",
@@ -50,6 +56,9 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_bot_token == "secret-value"  # noqa: S105 - inert test fixture
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
     assert settings.telegram_request_timeout_seconds == 90
+    assert settings.openai_api_key == "openai-secret"
+    assert settings.openai_transcription_endpoint == "http://localhost:9000/transcribe"
+    assert settings.transcription_enabled is True
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
     assert settings.video_enabled is False
@@ -70,9 +79,13 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_TELEGRAM_FILE_INTAKE_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_VIDEO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_AUDIO_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_TRANSCRIPTION_ENABLED", "sometimes", "must be a boolean"),
         ("TELEGRAM_API_BASE_URL", "localhost:8081", "absolute HTTP"),
         ("TELEGRAM_API_BASE_URL", "http://user:pass@localhost", "credentials"),
         ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
+        ("OPENAI_TRANSCRIPTION_ENDPOINT", "localhost", "absolute HTTP"),
+        ("OPENAI_TRANSCRIPTION_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("DIVA_TRANSCRIPTION_MODEL", " ", "must not be empty"),
         ("DIVA_TELEGRAM_UPLOAD_MAX_BYTES", "0", "positive integer"),
         ("DIVA_HTTP_DOWNLOAD_MAX_BYTES", "-1", "positive integer"),
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
@@ -98,6 +111,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
         log_level="DEBUG",
         telegram_bot_token="very-secret-token",  # noqa: S106 - inert test fixture
         telegram_api_base_url="http://127.0.0.1:8081",
+        openai_api_key="openai-secret",
         telegram_common_enabled=False,
         telegram_file_intake_enabled=False,
         video_enabled=False,
@@ -107,12 +121,26 @@ def test_settings_repr_does_not_reveal_token() -> None:
     rendered = repr(settings)
 
     assert "very-secret-token" not in rendered
+    assert "openai-secret" not in rendered
     assert "127.0.0.1" not in rendered
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered
     assert "telegram_file_intake_enabled=False" in rendered
     assert "video_enabled=False" in rendered
     assert "audio_enabled=False" in rendered
+
+
+def test_enabled_transcription_requires_key_and_supported_model() -> None:
+    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+        load_settings({"DIVA_TRANSCRIPTION_ENABLED": "true"})
+    with pytest.raises(ConfigurationError, match="whisper-1"):
+        load_settings(
+            {
+                "DIVA_TRANSCRIPTION_ENABLED": "true",
+                "OPENAI_API_KEY": "secret",
+                "DIVA_TRANSCRIPTION_MODEL": "gpt-transcribe",
+            }
+        )
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", " TRUE "])
