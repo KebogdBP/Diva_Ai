@@ -107,6 +107,7 @@ def test_available_actions_follow_kind_and_enabled_handlers() -> None:
             MediaAction.VIDEO_CONVERT: handler,
             MediaAction.AUDIO_EXTRACT: handler,
             MediaAction.AUDIO_CONVERT: handler,
+            MediaAction.IMAGE_RESIZE: handler,
         },
     )
     assert actions.available_actions(artifact(ArtifactKind.VIDEO)) == (
@@ -114,7 +115,7 @@ def test_available_actions_follow_kind_and_enabled_handlers() -> None:
         MediaAction.AUDIO_EXTRACT,
     )
     assert actions.available_actions(artifact(ArtifactKind.AUDIO)) == (MediaAction.AUDIO_CONVERT,)
-    assert actions.available_actions(artifact(ArtifactKind.IMAGE)) == ()
+    assert actions.available_actions(artifact(ArtifactKind.IMAGE)) == (MediaAction.IMAGE_RESIZE,)
 
 
 def test_execute_resolves_owned_artifact_and_runs_workflow() -> None:

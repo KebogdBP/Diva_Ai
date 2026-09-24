@@ -28,9 +28,10 @@ def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: 
         "audio",
         "common",
         "file_intake",
+        "image",
         "video",
     ]
-    assert len(application.background_services) == 4
+    assert len(application.background_services) == 5
     asyncio.run(application.bot.session.close())
 
 
@@ -44,6 +45,7 @@ def test_composition_root_supports_feature_flag(tmp_path: Path) -> None:
         telegram_file_intake_enabled=False,
         video_enabled=False,
         audio_enabled=False,
+        image_enabled=False,
     )
     application = build_telegram_application(disabled, migrations_dir=MIGRATIONS_DIR)
 
@@ -89,7 +91,7 @@ def test_composition_root_builds_transcription_worker_and_router(tmp_path: Path)
     application = build_telegram_application(configured, migrations_dir=MIGRATIONS_DIR)
 
     assert "transcription" in [router.name for router in application.dispatcher.sub_routers]
-    assert len(application.background_services) == 5
+    assert len(application.background_services) == 6
     asyncio.run(application.bot.session.close())
 
 
@@ -109,5 +111,5 @@ def test_composition_root_builds_shared_ai_worker_and_knowledge_router(tmp_path:
     router_names = [router.name for router in application.dispatcher.sub_routers]
     assert "transcription" in router_names
     assert "knowledge" in router_names
-    assert len(application.background_services) == 5
+    assert len(application.background_services) == 6
     asyncio.run(application.bot.session.close())

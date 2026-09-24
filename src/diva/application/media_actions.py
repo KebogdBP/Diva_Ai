@@ -30,6 +30,13 @@ class MediaAction(StrEnum):
     AUDIO_CONVERT = "ac"
     AUDIO_COMPRESS = "az"
     AUDIO_TRIM = "at"
+    IMAGE_INSPECT = "ii"
+    IMAGE_RESIZE = "ir"
+    IMAGE_COMPRESS = "ic"
+    IMAGE_CONVERT = "iv"
+    IMAGE_CROP = "ix"
+    IMAGE_ROTATE = "io"
+    IMAGE_STRIP_METADATA = "is"
 
 
 MEDIA_ACTION_CAPABILITIES = {
@@ -40,6 +47,13 @@ MEDIA_ACTION_CAPABILITIES = {
     MediaAction.AUDIO_CONVERT: "audio.convert",
     MediaAction.AUDIO_COMPRESS: "audio.compress",
     MediaAction.AUDIO_TRIM: "audio.trim",
+    MediaAction.IMAGE_INSPECT: "image.inspect",
+    MediaAction.IMAGE_RESIZE: "image.resize",
+    MediaAction.IMAGE_COMPRESS: "image.compress",
+    MediaAction.IMAGE_CONVERT: "image.convert",
+    MediaAction.IMAGE_CROP: "image.crop",
+    MediaAction.IMAGE_ROTATE: "image.rotate",
+    MediaAction.IMAGE_STRIP_METADATA: "image.strip_metadata",
 }
 _VIDEO_ACTIONS = (
     MediaAction.VIDEO_CONVERT,
@@ -51,6 +65,15 @@ _AUDIO_ACTIONS = (
     MediaAction.AUDIO_CONVERT,
     MediaAction.AUDIO_COMPRESS,
     MediaAction.AUDIO_TRIM,
+)
+_IMAGE_ACTIONS = (
+    MediaAction.IMAGE_INSPECT,
+    MediaAction.IMAGE_RESIZE,
+    MediaAction.IMAGE_COMPRESS,
+    MediaAction.IMAGE_CONVERT,
+    MediaAction.IMAGE_CROP,
+    MediaAction.IMAGE_ROTATE,
+    MediaAction.IMAGE_STRIP_METADATA,
 )
 
 
@@ -94,6 +117,8 @@ def supported_media_actions(artifact: Artifact) -> tuple[MediaAction, ...]:
         return _VIDEO_ACTIONS
     if artifact.kind is ArtifactKind.AUDIO:
         return _AUDIO_ACTIONS
+    if artifact.kind is ArtifactKind.IMAGE:
+        return _IMAGE_ACTIONS
     return ()
 
 

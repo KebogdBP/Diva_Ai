@@ -37,6 +37,7 @@ from diva.application.session_service import TelegramShellService
 from diva.core.artifacts import Artifact
 from diva.core.capabilities import CapabilityRegistry, ResourceClass
 from diva.core.errors import ValidationError
+from diva.core.images import CropBox, ImageFormat
 from diva.core.media import MediaFormat, TimeRange
 from diva.core.time import SystemClock
 from diva.infrastructure.config import ConfigurationError, Settings
@@ -45,6 +46,7 @@ from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.infrastructure.delivery.disabled_links import DisabledTemporaryLinkProvider
 from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
+from diva.infrastructure.images.pillow import PillowImageProcessor
 from diva.infrastructure.intake.telegram import TelegramContentSource
 from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
 from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
@@ -78,6 +80,15 @@ from diva.modules.audio.service import (
     AudioExtractCommand,
     AudioService,
     AudioTrimCommand,
+)
+from diva.modules.images.manifest import image_capabilities
+from diva.modules.images.service import (
+    ImageCompressCommand,
+    ImageConvertCommand,
+    ImageCropCommand,
+    ImageResizeCommand,
+    ImageRotateCommand,
+    ImageService,
 )
 from diva.modules.knowledge.manifest import knowledge_capabilities
 from diva.modules.transcript.manifest import transcript_capabilities
@@ -128,6 +139,7 @@ def build_telegram_application(
         + audio_capabilities(enabled=settings.audio_enabled)
         + transcript_capabilities(enabled=settings.transcription_enabled)
         + knowledge_capabilities(enabled=settings.knowledge_enabled)
+        + image_capabilities(enabled=settings.image_enabled)
     )
     durable_jobs = DurableJobService(
         lambda: SQLiteUnitOfWork(factory),
@@ -190,6 +202,14 @@ def build_telegram_application(
     process_runner = AsyncioProcessRunner()
     probe = FFprobeAdapter(store, process_runner)
     processor = FFmpegAdapter(store, process_runner)
+    image_service = ImageService(
+        PillowImageProcessor(
+            store,
+            max_pixels=settings.image_max_pixels,
+            max_output_bytes=settings.image_max_output_bytes,
+        ),
+        max_pixels=settings.image_max_pixels,
+    )
     downloader = YtDlpAdapter(process_runner)
     video_service = VideoService(probe, processor, downloader)
     audio_service = AudioService(probe, processor, downloader)
@@ -214,6 +234,7 @@ def build_telegram_application(
         InProcessResourceLimiter(
             {
                 ResourceClass.CPU_MEDIA: 1,
+                ResourceClass.CPU_DOCUMENTS: 1,
                 ResourceClass.NETWORK: 2,
             }
         ),
@@ -233,6 +254,10 @@ def build_telegram_application(
                 "audio/ogg",
                 "audio/wav",
                 "image/gif",
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "text/plain",
                 "video/mp4",
                 "video/webm",
                 "video/x-matroska",
@@ -332,6 +357,68 @@ def build_telegram_application(
             )
 
         download_handlers["audio"] = audio_download
+
+    if settings.image_enabled:
+
+        async def image_inspect(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.inspect_report(artifact)
+
+        async def image_resize(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.resize(ImageResizeCommand(artifact, 1280, 1280))
+
+        async def image_compress(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.compress(ImageCompressCommand(artifact, 75))
+
+        async def image_convert(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.convert(ImageConvertCommand(artifact, ImageFormat.WEBP, 85))
+
+        async def image_crop(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            info = await image_service.inspect(artifact)
+            side = min(info.width, info.height)
+            left = (info.width - side) // 2
+            top = (info.height - side) // 2
+            return await image_service.crop(
+                ImageCropCommand(artifact, CropBox(left, top, left + side, top + side))
+            )
+
+        async def image_rotate(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.rotate(ImageRotateCommand(artifact, 90))
+
+        async def image_strip_metadata(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.strip_metadata(artifact)
+
+        action_handlers.update(
+            {
+                MediaAction.IMAGE_INSPECT: image_inspect,
+                MediaAction.IMAGE_RESIZE: image_resize,
+                MediaAction.IMAGE_COMPRESS: image_compress,
+                MediaAction.IMAGE_CONVERT: image_convert,
+                MediaAction.IMAGE_CROP: image_crop,
+                MediaAction.IMAGE_ROTATE: image_rotate,
+                MediaAction.IMAGE_STRIP_METADATA: image_strip_metadata,
+            }
+        )
 
     durable_media = DurableMediaService(
         lambda: SQLiteUnitOfWork(factory),
@@ -452,6 +539,11 @@ def build_telegram_application(
         build_media_router("audio", shell, media_actions, media_downloads, presenter),
         enabled=settings.audio_enabled,
     )
+    registry.register(
+        "image",
+        build_media_router("image", shell, media_actions, media_downloads, presenter),
+        enabled=settings.image_enabled,
+    )
     if transcription_gateway is not None:
         registry.register(
             "transcription",
@@ -484,6 +576,7 @@ def build_telegram_application(
             ResourceClass.CPU_MEDIA: 1,
             ResourceClass.NETWORK: 2,
             ResourceClass.EXTERNAL_AI: 1,
+            ResourceClass.CPU_DOCUMENTS: 1,
         },
     )
     worker_prefix = f"{socket.gethostname()}:{os.getpid()}"
@@ -502,6 +595,15 @@ def build_telegram_application(
             {"media": durable_media.handle},
             queue="network",
             worker_id=f"{worker_prefix}:network:1",
+            claim_policy=claim_policy,
+            heartbeat_interval_seconds=20,
+            controller=job_controller,
+        ),
+        DurableJobWorker(
+            durable_jobs,
+            {"media": durable_media.handle},
+            queue="documents_cpu",
+            worker_id=f"{worker_prefix}:documents",
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,

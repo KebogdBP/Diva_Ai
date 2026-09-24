@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from aiogram import Bot, F, Router
-from aiogram.types import Audio, Document, Message, Video
+from aiogram.types import Audio, Document, Message, PhotoSize, Video
 
 from diva.application.file_intake import IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
@@ -37,11 +37,14 @@ async def handle_file_upload(
     transcriptions: TranscriptionGateway | None = None,
 ) -> None:
     uploaded = _uploaded_file(message)
+    is_photo = isinstance(uploaded, PhotoSize)
     source = source_factory(
         bot,
         uploaded.file_id,
-        uploaded.file_name or "telegram-file.bin",
-        uploaded.mime_type,
+        "telegram-image.jpg"
+        if is_photo
+        else (getattr(uploaded, "file_name", None) or "telegram-file.bin"),
+        "image/jpeg" if is_photo else getattr(uploaded, "mime_type", None),
     )
     result = await workflow.execute(
         source,
@@ -83,15 +86,25 @@ def build_file_router(
             transcriptions,
         )
 
-    router.message.register(upload, F.document | F.video | F.audio)
+    router.message.register(upload, F.document | F.video | F.audio | F.photo)
     router.message.outer_middleware(ErrorBoundaryMiddleware(presenter))
     router.message.outer_middleware(CorrelationMiddleware())
     router.message.outer_middleware(UserContextMiddleware())
     return router
 
 
-def _uploaded_file(message: Message) -> Document | Video | Audio:
+def _uploaded_file(message: Message) -> Document | Video | Audio | PhotoSize:
     uploaded = message.document or message.video or message.audio
+    photos = getattr(message, "photo", None)
+    if uploaded is None and photos:
+        photo = photos[-1]
+        return PhotoSize(
+            file_id=photo.file_id,
+            file_unique_id=photo.file_unique_id,
+            width=photo.width,
+            height=photo.height,
+            file_size=photo.file_size,
+        )
     if uploaded is None:
         raise ValidationError("Telegram message has no supported file")
     return uploaded

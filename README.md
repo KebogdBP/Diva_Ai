@@ -27,6 +27,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0006-sqlite-durable-execution.md`](docs/adr/0006-sqlite-durable-execution.md).
 - [`docs/adr/0007-transcription-provider-and-exports.md`](docs/adr/0007-transcription-provider-and-exports.md).
 - [`docs/adr/0008-grounded-knowledge-and-responses-api.md`](docs/adr/0008-grounded-knowledge-and-responses-api.md).
+- [`docs/adr/0009-bounded-pillow-image-module.md`](docs/adr/0009-bounded-pillow-image-module.md).
 
 ## Границы проекта
 
@@ -89,6 +90,12 @@ grounded Q&A. Команды `/summary <transcript_id> [short|detailed|study|mee
 умолчанию; для неё нужны `DIVA_KNOWLEDGE_ENABLED=true` и `OPENAI_API_KEY`. Контекст, число вызовов
 и стоимость ограничены, данные transcript передаются модели как недоверенный JSON, а Q&A получает
 только найденные сегменты. Решение и обязательная evaluation suite описаны в ADR-0008.
+
+Phase 9 добавляет независимый модуль Images и команду `/image`. После загрузки изображения доступны
+анализ, resize до 1280 px, сжатие, WebP, квадратная обрезка, поворот и очистка метаданных. Pillow
+работает за application port; decoded pixels, dimensions и output bytes ограничены. EXIF orientation
+нормализуется, alpha сохраняется в PNG/WebP и компонуется на белом при JPEG, а animated images в
+базовом модуле доступны только для inspect. Подробности — ADR-0009.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

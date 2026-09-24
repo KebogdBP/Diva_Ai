@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 8 Summary, chapters and grounded Q&A — IN PROGRESS**
-Состояние продукта: **Phase 7/8 реализованы локально; live AI evaluation ожидает OpenAI API key**
+Текущая фаза: **Phase 10 Documents — IN PROGRESS**
+Состояние продукта: **Phase 9 завершена локально; live AI evaluation Phase 7/8 ожидает API key**
 
 ## 1. Правила этого документа
 
@@ -33,7 +33,7 @@
 | 6. Durable execution | DONE | 8/8 | — |
 | 7. Transcription/exports | IN PROGRESS | 9/10 | Live provider evaluation требует API key |
 | 8. Summary/Q&A | IN PROGRESS | 8/9 | Live model evaluation требует API key |
-| 9. Images | NOT STARTED | 0/7 | Stable platform |
+| 9. Images | DONE | 7/7 | — |
 | 10. Documents | NOT STARTED | 0/8 | Images contracts + platform |
 | 11. Billing | NOT STARTED | 0/8 | Measured usage/cost |
 | 12. Advanced AI | NOT STARTED | 0/6 | Billing + evaluations |
@@ -175,25 +175,40 @@ ADR-0008. Локальный фиксированный retrieval dataset про
 model evaluation не запускается без внешнего секрета. Полный локальный gate: 887 тестов, 95.63%
 общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
 
-## 12. Ближайший milestone
+## 12. Phase 9 checklist
 
-**Milestone M8 — Grounded transcript knowledge**
+- [x] Добавлены image domain values и независимый `ImageProcessor` port.
+- [x] Реализованы inspect, resize, compress, convert, crop, rotate и strip metadata.
+- [x] Pixel, dimension и output-byte limits защищают декомпрессию, память и результат.
+- [x] EXIF orientation нормализуется; прозрачность PNG/WebP и JPEG compositing определены тестами.
+- [x] Animation имеет явную inspect-only политику; ICC и metadata имеют определённое поведение.
+- [x] Image actions подключены к Telegram и durable `documents_cpu` worker.
+- [x] Golden RGBA fixture, real-Pillow tests и property tests проходят; Images не зависит от Documents.
+
+Evidence завершения Phase 9: Pillow 12.3.0 adapter, `src/diva/core/images.py`,
+`src/diva/application/ports/images.py`, `src/diva/modules/images`, `src/diva/infrastructure/images`,
+ADR-0009. Полный gate: 913 тестов, 95.21% общей line/branch
+coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+## 13. Ближайший milestone
+
+**Milestone M10 — Documents**
 
 Результат:
 
-- четыре управляемых стиля summary;
-- главы с подтверждёнными time ranges;
-- Q&A с обязательными segment references и корректным отказом;
-- измеримые token usage, latency и cost на фиксированной evaluation suite.
+- безопасные PDF merge/split/extract/remove/reorder;
+- PDF → images и images → PDF через application contracts;
+- DOCX/TXT → PDF и visual signature;
+- bounded subprocess и структурная/визуальная проверка результатов.
 
 Следующие действия:
 
-1. Добавить OpenAI API key только во внешнее окружение.
-2. Провести Phase 7 provider evaluation на русском/английском/mixed audio set.
-3. Провести Phase 8 live model regression evaluation и зафиксировать latency/cost.
-4. После зелёных evaluation gates объединить и развернуть Phase 7/8 release.
+1. Зафиксировать document contracts и PDF page-selection semantics.
+2. Реализовать bounded PDF adapter и межмодульные workflows только через ports.
+3. Добавить LibreOffice conversion за managed subprocess.
+4. Пройти structural, corrupt/encrypted/empty/large и visual fixture gates.
 
-## 13. Активные решения
+## 14. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -209,8 +224,9 @@ model evaluation не запускается без внешнего секре�
 | Durable queue technology | SQLite leases; Redis отложен до bottleneck/multi-host | `docs/adr/0006-sqlite-durable-execution.md` |
 | Транскрибация | OpenAI `whisper-1` как временный timestamp-capable adapter | `docs/adr/0007-transcription-provider-and-exports.md` |
 | Transcript knowledge | bounded retrieval + OpenAI Responses structured output | `docs/adr/0008-grounded-knowledge-and-responses-api.md` |
+| Images | bounded Pillow adapter за независимым port | `docs/adr/0009-bounded-pillow-image-module.md` |
 
-## 14. Риски текущей фазы
+## 15. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -228,8 +244,9 @@ model evaluation не запускается без внешнего секре�
 | SQLite writer становится bottleneck | короткие claim-транзакции, измерение latency; Redis только по порогу ADR-0006 |
 | Transcript содержит prompt injection | fragment JSON считается недоверенным; citations валидируются по переданному subset |
 | AI-ответ правдоподобен без основания | обязательные segment references либо явный not-found; regression dataset и live eval |
+| Image decompression bomb исчерпывает память | decoded pixel/dimension limits до load и output byte limit |
 
-## 15. Журнал обновлений
+## 16. Журнал обновлений
 
 ### 2026-09-23
 
@@ -277,3 +294,4 @@ model evaluation не запускается без внешнего секре�
 - Завершена локальная реализация Phase 7: subtitle-first provider, persistent transcripts и durable exports TXT/DOCX/PDF/SRT/VTT; live evaluation ожидает API key.
 - Начата Phase 8: четыре summary style, hierarchical merge, chapters, bounded retrieval, grounded Q&A и durable Telegram commands.
 - Принят ADR-0008; добавлен versioned RU/EN/mixed retrieval dataset с precision=1.0/recall=1.0 и prompt-injection case.
+- Phase 9 завершена: отдельный bounded Pillow image module, семь durable actions, golden/property tests и явные orientation/alpha/animation/ICC policies.

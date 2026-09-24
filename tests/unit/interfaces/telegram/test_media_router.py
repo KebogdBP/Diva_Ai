@@ -28,7 +28,7 @@ from diva.interfaces.telegram.presenters import RussianPresenter
 
 class Shell:
     async def enabled_capabilities(self):
-        return ("video.trim", "audio.convert", "video.gif")
+        return ("video.trim", "audio.convert", "video.gif", "image.resize")
 
 
 class Actions:
@@ -85,7 +85,11 @@ def artifact() -> Artifact:
 
 @pytest.mark.parametrize(
     ("module", "title", "expected"),
-    [("video", "Видео", "обрезка"), ("audio", "Аудио", "конвертация")],
+    [
+        ("video", "Видео", "обрезка"),
+        ("audio", "Аудио", "конвертация"),
+        ("image", "Изображения", "изменение размера"),
+    ],
 )
 def test_media_router_exposes_only_its_enabled_menu(module: str, title: str, expected: str) -> None:
     router = build_media_router(module, Shell(), Actions(), Downloads(), RussianPresenter())
@@ -97,6 +101,7 @@ def test_media_router_exposes_only_its_enabled_menu(module: str, title: str, exp
     assert expected in rendered
     assert router.name == module
     assert len(router.callback_query.handlers) == 1
+    assert len(router.message.handlers) == (1 if module == "image" else 2)
 
 
 def test_media_router_rejects_unknown_module() -> None:

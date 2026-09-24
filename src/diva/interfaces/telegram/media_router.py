@@ -48,6 +48,13 @@ _LABELS = {
     "audio.convert": "конвертация",
     "audio.compress": "сжатие",
     "audio.trim": "обрезка",
+    "image.inspect": "анализ",
+    "image.resize": "изменение размера",
+    "image.compress": "сжатие",
+    "image.convert": "конвертация",
+    "image.crop": "обрезка",
+    "image.rotate": "поворот",
+    "image.strip_metadata": "очистка метаданных",
 }
 _ACTION_LABELS = {
     MediaAction.VIDEO_CONVERT: "MP4",
@@ -57,6 +64,13 @@ _ACTION_LABELS = {
     MediaAction.AUDIO_CONVERT: "Конвертировать MP3",
     MediaAction.AUDIO_COMPRESS: "Сжать 128 kbps",
     MediaAction.AUDIO_TRIM: "Первые 30 сек",
+    MediaAction.IMAGE_INSPECT: "Свойства",
+    MediaAction.IMAGE_RESIZE: "До 1280 px",
+    MediaAction.IMAGE_COMPRESS: "Сжать",
+    MediaAction.IMAGE_CONVERT: "WebP",
+    MediaAction.IMAGE_CROP: "Квадрат по центру",
+    MediaAction.IMAGE_ROTATE: "Повернуть 90°",
+    MediaAction.IMAGE_STRIP_METADATA: "Удалить метаданные",
 }
 
 
@@ -194,14 +208,14 @@ def build_media_router(
     downloads: MediaDownloadGateway,
     presenter: RussianPresenter,
 ) -> Router:
-    if module not in {"video", "audio"}:
-        raise ValueError("media router module must be video or audio")
+    if module not in {"video", "audio", "image"}:
+        raise ValueError("media router module must be video, audio or image")
     router = Router(name=module)
 
     async def menu(message: Message) -> None:
         enabled = await shell.enabled_capabilities()
         labels = [_LABELS[item] for item in enabled if item.startswith(f"{module}.")]
-        title = "Видео" if module == "video" else "Аудио"
+        title = {"video": "Видео", "audio": "Аудио", "image": "Изображения"}[module]
         await message.answer(f"{title}: " + ", ".join(labels) + ". Отправьте файл для действий.")
 
     async def action_callback(
@@ -215,10 +229,11 @@ def build_media_router(
         await handle_media_download(message, downloads, module, user_id, chat_id)
 
     router.message.register(menu, Command(module))
-    router.message.register(
-        download,
-        Command("vdownload" if module == "video" else "adownload"),
-    )
+    if module != "image":
+        router.message.register(
+            download,
+            Command("vdownload" if module == "video" else "adownload"),
+        )
     router.callback_query.register(action_callback, F.data.startswith("m:"))
     for observer in (router.message, router.callback_query):
         observer.outer_middleware(ErrorBoundaryMiddleware(presenter))
