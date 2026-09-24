@@ -10,6 +10,7 @@ CORE_ROOT = Path(__file__).parents[2] / "src" / "diva" / "core"
 APPLICATION_ROOT = Path(__file__).parents[2] / "src" / "diva" / "application"
 INTERFACES_ROOT = Path(__file__).parents[2] / "src" / "diva" / "interfaces"
 MODULES_ROOT = Path(__file__).parents[2] / "src" / "diva" / "modules"
+INTELLIGENCE_ROOT = Path(__file__).parents[2] / "src" / "diva" / "intelligence"
 
 
 def imported_roots(path: Path) -> set[str]:
@@ -118,4 +119,33 @@ def test_video_and_audio_modules_do_not_import_each_other() -> None:
             source = path.read_text(encoding="utf-8")
             if f"diva.modules.{other}" in source:
                 violations.append(f"{module}/{path.name}")
+    assert violations == []
+
+
+def test_documents_module_does_not_import_images_module() -> None:
+    violations = [
+        str(path.relative_to(MODULES_ROOT))
+        for path in (MODULES_ROOT / "documents").rglob("*.py")
+        if "diva.modules.images" in path.read_text(encoding="utf-8")
+    ]
+    assert violations == []
+
+
+def test_intelligence_never_imports_infrastructure_interfaces_or_modules() -> None:
+    violations: list[str] = []
+    forbidden = ("diva.infrastructure", "diva.interfaces", "diva.modules")
+    for path in INTELLIGENCE_ROOT.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = (alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = (node.module,)
+            else:
+                continue
+            violations.extend(
+                f"{path.relative_to(INTELLIGENCE_ROOT)}: {name}"
+                for name in names
+                if name.startswith(forbidden)
+            )
     assert violations == []

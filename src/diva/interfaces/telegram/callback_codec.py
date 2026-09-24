@@ -11,6 +11,7 @@ from uuid import UUID
 from diva.application.media_actions import MediaAction
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, OperationId
+from diva.intelligence.exports import TranscriptExportFormat
 
 TELEGRAM_CALLBACK_LIMIT = 64
 _VERSION = "1"
@@ -29,6 +30,12 @@ class OperationCallback:
 @dataclass(frozen=True, slots=True)
 class MediaCallback:
     action: MediaAction
+    artifact_id: ArtifactId
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptionCallback:
+    output: TranscriptExportFormat
     artifact_id: ArtifactId
 
 
@@ -76,3 +83,26 @@ def decode_media_callback(payload: str) -> MediaCallback:
     except (ValueError, binascii.Error) as error:
         raise ValidationError("media callback data is invalid") from error
     return MediaCallback(action, artifact_id)
+
+
+def encode_transcription_callback(callback: TranscriptionCallback) -> str:
+    token = base64.urlsafe_b64encode(callback.artifact_id.value.bytes).rstrip(b"=").decode("ascii")
+    payload = f"t:{_VERSION}:{callback.output.value}:{token}"
+    if len(payload.encode("utf-8")) > TELEGRAM_CALLBACK_LIMIT:
+        raise ValidationError("callback data exceeds Telegram's limit")
+    return payload
+
+
+def decode_transcription_callback(payload: str) -> TranscriptionCallback:
+    if len(payload.encode("utf-8")) > TELEGRAM_CALLBACK_LIMIT:
+        raise ValidationError("callback data exceeds Telegram's limit")
+    parts = payload.split(":")
+    if len(parts) != 4 or parts[:2] != ["t", _VERSION]:
+        raise ValidationError("transcription callback data has an unsupported format")
+    try:
+        output = TranscriptExportFormat(parts[2])
+        raw_id = base64.b64decode(parts[3] + "==", altchars=b"-_", validate=True)
+        artifact_id = ArtifactId(UUID(bytes=raw_id))
+    except (ValueError, binascii.Error) as error:
+        raise ValidationError("transcription callback data is invalid") from error
+    return TranscriptionCallback(output, artifact_id)

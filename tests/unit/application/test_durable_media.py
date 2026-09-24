@@ -31,6 +31,7 @@ from diva.infrastructure.database.connection import connection_factory, open_con
 from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.modules.audio.manifest import audio_capabilities
+from diva.modules.documents.manifest import document_capabilities
 from diva.modules.video.manifest import video_capabilities
 
 PROJECT_ROOT = Path(__file__).parents[3]
@@ -74,6 +75,7 @@ def setup_service(
     action_enabled: bool = True,
     download_enabled: bool = True,
     capabilities_enabled: bool = True,
+    multi_enabled: bool = False,
 ):
     database = tmp_path / "durable-media.sqlite3"
     connection = open_connection(database)
@@ -92,9 +94,13 @@ def setup_service(
     async def download_handler(url, progress):
         return source
 
+    async def multi_handler(artifacts, progress):
+        return source
+
     capabilities = CapabilityRegistry(
         video_capabilities(enabled=capabilities_enabled)
         + audio_capabilities(enabled=capabilities_enabled)
+        + document_capabilities(enabled=capabilities_enabled)
     )
     action_handlers = {MediaAction.VIDEO_CONVERT: action_handler} if action_enabled else {}
     download_handlers = {"video": download_handler} if download_enabled else {}
@@ -108,6 +114,9 @@ def setup_service(
         IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"})),
         clock,
         ids,
+        multi_action_handlers=(
+            {MediaAction.IMAGE_TO_PDF: multi_handler} if multi_enabled else None
+        ),
     )
     parent = Operation.create(
         operation_id=OperationId(UUID("20000000-0000-4000-8000-000000000001")),
@@ -145,7 +154,11 @@ def claim(jobs: DurableJobService, queue: str):
         ClaimPolicy(
             timedelta(seconds=30),
             1,
-            {ResourceClass.CPU_MEDIA: 1, ResourceClass.NETWORK: 1},
+            {
+                ResourceClass.CPU_MEDIA: 1,
+                ResourceClass.NETWORK: 1,
+                ResourceClass.CPU_DOCUMENTS: 1,
+            },
         ),
     )
 
@@ -214,6 +227,54 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
 
     assert result.queued
     assert workflow.calls[0][0] is source
+
+
+def test_multi_artifact_action_is_enqueued_and_handled(tmp_path: Path) -> None:
+    service, jobs, workflow, _, item, source = setup_service(
+        tmp_path,
+        artifact_kind=ArtifactKind.IMAGE,
+        multi_enabled=True,
+    )
+    gateway = QueuedMediaActions(service)
+    result = asyncio.run(
+        gateway.execute_many(
+            MediaAction.IMAGE_TO_PDF,
+            (item.id,),
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="images:1",
+        )
+    )
+    lease = claim(jobs, "documents_cpu")
+    assert lease is not None
+    asyncio.run(service.handle(lease.job))
+
+    assert result.queued
+    assert workflow.calls[0][0] is source
+
+
+def test_multi_artifact_action_validates_inputs_and_handler(tmp_path: Path) -> None:
+    service, _, _, _, item, _ = setup_service(tmp_path, artifact_kind=ArtifactKind.IMAGE)
+    with pytest.raises(ValidationError, match="requires inputs"):
+        asyncio.run(
+            service.enqueue_multi_action(
+                MediaAction.IMAGE_TO_PDF,
+                (),
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="empty",
+            )
+        )
+    with pytest.raises(CapabilityDisabledError, match="multi-artifact"):
+        asyncio.run(
+            service.enqueue_multi_action(
+                MediaAction.IMAGE_TO_PDF,
+                (item.id,),
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="disabled",
+            )
+        )
 
 
 @pytest.mark.parametrize(
@@ -319,6 +380,7 @@ def test_enqueue_rejects_disabled_capability(tmp_path: Path) -> None:
             "artifact_id": str(ARTIFACT_ID),
         },
         {"owner_user_id": "42", "chat_id": "100", "kind": "download"},
+        {"owner_user_id": "42", "chat_id": "100", "kind": "multi_action"},
     ],
 )
 def test_handle_rejects_malformed_payload(tmp_path: Path, payload: dict[str, str]) -> None:

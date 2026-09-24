@@ -36,6 +36,7 @@ def test_presenter_renders_shell_views() -> None:
         OperationId(UUID("00000000-0000-4000-8000-000000000001")),
         "video.trim",
         OperationStatus.RUNNING,
+        17,
     )
 
     assert "Diva_Ai" in presenter.start()
@@ -43,6 +44,7 @@ def test_presenter_renders_shell_views() -> None:
     assert "video.trim" in presenter.help(("video.trim",))
     assert "нет операций" in presenter.status(None)
     assert "выполняется" in presenter.status(summary)
+    assert "17 μ-credit" in presenter.status(summary)
     assert "отменена" in presenter.cancel(CancelOutcome.CANCELLED)
     assert "Нет активной" in presenter.cancel(CancelOutcome.NOTHING_TO_CANCEL)
     assert "уже завершена" in presenter.cancel(CancelOutcome.ALREADY_FINISHED)

@@ -1,0 +1,1 @@
+"""Transcript capability module."""

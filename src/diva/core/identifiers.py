@@ -60,6 +60,21 @@ class EventId(_UuidIdentifier):
     """Globally unique immutable audit event identifier."""
 
 
+@dataclass(frozen=True, slots=True)
+class TranscriptId(_UuidIdentifier):
+    """Globally unique normalized transcript identifier."""
+
+
+@dataclass(frozen=True, slots=True)
+class SegmentId(_UuidIdentifier):
+    """Globally unique transcript segment identifier."""
+
+
+@dataclass(frozen=True, slots=True)
+class CreditReservationId(_UuidIdentifier):
+    """Globally unique credit reservation identifier."""
+
+
 @dataclass(frozen=True, slots=True, order=True)
 class ChatId:
     """Telegram-compatible private, group or channel chat identifier."""

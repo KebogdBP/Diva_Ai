@@ -9,22 +9,44 @@ from datetime import datetime, timedelta
 
 from diva.application.ports.repositories import (
     ArtifactRepository,
+    BillingRepository,
     DeliveryRepository,
     JobRepository,
     OperationEventRepository,
     OperationRepository,
+    OperationUsageRepository,
     SessionRepository,
+    TranscriptRepository,
 )
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
+from diva.core.billing import (
+    BillingAccount,
+    CreditReservation,
+    PaymentEvent,
+    QuotaCounter,
+    ReservationStatus,
+)
 from diva.core.capabilities import ResourceClass
 from diva.core.delivery import DeliveryRecord, DeliveryStatus
 from diva.core.errors import ConflictError, NotFoundError, ValidationError
 from diva.core.events import EventValue, OperationEvent
-from diva.core.identifiers import ArtifactId, ChatId, EventId, JobId, OperationId, UserId
+from diva.core.identifiers import (
+    ArtifactId,
+    ChatId,
+    CreditReservationId,
+    EventId,
+    JobId,
+    OperationId,
+    SegmentId,
+    TranscriptId,
+    UserId,
+)
 from diva.core.jobs import Job, JobLease, JobStatus
 from diva.core.operations import Operation, OperationStatus
 from diva.core.sessions import Session
 from diva.core.time import as_utc
+from diva.core.transcripts import Transcript, TranscriptSegment, TranscriptSource
+from diva.core.usage import OperationUsage
 
 
 def _encode_time(value: datetime) -> str:
@@ -327,6 +349,7 @@ def _job_from_row(row: sqlite3.Row) -> Job:
         available_at=_decode_time(str(row["available_at"])),
         created_at=_decode_time(str(row["created_at"])),
         updated_at=_decode_time(str(row["updated_at"])),
+        priority=int(row["priority"]),
         error_code=None if row["error_code"] is None else str(row["error_code"]),
     )
 
@@ -345,8 +368,8 @@ class SQLiteJobRepository(JobRepository):
                 """
                 INSERT INTO jobs(
                     id, operation_id, resource_class, queue, status, attempt, max_attempts,
-                    payload_json, available_at, created_at, updated_at, error_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    payload_json, available_at, created_at, updated_at, priority, error_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(job.id),
@@ -360,6 +383,7 @@ class SQLiteJobRepository(JobRepository):
                     _encode_time(job.available_at),
                     _encode_time(job.created_at),
                     _encode_time(job.updated_at),
+                    job.priority,
                     job.error_code,
                 ),
             )
@@ -439,7 +463,7 @@ class SQLiteJobRepository(JobRepository):
             FROM jobs
             JOIN operations ON operations.id = jobs.operation_id
             WHERE jobs.queue = ? AND jobs.status = 'queued' AND jobs.available_at <= ?
-            ORDER BY jobs.available_at, jobs.id
+            ORDER BY jobs.priority DESC, jobs.available_at, jobs.id
             """,
             (normalized_queue, encoded_at),
         ).fetchall()
@@ -670,6 +694,126 @@ def _artifact_from_row(row: sqlite3.Row) -> Artifact:
     )
 
 
+class SQLiteTranscriptRepository(TranscriptRepository):
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get(self, transcript_id: TranscriptId) -> Transcript | None:
+        row = self._connection.execute(
+            "SELECT * FROM transcripts WHERE id = ?",
+            (str(transcript_id),),
+        ).fetchone()
+        return None if row is None else self._from_row(row)
+
+    def get_by_cache_key(self, cache_key: str) -> Transcript | None:
+        row = self._connection.execute(
+            "SELECT * FROM transcripts WHERE cache_key = ?",
+            (cache_key,),
+        ).fetchone()
+        return None if row is None else self._from_row(row)
+
+    def add(self, transcript: Transcript) -> None:
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO transcripts(
+                    id, operation_id, input_artifact_id, owner_user_id, input_checksum,
+                    cache_key, source, language, provider, model, duration_ms,
+                    billed_duration_ms, cost_microunits, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(transcript.id),
+                    str(transcript.operation_id),
+                    str(transcript.input_artifact_id),
+                    transcript.owner_user_id.value,
+                    transcript.input_checksum,
+                    transcript.cache_key,
+                    transcript.source.value,
+                    transcript.language,
+                    transcript.provider,
+                    transcript.model,
+                    transcript.duration_ms,
+                    transcript.billed_duration_ms,
+                    transcript.cost_microunits,
+                    _encode_time(transcript.created_at),
+                ),
+            )
+            self._connection.executemany(
+                """
+                INSERT INTO transcript_segments(
+                    id, transcript_id, segment_index, start_ms, end_ms,
+                    text, speaker, confidence
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    (
+                        str(segment.id),
+                        str(transcript.id),
+                        segment.index,
+                        segment.start_ms,
+                        segment.end_ms,
+                        segment.text,
+                        segment.speaker,
+                        segment.confidence,
+                    )
+                    for segment in transcript.segments
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("transcript could not be created") from error
+
+    def list_for_input(self, artifact_id: ArtifactId) -> list[Transcript]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM transcripts
+            WHERE input_artifact_id = ?
+            ORDER BY created_at, id
+            """,
+            (str(artifact_id),),
+        ).fetchall()
+        return [self._from_row(row) for row in rows]
+
+    def _from_row(self, row: sqlite3.Row) -> Transcript:
+        segment_rows = self._connection.execute(
+            """
+            SELECT * FROM transcript_segments
+            WHERE transcript_id = ?
+            ORDER BY segment_index
+            """,
+            (str(row["id"]),),
+        ).fetchall()
+        segments = tuple(
+            TranscriptSegment(
+                SegmentId.parse(str(segment["id"])),
+                int(segment["segment_index"]),
+                int(segment["start_ms"]),
+                int(segment["end_ms"]),
+                str(segment["text"]),
+                None if segment["speaker"] is None else str(segment["speaker"]),
+                None if segment["confidence"] is None else float(segment["confidence"]),
+            )
+            for segment in segment_rows
+        )
+        return Transcript(
+            TranscriptId.parse(str(row["id"])),
+            OperationId.parse(str(row["operation_id"])),
+            ArtifactId.parse(str(row["input_artifact_id"])),
+            UserId(int(row["owner_user_id"])),
+            str(row["input_checksum"]),
+            str(row["cache_key"]),
+            TranscriptSource(str(row["source"])),
+            str(row["language"]),
+            str(row["provider"]),
+            str(row["model"]),
+            int(row["duration_ms"]),
+            int(row["billed_duration_ms"]),
+            int(row["cost_microunits"]),
+            _decode_time(str(row["created_at"])),
+            segments,
+        )
+
+
 class SQLiteArtifactRepository(ArtifactRepository):
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
@@ -745,3 +889,367 @@ class SQLiteArtifactRepository(ArtifactRepository):
             (str(artifact_id), owner_user_id.value),
         )
         return cursor.rowcount == 1
+
+
+def _billing_account_from_row(row: sqlite3.Row) -> BillingAccount:
+    return BillingAccount(
+        UserId(int(row["user_id"])),
+        str(row["plan_id"]),
+        int(row["credits_available"]),
+        int(row["credits_reserved"]),
+        int(row["credits_spent"]),
+        _decode_time(str(row["updated_at"])),
+    )
+
+
+def _credit_reservation_from_row(row: sqlite3.Row) -> CreditReservation:
+    return CreditReservation(
+        CreditReservationId.parse(str(row["id"])),
+        OperationId.parse(str(row["operation_id"])),
+        UserId(int(row["user_id"])),
+        int(row["amount"]),
+        ReservationStatus(str(row["status"])),
+        _decode_time(str(row["created_at"])),
+        _decode_time(str(row["updated_at"])),
+    )
+
+
+def _payment_event_from_row(row: sqlite3.Row) -> PaymentEvent:
+    return PaymentEvent(
+        str(row["provider_event_id"]),
+        str(row["provider_charge_id"]),
+        UserId(int(row["user_id"])),
+        str(row["invoice_payload"]),
+        str(row["currency"]),
+        int(row["amount_stars"]),
+        int(row["credits_granted"]),
+        _decode_time(str(row["received_at"])),
+    )
+
+
+def _quota_counter_from_row(row: sqlite3.Row) -> QuotaCounter:
+    return QuotaCounter(
+        UserId(int(row["user_id"])),
+        str(row["quota_key"]),
+        str(row["period_key"]),
+        int(row["used"]),
+        int(row["limit_snapshot"]),
+        _decode_time(str(row["updated_at"])),
+    )
+
+
+class SQLiteBillingRepository(BillingRepository):
+    """Integer-only ledger stored inside the caller-owned transaction."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get_account(self, user_id: UserId) -> BillingAccount | None:
+        row = self._connection.execute(
+            "SELECT * FROM billing_accounts WHERE user_id = ?",
+            (user_id.value,),
+        ).fetchone()
+        return None if row is None else _billing_account_from_row(row)
+
+    def add_account(self, account: BillingAccount) -> None:
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO billing_accounts(
+                    user_id, plan_id, credits_available, credits_reserved,
+                    credits_spent, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    account.user_id.value,
+                    account.plan_id,
+                    account.credits_available,
+                    account.credits_reserved,
+                    account.credits_spent,
+                    _encode_time(account.updated_at),
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("billing account could not be created") from error
+
+    def save_account(self, account: BillingAccount, *, expected_updated_at: datetime) -> None:
+        cursor = self._connection.execute(
+            """
+            UPDATE billing_accounts
+            SET plan_id = ?, credits_available = ?, credits_reserved = ?,
+                credits_spent = ?, updated_at = ?
+            WHERE user_id = ? AND updated_at = ?
+            """,
+            (
+                account.plan_id,
+                account.credits_available,
+                account.credits_reserved,
+                account.credits_spent,
+                _encode_time(account.updated_at),
+                account.user_id.value,
+                _encode_time(expected_updated_at),
+            ),
+        )
+        if cursor.rowcount == 1:
+            return
+        if self.get_account(account.user_id) is None:
+            raise NotFoundError("billing account does not exist")
+        raise ConflictError("billing account was modified concurrently")
+
+    def get_reservation(
+        self,
+        reservation_id: CreditReservationId,
+    ) -> CreditReservation | None:
+        row = self._connection.execute(
+            "SELECT * FROM credit_reservations WHERE id = ?",
+            (str(reservation_id),),
+        ).fetchone()
+        return None if row is None else _credit_reservation_from_row(row)
+
+    def get_reservation_for_operation(
+        self,
+        operation_id: OperationId,
+    ) -> CreditReservation | None:
+        row = self._connection.execute(
+            "SELECT * FROM credit_reservations WHERE operation_id = ?",
+            (str(operation_id),),
+        ).fetchone()
+        return None if row is None else _credit_reservation_from_row(row)
+
+    def add_reservation(self, reservation: CreditReservation) -> None:
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO credit_reservations(
+                    id, operation_id, user_id, amount, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(reservation.id),
+                    str(reservation.operation_id),
+                    reservation.user_id.value,
+                    reservation.amount,
+                    reservation.status.value,
+                    _encode_time(reservation.created_at),
+                    _encode_time(reservation.updated_at),
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("credit reservation could not be created") from error
+
+    def save_reservation(
+        self,
+        reservation: CreditReservation,
+        *,
+        expected_updated_at: datetime,
+    ) -> None:
+        cursor = self._connection.execute(
+            """
+            UPDATE credit_reservations SET status = ?, updated_at = ?
+            WHERE id = ? AND updated_at = ?
+            """,
+            (
+                reservation.status.value,
+                _encode_time(reservation.updated_at),
+                str(reservation.id),
+                _encode_time(expected_updated_at),
+            ),
+        )
+        if cursor.rowcount == 1:
+            return
+        if self.get_reservation(reservation.id) is None:
+            raise NotFoundError("credit reservation does not exist")
+        raise ConflictError("credit reservation was modified concurrently")
+
+    def list_reserved(self, *, limit: int) -> list[CreditReservation]:
+        if isinstance(limit, bool) or limit <= 0:
+            raise ValidationError("reservation query limit must be a positive integer")
+        rows = self._connection.execute(
+            """
+            SELECT * FROM credit_reservations WHERE status = 'reserved'
+            ORDER BY updated_at, id LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [_credit_reservation_from_row(row) for row in rows]
+
+    def list_reservations_for_user(self, user_id: UserId) -> list[CreditReservation]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM credit_reservations WHERE user_id = ? ORDER BY created_at, id
+            """,
+            (user_id.value,),
+        ).fetchall()
+        return [_credit_reservation_from_row(row) for row in rows]
+
+    def get_payment_event(self, provider_event_id: str) -> PaymentEvent | None:
+        row = self._connection.execute(
+            "SELECT * FROM payment_events WHERE provider_event_id = ?",
+            (provider_event_id,),
+        ).fetchone()
+        return None if row is None else _payment_event_from_row(row)
+
+    def add_payment_event(self, event: PaymentEvent) -> None:
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO payment_events(
+                    provider_event_id, provider_charge_id, user_id, invoice_payload,
+                    currency, amount_stars, credits_granted, received_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event.provider_event_id,
+                    event.provider_charge_id,
+                    event.user_id.value,
+                    event.invoice_payload,
+                    event.currency,
+                    event.amount_stars,
+                    event.credits_granted,
+                    _encode_time(event.received_at),
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("payment event could not be created") from error
+
+    def list_payment_events_for_user(self, user_id: UserId) -> list[PaymentEvent]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM payment_events WHERE user_id = ?
+            ORDER BY received_at, provider_event_id
+            """,
+            (user_id.value,),
+        ).fetchall()
+        return [_payment_event_from_row(row) for row in rows]
+
+    def get_quota(
+        self,
+        user_id: UserId,
+        quota_key: str,
+        period_key: str,
+    ) -> QuotaCounter | None:
+        row = self._connection.execute(
+            """
+            SELECT * FROM quota_counters
+            WHERE user_id = ? AND quota_key = ? AND period_key = ?
+            """,
+            (user_id.value, quota_key, period_key),
+        ).fetchone()
+        return None if row is None else _quota_counter_from_row(row)
+
+    def add_quota(self, counter: QuotaCounter) -> None:
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO quota_counters(
+                    user_id, quota_key, period_key, used, limit_snapshot, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    counter.user_id.value,
+                    counter.quota_key,
+                    counter.period_key,
+                    counter.used,
+                    counter.limit_snapshot,
+                    _encode_time(counter.updated_at),
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("quota counter could not be created") from error
+
+    def save_quota(self, counter: QuotaCounter, *, expected_updated_at: datetime) -> None:
+        cursor = self._connection.execute(
+            """
+            UPDATE quota_counters SET used = ?, limit_snapshot = ?, updated_at = ?
+            WHERE user_id = ? AND quota_key = ? AND period_key = ? AND updated_at = ?
+            """,
+            (
+                counter.used,
+                counter.limit_snapshot,
+                _encode_time(counter.updated_at),
+                counter.user_id.value,
+                counter.quota_key,
+                counter.period_key,
+                _encode_time(expected_updated_at),
+            ),
+        )
+        if cursor.rowcount == 1:
+            return
+        existing = self.get_quota(counter.user_id, counter.quota_key, counter.period_key)
+        if existing is None:
+            raise NotFoundError("quota counter does not exist")
+        raise ConflictError("quota counter was modified concurrently")
+
+    def list_quotas_for_user(self, user_id: UserId) -> list[QuotaCounter]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM quota_counters WHERE user_id = ?
+            ORDER BY period_key, quota_key
+            """,
+            (user_id.value,),
+        ).fetchall()
+        return [_quota_counter_from_row(row) for row in rows]
+
+
+def _operation_usage_from_row(row: sqlite3.Row) -> OperationUsage:
+    return OperationUsage(
+        OperationId.parse(str(row["operation_id"])),
+        str(row["usage_key"]),
+        str(row["provider"]),
+        str(row["model"]),
+        int(row["input_units"]),
+        int(row["output_units"]),
+        int(row["cost_microunits"]),
+        _decode_time(str(row["recorded_at"])),
+    )
+
+
+class SQLiteOperationUsageRepository(OperationUsageRepository):
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get(self, operation_id: OperationId, usage_key: str) -> OperationUsage | None:
+        row = self._connection.execute(
+            """
+            SELECT * FROM operation_usage WHERE operation_id = ? AND usage_key = ?
+            """,
+            (str(operation_id), usage_key),
+        ).fetchone()
+        return None if row is None else _operation_usage_from_row(row)
+
+    def get_or_add(self, usage: OperationUsage) -> tuple[OperationUsage, bool]:
+        existing = self.get(usage.operation_id, usage.usage_key)
+        if existing is not None:
+            return existing, False
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO operation_usage(
+                    operation_id, usage_key, provider, model, input_units,
+                    output_units, cost_microunits, recorded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(usage.operation_id),
+                    usage.usage_key,
+                    usage.provider,
+                    usage.model,
+                    usage.input_units,
+                    usage.output_units,
+                    usage.cost_microunits,
+                    _encode_time(usage.recorded_at),
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("operation usage could not be created") from error
+        return usage, True
+
+    def list_for_operation(self, operation_id: OperationId) -> list[OperationUsage]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM operation_usage WHERE operation_id = ?
+            ORDER BY recorded_at, usage_key
+            """,
+            (str(operation_id),),
+        ).fetchall()
+        return [_operation_usage_from_row(row) for row in rows]

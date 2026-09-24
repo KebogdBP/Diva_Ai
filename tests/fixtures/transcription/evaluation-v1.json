@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "description": "Fixed short-form transcription set; audio recordings are generated from these scripts for live provider runs.",
+  "cases": [
+    {
+      "id": "ru-short-001",
+      "language": "ru",
+      "reference": "Сегодня мы проверяем точность распознавания русской речи и временных меток."
+    },
+    {
+      "id": "en-short-001",
+      "language": "en",
+      "reference": "Today we measure transcription accuracy, latency, and stable timestamps."
+    },
+    {
+      "id": "mixed-short-001",
+      "language": "mul",
+      "reference": "Запусти deployment после code review и проверь health check сервиса."
+    }
+  ],
+  "thresholds": {
+    "maximum_word_error_rate": 0.15,
+    "maximum_character_error_rate": 0.1
+  }
+}

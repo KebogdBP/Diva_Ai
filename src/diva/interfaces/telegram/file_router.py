@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from aiogram import Bot, F, Router
-from aiogram.types import Audio, Document, Message, Video
+from aiogram.types import Audio, Document, Message, PhotoSize, Video
 
 from diva.application.file_intake import IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
@@ -13,6 +13,7 @@ from diva.application.media_actions import MediaActionGateway
 from diva.application.ports.files import ContentSource
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
+from diva.intelligence.durable import TranscriptionGateway
 from diva.interfaces.telegram.media_router import media_actions_keyboard
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -33,13 +34,17 @@ async def handle_file_upload(
     user_id: UserId,
     chat_id: ChatId,
     actions: MediaActionGateway,
+    transcriptions: TranscriptionGateway | None = None,
 ) -> None:
     uploaded = _uploaded_file(message)
+    is_photo = isinstance(uploaded, PhotoSize)
     source = source_factory(
         bot,
         uploaded.file_id,
-        uploaded.file_name or "telegram-file.bin",
-        uploaded.mime_type,
+        "telegram-image.jpg"
+        if is_photo
+        else (getattr(uploaded, "file_name", None) or "telegram-file.bin"),
+        "image/jpeg" if is_photo else getattr(uploaded, "mime_type", None),
     )
     result = await workflow.execute(
         source,
@@ -51,7 +56,10 @@ async def handle_file_upload(
         text = f"Файл уже принят. ID операции: {result.operation_id}"
     else:
         text = f"Файл принят и проверен. ID операции: {result.operation_id}"
-    await message.answer(text, reply_markup=media_actions_keyboard(result.artifact, actions))
+    await message.answer(
+        text,
+        reply_markup=media_actions_keyboard(result.artifact, actions, transcriptions),
+    )
 
 
 def build_file_router(
@@ -61,6 +69,7 @@ def build_file_router(
     presenter: RussianPresenter,
     source_factory: UploadSourceFactory,
     actions: MediaActionGateway,
+    transcriptions: TranscriptionGateway | None = None,
 ) -> Router:
     router = Router(name="file_intake")
 
@@ -74,17 +83,28 @@ def build_file_router(
             user_id,
             chat_id,
             actions,
+            transcriptions,
         )
 
-    router.message.register(upload, F.document | F.video | F.audio)
+    router.message.register(upload, F.document | F.video | F.audio | F.photo)
     router.message.outer_middleware(ErrorBoundaryMiddleware(presenter))
     router.message.outer_middleware(CorrelationMiddleware())
     router.message.outer_middleware(UserContextMiddleware())
     return router
 
 
-def _uploaded_file(message: Message) -> Document | Video | Audio:
+def _uploaded_file(message: Message) -> Document | Video | Audio | PhotoSize:
     uploaded = message.document or message.video or message.audio
+    photos = getattr(message, "photo", None)
+    if uploaded is None and photos:
+        photo = photos[-1]
+        return PhotoSize(
+            file_id=photo.file_id,
+            file_unique_id=photo.file_unique_id,
+            width=photo.width,
+            height=photo.height,
+            file_size=photo.file_size,
+        )
     if uploaded is None:
         raise ValidationError("Telegram message has no supported file")
     return uploaded

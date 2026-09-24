@@ -12,14 +12,39 @@ def test_load_settings_uses_safe_defaults() -> None:
 
     assert settings.environment == "development"
     assert settings.data_dir.as_posix() == "var"
+    assert settings.backup_dir.as_posix() == "backups"
     assert settings.log_level == "INFO"
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
+    assert settings.openai_api_key is None
+    assert settings.openai_responses_endpoint == "https://api.openai.com/v1/responses"
+    assert settings.transcription_enabled is False
+    assert settings.transcription_model == "whisper-1"
+    assert settings.knowledge_enabled is False
+    assert settings.knowledge_model == "gpt-6-luna"
+    assert settings.ocr_enabled is False
+    assert settings.advanced_document_ai_enabled is False
+    assert settings.advanced_image_ai_enabled is False
+    assert settings.advanced_routing_version == "advanced-v1"
+    assert settings.advanced_document_model == "gpt-6-luna"
+    assert settings.image_ai_model == "gpt-image-2.5-sunburst"
+    assert settings.openai_images_endpoint == "https://api.openai.com/v1/images"
+    assert settings.otel_enabled is False
+    assert settings.otel_endpoint is None
+    assert settings.otel_service_name == "diva-ai"
     assert settings.telegram_request_timeout_seconds == 60
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
+    assert settings.billing_enabled is False
     assert settings.video_enabled is True
     assert settings.audio_enabled is True
+    assert settings.image_enabled is True
+    assert settings.image_max_pixels == 40_000_000
+    assert settings.image_max_output_bytes == 100 * 1024 * 1024
+    assert settings.document_enabled is True
+    assert settings.document_max_pages == 500
+    assert settings.document_max_inputs == 20
+    assert settings.document_max_output_bytes == 200 * 1024 * 1024
     assert settings.telegram_upload_max_bytes == 100 * 1024 * 1024
     assert settings.http_download_max_bytes == 500 * 1024 * 1024
     assert settings.minimum_free_disk_bytes == 5 * 1024 * 1024 * 1024
@@ -30,14 +55,39 @@ def test_load_settings_normalizes_values() -> None:
         {
             "DIVA_ENVIRONMENT": " Production ",
             "DIVA_DATA_DIR": "/srv/apps/diva-ai/var",
+            "DIVA_BACKUP_DIR": "/srv/apps/diva-ai/backups",
             "DIVA_LOG_LEVEL": "warning",
             "TELEGRAM_BOT_TOKEN": " secret-value ",
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
+            "OPENAI_API_KEY": " openai-secret ",
+            "OPENAI_TRANSCRIPTION_ENDPOINT": " http://localhost:9000/transcribe ",
+            "OPENAI_RESPONSES_ENDPOINT": " http://localhost:9001/responses ",
+            "DIVA_TRANSCRIPTION_ENABLED": "yes",
+            "DIVA_KNOWLEDGE_ENABLED": "on",
+            "DIVA_KNOWLEDGE_MODEL": " custom-model ",
+            "DIVA_OCR_ENABLED": "yes",
+            "DIVA_ADVANCED_DOCUMENT_AI_ENABLED": "on",
+            "DIVA_ADVANCED_IMAGE_AI_ENABLED": "true",
+            "DIVA_ADVANCED_ROUTING_VERSION": " routes-v2 ",
+            "DIVA_ADVANCED_DOCUMENT_MODEL": " doc-model ",
+            "DIVA_IMAGE_AI_MODEL": " image-model ",
+            "OPENAI_IMAGES_ENDPOINT": " http://localhost:9002/v1/images/ ",
+            "DIVA_OTEL_ENABLED": "true",
+            "OTEL_EXPORTER_OTLP_ENDPOINT": " http://localhost:4318/ ",
+            "OTEL_SERVICE_NAME": " diva-ai-test ",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
+            "DIVA_BILLING_ENABLED": "yes",
             "DIVA_VIDEO_ENABLED": "false",
             "DIVA_AUDIO_ENABLED": "off",
+            "DIVA_IMAGE_ENABLED": "no",
+            "DIVA_IMAGE_MAX_PIXELS": "4000",
+            "DIVA_IMAGE_MAX_OUTPUT_BYTES": "5000",
+            "DIVA_DOCUMENT_ENABLED": "off",
+            "DIVA_DOCUMENT_MAX_PAGES": "50",
+            "DIVA_DOCUMENT_MAX_INPUTS": "5",
+            "DIVA_DOCUMENT_MAX_OUTPUT_BYTES": "6000",
             "DIVA_TELEGRAM_UPLOAD_MAX_BYTES": "1000",
             "DIVA_HTTP_DOWNLOAD_MAX_BYTES": "2000",
             "DIVA_MINIMUM_FREE_DISK_BYTES": "3000",
@@ -46,14 +96,39 @@ def test_load_settings_normalizes_values() -> None:
 
     assert settings.environment == "production"
     assert settings.data_dir.as_posix() == "/srv/apps/diva-ai/var"
+    assert settings.backup_dir.as_posix() == "/srv/apps/diva-ai/backups"
     assert settings.log_level == "WARNING"
     assert settings.telegram_bot_token == "secret-value"  # noqa: S105 - inert test fixture
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
     assert settings.telegram_request_timeout_seconds == 90
+    assert settings.openai_api_key == "openai-secret"
+    assert settings.openai_transcription_endpoint == "http://localhost:9000/transcribe"
+    assert settings.openai_responses_endpoint == "http://localhost:9001/responses"
+    assert settings.transcription_enabled is True
+    assert settings.knowledge_enabled is True
+    assert settings.knowledge_model == "custom-model"
+    assert settings.ocr_enabled is True
+    assert settings.advanced_document_ai_enabled is True
+    assert settings.advanced_image_ai_enabled is True
+    assert settings.advanced_routing_version == "routes-v2"
+    assert settings.advanced_document_model == "doc-model"
+    assert settings.image_ai_model == "image-model"
+    assert settings.openai_images_endpoint == "http://localhost:9002/v1/images"
+    assert settings.otel_enabled is True
+    assert settings.otel_endpoint == "http://localhost:4318"
+    assert settings.otel_service_name == "diva-ai-test"
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
+    assert settings.billing_enabled is True
     assert settings.video_enabled is False
     assert settings.audio_enabled is False
+    assert settings.image_enabled is False
+    assert settings.image_max_pixels == 4000
+    assert settings.image_max_output_bytes == 5000
+    assert settings.document_enabled is False
+    assert settings.document_max_pages == 50
+    assert settings.document_max_inputs == 5
+    assert settings.document_max_output_bytes == 6000
     assert settings.telegram_upload_max_bytes == 1000
     assert settings.http_download_max_bytes == 2000
     assert settings.minimum_free_disk_bytes == 3000
@@ -66,16 +141,45 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_LOG_LEVEL", "TRACE", "DIVA_LOG_LEVEL"),
         ("DIVA_DATA_DIR", "  ", "DIVA_DATA_DIR"),
         ("DIVA_DATA_DIR", "bad\x00path", "null byte"),
+        ("DIVA_BACKUP_DIR", " ", "valid non-empty path"),
         ("DIVA_TELEGRAM_COMMON_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TELEGRAM_FILE_INTAKE_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_BILLING_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_VIDEO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_AUDIO_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_IMAGE_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_DOCUMENT_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_TRANSCRIPTION_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_KNOWLEDGE_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_OCR_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_ADVANCED_DOCUMENT_AI_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_ADVANCED_IMAGE_AI_ENABLED", "sometimes", "must be a boolean"),
         ("TELEGRAM_API_BASE_URL", "localhost:8081", "absolute HTTP"),
         ("TELEGRAM_API_BASE_URL", "http://user:pass@localhost", "credentials"),
         ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
+        ("OPENAI_TRANSCRIPTION_ENDPOINT", "localhost", "absolute HTTP"),
+        ("OPENAI_TRANSCRIPTION_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("OPENAI_RESPONSES_ENDPOINT", "localhost", "absolute HTTP"),
+        ("OPENAI_RESPONSES_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("DIVA_TRANSCRIPTION_MODEL", " ", "must not be empty"),
+        ("DIVA_KNOWLEDGE_MODEL", " ", "must not be empty"),
+        ("DIVA_ADVANCED_ROUTING_VERSION", " ", "must not be empty"),
+        ("DIVA_ADVANCED_DOCUMENT_MODEL", " ", "must not be empty"),
+        ("DIVA_IMAGE_AI_MODEL", " ", "must not be empty"),
+        ("OPENAI_IMAGES_ENDPOINT", "localhost", "absolute HTTP"),
+        ("OPENAI_IMAGES_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("DIVA_OTEL_ENABLED", "sometimes", "must be a boolean"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4318", "absolute HTTP"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("OTEL_SERVICE_NAME", " ", "must not be empty"),
         ("DIVA_TELEGRAM_UPLOAD_MAX_BYTES", "0", "positive integer"),
         ("DIVA_HTTP_DOWNLOAD_MAX_BYTES", "-1", "positive integer"),
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
+        ("DIVA_IMAGE_MAX_PIXELS", "0", "positive integer"),
+        ("DIVA_IMAGE_MAX_OUTPUT_BYTES", "-1", "positive integer"),
+        ("DIVA_DOCUMENT_MAX_PAGES", "0", "positive integer"),
+        ("DIVA_DOCUMENT_MAX_INPUTS", "-1", "positive integer"),
+        ("DIVA_DOCUMENT_MAX_OUTPUT_BYTES", "invalid", "positive integer"),
     ],
 )
 def test_load_settings_rejects_invalid_values(key: str, value: str, message: str) -> None:
@@ -98,6 +202,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
         log_level="DEBUG",
         telegram_bot_token="very-secret-token",  # noqa: S106 - inert test fixture
         telegram_api_base_url="http://127.0.0.1:8081",
+        openai_api_key="openai-secret",
         telegram_common_enabled=False,
         telegram_file_intake_enabled=False,
         video_enabled=False,
@@ -107,12 +212,56 @@ def test_settings_repr_does_not_reveal_token() -> None:
     rendered = repr(settings)
 
     assert "very-secret-token" not in rendered
+    assert "openai-secret" not in rendered
     assert "127.0.0.1" not in rendered
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered
     assert "telegram_file_intake_enabled=False" in rendered
     assert "video_enabled=False" in rendered
     assert "audio_enabled=False" in rendered
+
+
+def test_enabled_transcription_requires_key_and_supported_model() -> None:
+    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+        load_settings({"DIVA_TRANSCRIPTION_ENABLED": "true"})
+    with pytest.raises(ConfigurationError, match="whisper-1"):
+        load_settings(
+            {
+                "DIVA_TRANSCRIPTION_ENABLED": "true",
+                "OPENAI_API_KEY": "secret",
+                "DIVA_TRANSCRIPTION_MODEL": "gpt-transcribe",
+            }
+        )
+
+
+def test_enabled_knowledge_requires_openai_key() -> None:
+    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+        load_settings({"DIVA_KNOWLEDGE_ENABLED": "true"})
+
+    configured = load_settings(
+        {
+            "DIVA_KNOWLEDGE_ENABLED": "true",
+            "OPENAI_API_KEY": "secret",
+        }
+    )
+    assert configured.knowledge_enabled is True
+
+
+def test_enabled_telemetry_requires_endpoint() -> None:
+    with pytest.raises(ConfigurationError, match="OTEL_EXPORTER_OTLP_ENDPOINT"):
+        load_settings({"DIVA_OTEL_ENABLED": "true"})
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["DIVA_ADVANCED_DOCUMENT_AI_ENABLED", "DIVA_ADVANCED_IMAGE_AI_ENABLED"],
+)
+def test_enabled_advanced_provider_requires_openai_key(flag: str) -> None:
+    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+        load_settings({flag: "true"})
+
+    configured = load_settings({flag: "true", "OPENAI_API_KEY": "secret"})
+    assert configured.openai_api_key == "secret"
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", " TRUE "])

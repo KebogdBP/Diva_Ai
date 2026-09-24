@@ -15,6 +15,7 @@ from diva.core.errors import ForbiddenError, NotFoundError
 from diva.core.identifiers import ChatId, JobId, OperationId, UserId
 from diva.core.jobs import Job
 from diva.core.operations import Operation, OperationStatus
+from diva.core.usage import OperationUsage
 from diva.infrastructure.database.connection import connection_factory, open_connection
 from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
@@ -95,6 +96,18 @@ def test_help_and_status_use_registry_and_latest_owned_operation(
     with SQLiteUnitOfWork(factory) as unit_of_work:  # type: ignore[arg-type]
         unit_of_work.operations.get_or_add(older)
         unit_of_work.operations.get_or_add(newest)
+        unit_of_work.operation_usage.get_or_add(
+            OperationUsage(
+                newest.id,
+                "model",
+                "fixture",
+                "model-v1",
+                10,
+                5,
+                17,
+                newest.created_at,
+            )
+        )
         unit_of_work.commit()
 
     assert asyncio.run(shell.enabled_capabilities()) == ("video.trim",)
@@ -103,6 +116,7 @@ def test_help_and_status_use_registry_and_latest_owned_operation(
     assert summary is not None
     assert summary.operation_id == newest.id
     assert summary.status is OperationStatus.PENDING
+    assert summary.cost_microunits == 17
 
 
 def test_cancel_latest_is_persisted_and_repeat_has_nothing_left(

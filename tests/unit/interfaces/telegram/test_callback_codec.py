@@ -9,15 +9,19 @@ from hypothesis import strategies as st
 from diva.application.media_actions import MediaAction
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, OperationId
+from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import (
     TELEGRAM_CALLBACK_LIMIT,
     CallbackAction,
     MediaCallback,
     OperationCallback,
+    TranscriptionCallback,
     decode_callback,
     decode_media_callback,
+    decode_transcription_callback,
     encode_callback,
     encode_media_callback,
+    encode_transcription_callback,
 )
 
 
@@ -71,3 +75,30 @@ def test_media_callback_round_trip_stays_within_telegram_limit(
 def test_media_callback_rejects_malformed_payload(payload: str) -> None:
     with pytest.raises(ValidationError):
         decode_media_callback(payload)
+
+
+@given(st.uuids(version=4), st.sampled_from(list(TranscriptExportFormat)))
+def test_transcription_callback_round_trip_stays_within_limit(
+    value: UUID,
+    output: TranscriptExportFormat,
+) -> None:
+    callback = TranscriptionCallback(output, ArtifactId(value))
+    encoded = encode_transcription_callback(callback)
+    assert len(encoded.encode()) <= TELEGRAM_CALLBACK_LIMIT
+    assert decode_transcription_callback(encoded) == callback
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "",
+        "t:2:txt:AAAAAAAAAAAAAAAAAAAAAA",
+        "t:1:unknown:AAAAAAAAAAAAAAAAAAAAAA",
+        "t:1:txt:not-base64!",
+        "t:1:txt:AAAA",
+        "x" * 65,
+    ],
+)
+def test_transcription_callback_rejects_malformed_payload(payload: str) -> None:
+    with pytest.raises(ValidationError):
+        decode_transcription_callback(payload)

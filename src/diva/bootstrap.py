@@ -11,6 +11,7 @@ from uuid import uuid4
 from aiogram import Bot, Dispatcher
 
 from diva.application.artifact_cleanup import ArtifactCleanupService, ArtifactCleanupWorker
+from diva.application.billing import BillingService
 from diva.application.delivery_ledger import DeliveryLedgerService, LedgeredArtifactDelivery
 from diva.application.durable_jobs import ClaimPolicy, DurableJobService
 from diva.application.durable_media import (
@@ -18,21 +19,29 @@ from diva.application.durable_media import (
     QueuedMediaActions,
     QueuedMediaDownloads,
 )
-from diva.application.durable_worker import DurableJobController, DurableJobWorker
+from diva.application.durable_worker import (
+    DurableJobController,
+    DurableJobHandler,
+    DurableJobWorker,
+)
 from diva.application.file_intake import FileIntakeService, IntakePolicy
 from diva.application.file_workflow import FileIntakeWorkflow
 from diva.application.media_actions import (
     MediaAction,
     MediaActionHandler,
     MediaDownloadHandler,
+    MultiMediaActionHandler,
 )
 from diva.application.media_workflow import MediaWorkflow
 from diva.application.ports.files import ContentSource
 from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShellService
+from diva.application.usage import OperationUsageService
 from diva.core.artifacts import Artifact
 from diva.core.capabilities import CapabilityRegistry, ResourceClass
+from diva.core.documents import PageSelection
 from diva.core.errors import ValidationError
+from diva.core.images import CropBox, ImageFormat
 from diva.core.media import MediaFormat, TimeRange
 from diva.core.time import SystemClock
 from diva.infrastructure.config import ConfigurationError, Settings
@@ -41,20 +50,50 @@ from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.infrastructure.delivery.disabled_links import DisabledTemporaryLinkProvider
 from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
+from diva.infrastructure.documents.local import LocalDocumentProcessor
+from diva.infrastructure.images.pillow import PillowImageProcessor
 from diva.infrastructure.intake.telegram import TelegramContentSource
+from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
+from diva.infrastructure.intelligence.local_ocr import LocalOCRProvider
+from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
+from diva.infrastructure.intelligence.openai_images import OpenAIImageProvider
+from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLanguageModel
+from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
 from diva.infrastructure.media.ytdlp import YtDlpAdapter
+from diva.infrastructure.observability import build_job_telemetry
+from diva.infrastructure.payments.telegram import TelegramStarsInvoiceSender
 from diva.infrastructure.processes import AsyncioProcessRunner
 from diva.infrastructure.resource_limiter import InProcessResourceLimiter
 from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.infrastructure.telegram.session import build_telegram_session
-from diva.interfaces.telegram.app import TelegramApplication
+from diva.intelligence.document_ai import DocumentIntelligenceService
+from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
+from diva.intelligence.durable_advanced import DurableAdvancedService, QueuedAdvanced
+from diva.intelligence.durable_knowledge import DurableKnowledgeService, QueuedKnowledge
+from diva.intelligence.exports import TranscriptExporter
+from diva.intelligence.image_ai import (
+    ImageAIService,
+    ImageAITask,
+    ImageProviderRoute,
+    VersionedImageAIRouter,
+)
+from diva.intelligence.knowledge import KnowledgeService
+from diva.intelligence.language import ModelBudget
+from diva.intelligence.routing import LanguageModelRoute, VersionedLanguageModelRouter
+from diva.intelligence.transcription import TranscriptionService
+from diva.interfaces.telegram.advanced_router import build_advanced_router
+from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
+from diva.interfaces.telegram.billing_router import build_billing_router
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.file_router import build_file_router
+from diva.interfaces.telegram.knowledge_router import build_knowledge_router
 from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.router_registry import RouterRegistry
+from diva.interfaces.telegram.transcription_router import build_transcription_router
+from diva.modules.advanced.manifest import advanced_capabilities
 from diva.modules.audio.manifest import audio_capabilities
 from diva.modules.audio.service import (
     AudioConvertCommand,
@@ -63,6 +102,19 @@ from diva.modules.audio.service import (
     AudioService,
     AudioTrimCommand,
 )
+from diva.modules.documents.manifest import document_capabilities
+from diva.modules.documents.service import DocumentService
+from diva.modules.images.manifest import image_capabilities
+from diva.modules.images.service import (
+    ImageCompressCommand,
+    ImageConvertCommand,
+    ImageCropCommand,
+    ImageResizeCommand,
+    ImageRotateCommand,
+    ImageService,
+)
+from diva.modules.knowledge.manifest import knowledge_capabilities
+from diva.modules.transcript.manifest import transcript_capabilities
 from diva.modules.video.manifest import video_capabilities
 from diva.modules.video.service import (
     VideoConvertCommand,
@@ -108,11 +160,32 @@ def build_telegram_application(
     capabilities = CapabilityRegistry(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)
+        + transcript_capabilities(enabled=settings.transcription_enabled)
+        + knowledge_capabilities(enabled=settings.knowledge_enabled)
+        + image_capabilities(enabled=settings.image_enabled)
+        + document_capabilities(enabled=settings.document_enabled)
+        + advanced_capabilities(
+            ocr_enabled=settings.ocr_enabled,
+            document_ai_enabled=settings.advanced_document_ai_enabled,
+            image_ai_enabled=settings.advanced_image_ai_enabled,
+        )
     )
+    billing = BillingService(
+        lambda: SQLiteUnitOfWork(factory),
+        clock,
+        uuid4,
+    )
+    usage = OperationUsageService(lambda: SQLiteUnitOfWork(factory))
     durable_jobs = DurableJobService(
         lambda: SQLiteUnitOfWork(factory),
         clock,
         uuid4,
+        billing_lifecycle=billing,
+    )
+    job_telemetry = build_job_telemetry(
+        enabled=settings.otel_enabled,
+        endpoint=settings.otel_endpoint,
+        service_name=settings.otel_service_name,
     )
     job_controller = DurableJobController(durable_jobs)
     shell = TelegramShellService(
@@ -127,6 +200,11 @@ def build_telegram_application(
         "common",
         build_common_router(shell, presenter),
         enabled=settings.telegram_common_enabled,
+    )
+    registry.register(
+        "billing",
+        build_billing_router(billing, TelegramStarsInvoiceSender(bot), presenter),
+        enabled=settings.billing_enabled,
     )
 
     store = FilesystemArtifactStore(settings.data_dir / "artifacts")
@@ -170,6 +248,25 @@ def build_telegram_application(
     process_runner = AsyncioProcessRunner()
     probe = FFprobeAdapter(store, process_runner)
     processor = FFmpegAdapter(store, process_runner)
+    image_service = ImageService(
+        PillowImageProcessor(
+            store,
+            max_pixels=settings.image_max_pixels,
+            max_output_bytes=settings.image_max_output_bytes,
+        ),
+        max_pixels=settings.image_max_pixels,
+    )
+    document_service = DocumentService(
+        LocalDocumentProcessor(
+            store,
+            process_runner,
+            max_pages=settings.document_max_pages,
+            max_inputs=settings.document_max_inputs,
+            max_output_bytes=settings.document_max_output_bytes,
+        ),
+        max_pages=settings.document_max_pages,
+        max_inputs=settings.document_max_inputs,
+    )
     downloader = YtDlpAdapter(process_runner)
     video_service = VideoService(probe, processor, downloader)
     audio_service = AudioService(probe, processor, downloader)
@@ -194,6 +291,7 @@ def build_telegram_application(
         InProcessResourceLimiter(
             {
                 ResourceClass.CPU_MEDIA: 1,
+                ResourceClass.CPU_DOCUMENTS: 1,
                 ResourceClass.NETWORK: 2,
             }
         ),
@@ -207,12 +305,18 @@ def build_telegram_application(
         ttl=timedelta(hours=1),
         allowed_mime_types=frozenset(
             {
+                "application/pdf",
+                "application/zip",
                 "audio/flac",
                 "audio/mp4",
                 "audio/mpeg",
                 "audio/ogg",
                 "audio/wav",
                 "image/gif",
+                "image/jpeg",
+                "image/png",
+                "image/webp",
+                "text/plain",
                 "video/mp4",
                 "video/webm",
                 "video/x-matroska",
@@ -220,6 +324,7 @@ def build_telegram_application(
         ),
     )
     action_handlers: dict[MediaAction, MediaActionHandler] = {}
+    multi_action_handlers: dict[MediaAction, MultiMediaActionHandler] = {}
     download_handlers: dict[str, MediaDownloadHandler] = {}
 
     if settings.video_enabled:
@@ -313,6 +418,168 @@ def build_telegram_application(
 
         download_handlers["audio"] = audio_download
 
+    if settings.image_enabled:
+
+        async def image_inspect(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.inspect_report(artifact)
+
+        async def image_resize(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.resize(ImageResizeCommand(artifact, 1280, 1280))
+
+        async def image_compress(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.compress(ImageCompressCommand(artifact, 75))
+
+        async def image_convert(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.convert(ImageConvertCommand(artifact, ImageFormat.WEBP, 85))
+
+        async def image_crop(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            info = await image_service.inspect(artifact)
+            side = min(info.width, info.height)
+            left = (info.width - side) // 2
+            top = (info.height - side) // 2
+            return await image_service.crop(
+                ImageCropCommand(artifact, CropBox(left, top, left + side, top + side))
+            )
+
+        async def image_rotate(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.rotate(ImageRotateCommand(artifact, 90))
+
+        async def image_strip_metadata(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await image_service.strip_metadata(artifact)
+
+        action_handlers.update(
+            {
+                MediaAction.IMAGE_INSPECT: image_inspect,
+                MediaAction.IMAGE_RESIZE: image_resize,
+                MediaAction.IMAGE_COMPRESS: image_compress,
+                MediaAction.IMAGE_CONVERT: image_convert,
+                MediaAction.IMAGE_CROP: image_crop,
+                MediaAction.IMAGE_ROTATE: image_rotate,
+                MediaAction.IMAGE_STRIP_METADATA: image_strip_metadata,
+            }
+        )
+
+    if settings.document_enabled:
+
+        async def document_inspect(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.inspect_report(artifact)
+
+        async def pdf_split(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.split_pdf(artifact)
+
+        async def pdf_extract_first(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.extract_pages(artifact, PageSelection((1,)))
+
+        async def pdf_remove_last(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            info = await document_service.inspect(artifact)
+            if info.page_count is None:
+                raise ValidationError("PDF page count is unavailable")
+            return await document_service.remove_pages(
+                artifact,
+                PageSelection((info.page_count,)),
+            )
+
+        async def pdf_reorder_reverse(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            info = await document_service.inspect(artifact)
+            if info.page_count is None:
+                raise ValidationError("PDF page count is unavailable")
+            return await document_service.reorder_pages(
+                artifact,
+                PageSelection(tuple(range(info.page_count, 0, -1))),
+            )
+
+        async def pdf_to_images(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.pdf_to_images(artifact)
+
+        async def document_to_pdf(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.to_pdf(artifact)
+
+        async def pdf_sign(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.sign_pdf(artifact, "Diva_Ai verified")
+
+        async def image_to_pdf(
+            artifact: Artifact,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.images_to_pdf((artifact,))
+
+        async def images_to_pdf(
+            artifacts: tuple[Artifact, ...],
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.images_to_pdf(artifacts)
+
+        async def pdf_merge(
+            artifacts: tuple[Artifact, ...],
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            return await document_service.merge_pdf(artifacts)
+
+        action_handlers.update(
+            {
+                MediaAction.DOCUMENT_INSPECT: document_inspect,
+                MediaAction.PDF_SPLIT: pdf_split,
+                MediaAction.PDF_EXTRACT_FIRST: pdf_extract_first,
+                MediaAction.PDF_REMOVE_LAST: pdf_remove_last,
+                MediaAction.PDF_REORDER_REVERSE: pdf_reorder_reverse,
+                MediaAction.PDF_TO_IMAGES: pdf_to_images,
+                MediaAction.DOCUMENT_TO_PDF: document_to_pdf,
+                MediaAction.PDF_SIGN: pdf_sign,
+                MediaAction.IMAGE_TO_PDF: image_to_pdf,
+            }
+        )
+        multi_action_handlers.update(
+            {
+                MediaAction.IMAGE_TO_PDF: images_to_pdf,
+                MediaAction.PDF_MERGE: pdf_merge,
+            }
+        )
+
     durable_media = DurableMediaService(
         lambda: SQLiteUnitOfWork(factory),
         durable_jobs,
@@ -323,9 +590,163 @@ def build_telegram_application(
         media_policy,
         clock,
         uuid4,
+        multi_action_handlers=multi_action_handlers,
     )
     media_actions = QueuedMediaActions(durable_media)
     media_downloads = QueuedMediaDownloads(durable_media)
+    text_result_policy = IntakePolicy(
+        max_bytes=25 * 1024 * 1024,
+        minimum_free_bytes=settings.minimum_free_disk_bytes,
+        ttl=timedelta(hours=1),
+        allowed_mime_types=frozenset(
+            {"application/pdf", "application/zip", "image/png", "text/plain"}
+        ),
+    )
+    external_ai_handlers: dict[str, DurableJobHandler] = {}
+    transcription_gateway: QueuedTranscriptions | None = None
+    if settings.transcription_enabled:
+        if settings.openai_api_key is None:
+            raise ConfigurationError("OPENAI_API_KEY is required when transcription is enabled")
+        transcription = TranscriptionService(
+            lambda: SQLiteUnitOfWork(factory),
+            (FFmpegSubtitleSource(store, process_runner),),
+            FFmpegAudioPreparer(store, probe, process_runner),
+            OpenAITranscriptionProvider(
+                settings.openai_api_key,
+                endpoint=settings.openai_transcription_endpoint,
+            ),
+            clock,
+            uuid4,
+        )
+        transcription_service = DurableTranscriptionService(
+            lambda: SQLiteUnitOfWork(factory),
+            durable_jobs,
+            transcription,
+            TranscriptExporter(),
+            intake,
+            delivery,
+            capabilities,
+            text_result_policy,
+            clock,
+            uuid4,
+            model=settings.transcription_model,
+        )
+        transcription_gateway = QueuedTranscriptions(transcription_service)
+        external_ai_handlers["transcription"] = transcription_service.handle
+
+    knowledge_gateway: QueuedKnowledge | None = None
+    if settings.knowledge_enabled:
+        if settings.openai_api_key is None:
+            raise ConfigurationError("OPENAI_API_KEY is required when knowledge is enabled")
+        knowledge_service = DurableKnowledgeService(
+            lambda: SQLiteUnitOfWork(factory),
+            durable_jobs,
+            KnowledgeService(
+                OpenAIStructuredLanguageModel(
+                    settings.openai_api_key,
+                    endpoint=settings.openai_responses_endpoint,
+                ),
+                model=settings.knowledge_model,
+                budget=ModelBudget(),
+            ),
+            intake,
+            delivery,
+            capabilities,
+            text_result_policy,
+            clock,
+            uuid4,
+        )
+        knowledge_gateway = QueuedKnowledge(knowledge_service)
+        external_ai_handlers["knowledge"] = knowledge_service.handle
+
+    advanced_gateway: QueuedAdvanced | None = None
+    if (
+        settings.ocr_enabled
+        or settings.advanced_document_ai_enabled
+        or settings.advanced_image_ai_enabled
+    ):
+        advanced_api_key = settings.openai_api_key
+        if (
+            settings.advanced_document_ai_enabled or settings.advanced_image_ai_enabled
+        ) and advanced_api_key is None:
+            raise ConfigurationError("OPENAI_API_KEY is required when Advanced AI is enabled")
+        document_intelligence: DocumentIntelligenceService | None = None
+        if settings.advanced_document_ai_enabled:
+            if advanced_api_key is None:
+                raise ConfigurationError("OPENAI_API_KEY is required for document AI")
+            language_router = VersionedLanguageModelRouter(
+                settings.advanced_routing_version,
+                (
+                    LanguageModelRoute(
+                        "openai-document-v1",
+                        OpenAIStructuredLanguageModel(
+                            advanced_api_key,
+                            endpoint=settings.openai_responses_endpoint,
+                        ),
+                        frozenset({"document.understand", "document.compare", "document.extract"}),
+                    ),
+                ),
+            )
+            document_intelligence = DocumentIntelligenceService(
+                language_router,
+                model=settings.advanced_document_model,
+            )
+        image_intelligence: ImageAIService | None = None
+        if settings.advanced_image_ai_enabled:
+            if advanced_api_key is None:
+                raise ConfigurationError("OPENAI_API_KEY is required for image AI")
+            image_router = VersionedImageAIRouter(
+                settings.advanced_routing_version,
+                (
+                    ImageProviderRoute(
+                        "openai-images-v1",
+                        OpenAIImageProvider(
+                            advanced_api_key,
+                            base_url=settings.openai_images_endpoint,
+                        ),
+                        frozenset(ImageAITask),
+                    ),
+                ),
+            )
+            image_intelligence = ImageAIService(
+                image_router,
+                model=settings.image_ai_model,
+            )
+        advanced_service = DurableAdvancedService(
+            lambda: SQLiteUnitOfWork(factory),
+            durable_jobs,
+            billing,
+            usage,
+            LocalOCRProvider(store, process_runner),
+            document_intelligence,
+            image_intelligence,
+            store,
+            intake,
+            delivery,
+            capabilities,
+            text_result_policy,
+            clock,
+            uuid4,
+        )
+        advanced_gateway = QueuedAdvanced(advanced_service)
+        external_ai_handlers["advanced"] = advanced_service.handle
+
+    external_ai_worker: DurableJobWorker | None = None
+    if external_ai_handlers:
+        external_ai_worker = DurableJobWorker(
+            durable_jobs,
+            external_ai_handlers,
+            queue="external_ai",
+            worker_id=f"{socket.gethostname()}:{os.getpid()}:external-ai",
+            claim_policy=ClaimPolicy(
+                lease_for=timedelta(seconds=60),
+                per_user_limit=1,
+                resource_limits={ResourceClass.EXTERNAL_AI: 1},
+            ),
+            heartbeat_interval_seconds=20,
+            controller=job_controller,
+            telemetry=job_telemetry,
+        )
     registry.register(
         "file_intake",
         build_file_router(
@@ -340,6 +761,7 @@ def build_telegram_application(
                 declared_mime_type=mime_type,
             ),
             media_actions,
+            transcription_gateway,
         ),
         enabled=settings.telegram_file_intake_enabled,
     )
@@ -353,6 +775,34 @@ def build_telegram_application(
         build_media_router("audio", shell, media_actions, media_downloads, presenter),
         enabled=settings.audio_enabled,
     )
+    registry.register(
+        "image",
+        build_media_router("image", shell, media_actions, media_downloads, presenter),
+        enabled=settings.image_enabled,
+    )
+    registry.register(
+        "document",
+        build_media_router("document", shell, media_actions, media_downloads, presenter),
+        enabled=settings.document_enabled,
+    )
+    if transcription_gateway is not None:
+        registry.register(
+            "transcription",
+            build_transcription_router(transcription_gateway, presenter),
+            enabled=True,
+        )
+    if knowledge_gateway is not None:
+        registry.register(
+            "knowledge",
+            build_knowledge_router(knowledge_gateway, presenter),
+            enabled=True,
+        )
+    if advanced_gateway is not None:
+        registry.register(
+            "advanced",
+            build_advanced_router(advanced_gateway, presenter),
+            enabled=True,
+        )
 
     dispatcher = Dispatcher()
     registry.include_in(dispatcher)
@@ -372,6 +822,8 @@ def build_telegram_application(
         resource_limits={
             ResourceClass.CPU_MEDIA: 1,
             ResourceClass.NETWORK: 2,
+            ResourceClass.EXTERNAL_AI: 1,
+            ResourceClass.CPU_DOCUMENTS: 1,
         },
     )
     worker_prefix = f"{socket.gethostname()}:{os.getpid()}"
@@ -384,6 +836,7 @@ def build_telegram_application(
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -393,6 +846,17 @@ def build_telegram_application(
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
+        ),
+        DurableJobWorker(
+            durable_jobs,
+            {"media": durable_media.handle},
+            queue="documents_cpu",
+            worker_id=f"{worker_prefix}:documents",
+            claim_policy=claim_policy,
+            heartbeat_interval_seconds=20,
+            controller=job_controller,
+            telemetry=job_telemetry,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -402,6 +866,10 @@ def build_telegram_application(
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
         ),
     )
-    return TelegramApplication(bot, dispatcher, (cleanup_worker, *media_workers))
+    workers: list[BackgroundService] = [cleanup_worker, *media_workers]
+    if external_ai_worker is not None:
+        workers.append(external_ai_worker)
+    return TelegramApplication(bot, dispatcher, tuple(workers))

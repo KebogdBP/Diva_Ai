@@ -39,6 +39,7 @@ def message(uploaded=None):
         document=uploaded,
         video=None,
         audio=None,
+        photo=None,
         message_id=77,
         answer=AsyncMock(),
     )
@@ -109,6 +110,39 @@ def test_upload_handler_accepts_video_fallback_name_and_rejects_empty_message() 
                 Actions(),
             )
         )
+
+
+def test_upload_handler_selects_largest_telegram_photo() -> None:
+    small = SimpleNamespace(file_id="small", file_unique_id="s", width=10, height=10, file_size=10)
+    large = SimpleNamespace(
+        file_id="large",
+        file_unique_id="l",
+        width=100,
+        height=100,
+        file_size=100,
+    )
+    current_message = message()
+    current_message.photo = [small, large]
+    captured = []
+
+    def factory(bot, file_id, filename, mime):
+        captured.append((file_id, filename, mime))
+        return object()
+
+    asyncio.run(
+        handle_file_upload(
+            current_message,
+            Workflow(),
+            POLICY,
+            SimpleNamespace(),
+            factory,
+            UserId(42),
+            ChatId(100),
+            Actions(),
+        )
+    )
+
+    assert captured == [("large", "telegram-image.jpg", "image/jpeg")]
 
 
 def test_file_router_registers_one_guarded_handler() -> None:

@@ -1,5 +1,7 @@
 """Telegram menus and callbacks for typed media actions."""
 
+# ruff: noqa: RUF001 - user-facing text is intentionally Russian.
+
 from __future__ import annotations
 
 import time
@@ -18,12 +20,16 @@ from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShell
 from diva.core.artifacts import Artifact
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ChatId, UserId
+from diva.core.identifiers import ArtifactId, ChatId, UserId
 from diva.core.media import MediaProgress
+from diva.intelligence.durable import TranscriptionGateway
+from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import (
     MediaCallback,
+    TranscriptionCallback,
     decode_media_callback,
     encode_media_callback,
+    encode_transcription_callback,
 )
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -44,6 +50,23 @@ _LABELS = {
     "audio.convert": "конвертация",
     "audio.compress": "сжатие",
     "audio.trim": "обрезка",
+    "image.inspect": "анализ",
+    "image.resize": "изменение размера",
+    "image.compress": "сжатие",
+    "image.convert": "конвертация",
+    "image.crop": "обрезка",
+    "image.rotate": "поворот",
+    "image.strip_metadata": "очистка метаданных",
+    "document.inspect": "анализ",
+    "document.merge_pdf": "объединение PDF",
+    "document.split_pdf": "разделение PDF",
+    "document.extract_pages": "извлечение страниц",
+    "document.remove_pages": "удаление страниц",
+    "document.reorder_pages": "перестановка страниц",
+    "document.pdf_to_images": "PDF в изображения",
+    "document.images_to_pdf": "изображения в PDF",
+    "document.to_pdf": "DOCX/TXT в PDF",
+    "document.sign_pdf": "визуальная подпись",
 }
 _ACTION_LABELS = {
     MediaAction.VIDEO_CONVERT: "MP4",
@@ -53,6 +76,22 @@ _ACTION_LABELS = {
     MediaAction.AUDIO_CONVERT: "Конвертировать MP3",
     MediaAction.AUDIO_COMPRESS: "Сжать 128 kbps",
     MediaAction.AUDIO_TRIM: "Первые 30 сек",
+    MediaAction.IMAGE_INSPECT: "Свойства",
+    MediaAction.IMAGE_RESIZE: "До 1280 px",
+    MediaAction.IMAGE_COMPRESS: "Сжать",
+    MediaAction.IMAGE_CONVERT: "WebP",
+    MediaAction.IMAGE_CROP: "Квадрат по центру",
+    MediaAction.IMAGE_ROTATE: "Повернуть 90°",
+    MediaAction.IMAGE_STRIP_METADATA: "Удалить метаданные",
+    MediaAction.IMAGE_TO_PDF: "В PDF",
+    MediaAction.DOCUMENT_INSPECT: "Свойства",
+    MediaAction.PDF_SPLIT: "Разделить страницы",
+    MediaAction.PDF_EXTRACT_FIRST: "Извлечь страницу 1",
+    MediaAction.PDF_REMOVE_LAST: "Удалить последнюю",
+    MediaAction.PDF_REORDER_REVERSE: "Обратный порядок",
+    MediaAction.PDF_TO_IMAGES: "Страницы в PNG",
+    MediaAction.DOCUMENT_TO_PDF: "В PDF",
+    MediaAction.PDF_SIGN: "Подпись Diva_Ai",
 }
 
 
@@ -91,9 +130,11 @@ class TelegramProgressReporter:
 def media_actions_keyboard(
     artifact: Artifact,
     service: MediaActionGateway,
+    transcriptions: TranscriptionGateway | None = None,
 ) -> InlineKeyboardMarkup | None:
     available = service.available_actions(artifact)
-    if not available:
+    transcription_available = transcriptions is not None and transcriptions.available(artifact)
+    if not available and not transcription_available:
         return None
     rows = [
         [
@@ -104,6 +145,18 @@ def media_actions_keyboard(
         ]
         for action in available
     ]
+    if transcription_available:
+        rows.extend(
+            [
+                InlineKeyboardButton(
+                    text=f"Транскрипт {output.value.upper()}",
+                    callback_data=encode_transcription_callback(
+                        TranscriptionCallback(output, artifact.id)
+                    ),
+                )
+            ]
+            for output in TranscriptExportFormat
+        )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -169,6 +222,33 @@ async def handle_media_download(
     await progress_message.edit_text(text)
 
 
+async def handle_multi_media_action(
+    message: Message,
+    actions: MediaActionGateway,
+    action: MediaAction,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> None:
+    parts = (message.text or "").split()
+    minimum = 2 if action is MediaAction.PDF_MERGE else 1
+    if len(parts) < minimum + 1:
+        command = "pdfmerge" if action is MediaAction.PDF_MERGE else "imagespdf"
+        raise ValidationError(f"Используйте: /{command} <artifact_id> ...")
+    try:
+        artifact_ids = tuple(ArtifactId.parse(value) for value in parts[1:])
+    except ValueError as error:
+        raise ValidationError("Некорректный artifact_id") from error
+    result = await actions.execute_many(
+        action,
+        artifact_ids,
+        owner_user_id=user_id,
+        chat_id=chat_id.value,
+        idempotency_key=f"telegram:{chat_id}:{message.message_id}:{action.value}",
+    )
+    status = "уже в очереди" if result.duplicate else "поставлена в очередь"
+    await message.answer(f"Задача {status}. ID операции: {result.operation_id}")
+
+
 def build_media_router(
     module: str,
     shell: TelegramShell,
@@ -176,14 +256,19 @@ def build_media_router(
     downloads: MediaDownloadGateway,
     presenter: RussianPresenter,
 ) -> Router:
-    if module not in {"video", "audio"}:
-        raise ValueError("media router module must be video or audio")
+    if module not in {"video", "audio", "image", "document"}:
+        raise ValueError("media router module must be video, audio, image or document")
     router = Router(name=module)
 
     async def menu(message: Message) -> None:
         enabled = await shell.enabled_capabilities()
         labels = [_LABELS[item] for item in enabled if item.startswith(f"{module}.")]
-        title = "Видео" if module == "video" else "Аудио"
+        title = {
+            "video": "Видео",
+            "audio": "Аудио",
+            "image": "Изображения",
+            "document": "Документы",
+        }[module]
         await message.answer(f"{title}: " + ", ".join(labels) + ". Отправьте файл для действий.")
 
     async def action_callback(
@@ -196,11 +281,21 @@ def build_media_router(
     async def download(message: Message, user_id: UserId, chat_id: ChatId) -> None:
         await handle_media_download(message, downloads, module, user_id, chat_id)
 
+    async def multi_action(message: Message, user_id: UserId, chat_id: ChatId) -> None:
+        action = MediaAction.PDF_MERGE if module == "document" else MediaAction.IMAGE_TO_PDF
+        await handle_multi_media_action(message, actions, action, user_id, chat_id)
+
     router.message.register(menu, Command(module))
-    router.message.register(
-        download,
-        Command("vdownload" if module == "video" else "adownload"),
-    )
+    if module in {"video", "audio"}:
+        router.message.register(
+            download,
+            Command("vdownload" if module == "video" else "adownload"),
+        )
+    elif module in {"document", "image"}:
+        router.message.register(
+            multi_action,
+            Command("pdfmerge" if module == "document" else "imagespdf"),
+        )
     router.callback_query.register(action_callback, F.data.startswith("m:"))
     for observer in (router.message, router.callback_query):
         observer.outer_middleware(ErrorBoundaryMiddleware(presenter))

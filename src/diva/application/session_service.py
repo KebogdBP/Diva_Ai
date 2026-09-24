@@ -10,7 +10,7 @@ from typing import Protocol
 
 from diva.application.ports.transactions import UnitOfWork
 from diva.core.capabilities import CapabilityRegistry
-from diva.core.errors import ForbiddenError, NotFoundError
+from diva.core.errors import ForbiddenError, NotFoundError, ValidationError
 from diva.core.identifiers import ChatId, JobId, OperationId, UserId
 from diva.core.operations import Operation, OperationStatus
 from diva.core.sessions import Session
@@ -26,10 +26,24 @@ class OperationSummary:
     operation_id: OperationId
     capability_id: str
     status: OperationStatus
+    cost_microunits: int = 0
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.cost_microunits, int)
+            or isinstance(self.cost_microunits, bool)
+            or self.cost_microunits < 0
+        ):
+            raise ValidationError("operation cost must be a non-negative integer")
 
     @classmethod
-    def from_operation(cls, operation: Operation) -> OperationSummary:
-        return cls(operation.id, operation.capability_id, operation.status)
+    def from_operation(
+        cls,
+        operation: Operation,
+        *,
+        cost_microunits: int = 0,
+    ) -> OperationSummary:
+        return cls(operation.id, operation.capability_id, operation.status, cost_microunits)
 
 
 class CancelOutcome(StrEnum):
@@ -115,9 +129,17 @@ class TelegramShellService(TelegramShell):
     def _status_sync(self, user_id: UserId) -> OperationSummary | None:
         with self._unit_of_work_factory() as unit_of_work:
             operations = unit_of_work.operations.list_for_owner(user_id, limit=1)
+            usage = (
+                ()
+                if not operations
+                else unit_of_work.operation_usage.list_for_operation(operations[0].id)
+            )
         if not operations:
             return None
-        return OperationSummary.from_operation(operations[0])
+        return OperationSummary.from_operation(
+            operations[0],
+            cost_microunits=sum(item.cost_microunits for item in usage),
+        )
 
     def _cancel_sync(
         self,

@@ -25,6 +25,12 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0004-streamed-artifact-platform.md`](docs/adr/0004-streamed-artifact-platform.md).
 - [`docs/adr/0005-managed-media-toolchain.md`](docs/adr/0005-managed-media-toolchain.md).
 - [`docs/adr/0006-sqlite-durable-execution.md`](docs/adr/0006-sqlite-durable-execution.md).
+- [`docs/adr/0007-transcription-provider-and-exports.md`](docs/adr/0007-transcription-provider-and-exports.md).
+- [`docs/adr/0008-grounded-knowledge-and-responses-api.md`](docs/adr/0008-grounded-knowledge-and-responses-api.md).
+- [`docs/adr/0009-bounded-pillow-image-module.md`](docs/adr/0009-bounded-pillow-image-module.md).
+- [`docs/adr/0010-bounded-local-document-toolchain.md`](docs/adr/0010-bounded-local-document-toolchain.md).
+- [`docs/adr/0011-integer-credit-ledger-and-telegram-stars.md`](docs/adr/0011-integer-credit-ledger-and-telegram-stars.md).
+- [`docs/adr/0012-versioned-advanced-ai-routing.md`](docs/adr/0012-versioned-advanced-ai-routing.md).
 
 ## Границы проекта
 
@@ -73,6 +79,51 @@ Phase 6 использует встроенную durable-очередь SQLite 
 exponential backoff, per-user/per-resource admission и delivery ledger. Redis сознательно отложен
 до измеренной необходимости в нескольких process/host или недостаточной claim throughput.
 
+Phase 7 добавляет subtitle-first транскрибацию, нормализованные сегменты и экспорты TXT, DOCX,
+PDF, SRT и VTT. Возможность выключена по умолчанию. Для включения задаются
+`DIVA_TRANSCRIPTION_ENABLED=true` и `OPENAI_API_KEY`; ключ хранится только в `.env`. Длинное медиа
+подготавливается FFmpeg ограниченными chunks, задача выполняется durable worker `external_ai`, а
+повторный экспорт использует сохранённый transcript. Выбор провайдера и срок миграции описаны в
+ADR-0007.
+
+Phase 8 добавляет четыре стиля summary, главы с вычисленными по сегментам time ranges и
+grounded Q&A. Команды `/summary <transcript_id> [short|detailed|study|meeting]`,
+`/chapters <transcript_id>` и `/ask <transcript_id> <вопрос>` ставят задачи в durable-очередь и
+возвращают текстовый artifact со ссылками на сегменты и таймкоды. Возможность выключена по
+умолчанию; для неё нужны `DIVA_KNOWLEDGE_ENABLED=true` и `OPENAI_API_KEY`. Контекст, число вызовов
+и стоимость ограничены, данные transcript передаются модели как недоверенный JSON, а Q&A получает
+только найденные сегменты. Решение и обязательная evaluation suite описаны в ADR-0008.
+
+Phase 9 добавляет независимый модуль Images и команду `/image`. После загрузки изображения доступны
+анализ, resize до 1280 px, сжатие, WebP, квадратная обрезка, поворот и очистка метаданных. Pillow
+работает за application port; decoded pixels, dimensions и output bytes ограничены. EXIF orientation
+нормализуется, alpha сохраняется в PNG/WebP и компонуется на белом при JPEG, а animated images в
+базовом модуле доступны только для inspect. Подробности — ADR-0009.
+
+Phase 10 добавляет `/document` и durable-операции PDF: split, extract, remove, reverse reorder,
+страницы в PNG и визуальную подпись. DOCX/TXT преобразуются в PDF; изображения — кнопкой `В PDF`.
+Для нескольких файлов доступны `/pdfmerge <artifact_id> <artifact_id> ...` и
+`/imagespdf <artifact_id> ...`. pypdf, Poppler, LibreOffice, ReportLab и Pillow скрыты за
+`DocumentProcessor`; page/input/output limits и проверки corrupt/encrypted/empty input обязательны.
+Архитектура и visual QA описаны в ADR-0010.
+
+Phase 11 добавляет планы, entitlements, периодические quota counters и целочисленный credit ledger.
+Покупка кредитов через Telegram Stars (`XTR`) доступна командами `/plans` и `/buy <offer>` только
+при `DIVA_BILLING_ENABLED=true`; до утверждения коммерческих цен флаг выключен. Payment events
+append-only и идемпотентны, credits резервируются на operation и атомарно commit/release вместе с
+terminal transition. План задаёт приоритет durable-очереди, но не обходит resource/per-user limits.
+Support diagnostics показывает только статусы и счётчики без содержимого пользовательских файлов.
+Подробности — ADR-0011.
+
+Phase 12 добавляет команды `/ocr`, `/docunderstand`, `/doccompare`, `/docextract`, `/aiupscale`,
+`/aibackground`, `/aistyle` и `/aigenerate`. OCR использует bounded local pypdf/python-docx,
+Poppler и Tesseract; document/image AI проходит versioned provider router с fallback только при
+временной недоступности. Все группы выключены по умолчанию (`DIVA_OCR_ENABLED`,
+`DIVA_ADVANCED_DOCUMENT_AI_ENABLED`, `DIVA_ADVANCED_IMAGE_AI_ENABLED`), а внешние группы требуют
+`OPENAI_API_KEY` и Pro entitlement. Фактические integer usage/cost rows сохраняются по operation и
+видны через `/status`. Evaluation budgets и thresholds описаны в
+[`docs/product/advanced-ai-evaluation.md`](docs/product/advanced-ai-evaluation.md) и ADR-0012.
+
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 
 ## Raspberry Pi deployment
@@ -82,3 +133,8 @@ Production process запускается отдельным systemd unit
 `/srv/apps/diva-ai/releases/<git-commit>`, активная версия выбирается symlink `current`, runtime
 данные остаются в `/srv/apps/diva-ai/var`, а секреты — в недоступном для Git
 `/srv/apps/diva-ai/shared/.env` с mode `0600`.
+
+Health, verified backup/restore, capacity thresholds, OpenTelemetry, SLO и rollback описаны в
+[`docs/operations/scale-and-operations.md`](docs/operations/scale-and-operations.md). Безопасный
+release выполняется [`deploy/release.sh`](deploy/release.sh); ежедневная проверка восстановления —
+`diva-ai-backup.timer`.

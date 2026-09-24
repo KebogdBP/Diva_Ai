@@ -48,6 +48,7 @@ def job(
     *,
     resource: ResourceClass = ResourceClass.CPU_MEDIA,
     available_at: datetime = NOW,
+    priority: int = 0,
 ) -> Job:
     return Job.create(
         job_id=JobId(UUID(f"10000000-0000-4000-8000-{suffix:012d}")),
@@ -58,6 +59,7 @@ def job(
         payload={"handler": "media"},
         now=NOW,
         available_at=available_at,
+        priority=priority,
     )
 
 
@@ -124,6 +126,24 @@ def test_claim_enforces_due_time_user_and_resource_limits(tmp_path: Path) -> Non
     second_lease = claim(factory, "worker-2")
     assert second_lease is not None and second_lease.job.id == third.id
     assert claim(factory, "worker-3") is None
+
+
+def test_claim_prefers_higher_priority_without_bypassing_availability(tmp_path: Path) -> None:
+    factory = setup_database(tmp_path)
+    ordinary = add_job(factory, 1, owner=41, priority=0)
+    premium = add_job(factory, 2, owner=42, priority=50)
+    add_job(
+        factory,
+        3,
+        owner=43,
+        priority=100,
+        available_at=NOW + timedelta(seconds=1),
+    )
+
+    first = claim(factory, "worker-1")
+    assert first is not None and first.job.id == premium.id
+    second = claim(factory, "worker-2")
+    assert second is not None and second.job.id == ordinary.id
 
 
 def test_claim_is_atomic_across_competing_connections(tmp_path: Path) -> None:

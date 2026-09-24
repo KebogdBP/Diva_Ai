@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -69,6 +71,20 @@ class Service:
         self.cancelled.append(job_id)
 
 
+class Telemetry:
+    def __init__(self) -> None:
+        self.job_ids: list[JobId] = []
+        self.outcomes: list[str] = []
+
+    @contextmanager
+    def execution(self, job: Job) -> Iterator[Telemetry]:
+        self.job_ids.append(job.id)
+        yield self
+
+    def finish(self, outcome: str) -> None:
+        self.outcomes.append(outcome)
+
+
 def policy() -> ClaimPolicy:
     return ClaimPolicy(timedelta(seconds=30), 1, {ResourceClass.CPU_MEDIA: 1})
 
@@ -100,12 +116,15 @@ def test_run_once_completes_successful_job() -> None:
     async def handler(job: Job) -> None:
         calls.append(job.id)
 
-    selected = worker(service, {"work": handler})
+    telemetry = Telemetry()
+    selected = worker(service, {"work": handler}, telemetry=telemetry)
     assert asyncio.run(selected.run_once())
     assert calls == [current.job.id]
     assert service.succeeded == [current]
     assert service.failed == []
     assert selected.active_count == 0
+    assert telemetry.job_ids == [current.job.id]
+    assert telemetry.outcomes == ["succeeded"]
 
 
 @pytest.mark.parametrize("payload", [{}, {"handler": "missing"}])
@@ -124,8 +143,10 @@ def test_handler_failure_is_recorded() -> None:
     async def handler(job: Job) -> None:
         raise RuntimeError("failed")
 
-    asyncio.run(worker(service, {"work": handler}).run_once())
+    telemetry = Telemetry()
+    asyncio.run(worker(service, {"work": handler}, telemetry=telemetry).run_once())
     assert isinstance(service.failed[0][1], RuntimeError)
+    assert telemetry.outcomes == ["failed"]
 
 
 def test_worker_heartbeats_while_handler_runs() -> None:

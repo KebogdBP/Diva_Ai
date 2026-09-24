@@ -10,6 +10,8 @@ Group=kebogd
 WorkingDirectory=/srv/apps/diva-ai/current
 EnvironmentFile=/srv/apps/diva-ai/shared/.env
 Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/srv/apps/diva-ai/current/.venv/bin/diva --check-config --require-telegram
+ExecStartPre=/srv/apps/diva-ai/current/.venv/bin/diva --health-check
 ExecStart=/srv/apps/diva-ai/current/.venv/bin/diva --run-telegram
 Restart=on-failure
 RestartSec=5s

@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 6 Durable execution and recovery — DONE**
-Состояние продукта: **Durable Video/Audio MVP готов; ожидает CI и production deployment Phase 6**
+Текущая фаза: **Phase 13 Scale and operations — IN PROGRESS**
+Состояние продукта: **Phase 12 реализована локально; live AI evaluation Phase 7/8/12 ожидает API key**
 
 ## 1. Правила этого документа
 
@@ -31,13 +31,13 @@
 | 4. File intake/delivery | DONE | 10/10 | — |
 | 5. Video/Audio MVP | DONE | 12/12 | — |
 | 6. Durable execution | DONE | 8/8 | — |
-| 7. Transcription/exports | NOT STARTED | 0/10 | Media MVP + provider evaluation |
-| 8. Summary/Q&A | NOT STARTED | 0/9 | Stable transcripts |
-| 9. Images | NOT STARTED | 0/7 | Stable platform |
-| 10. Documents | NOT STARTED | 0/8 | Images contracts + platform |
-| 11. Billing | NOT STARTED | 0/8 | Measured usage/cost |
-| 12. Advanced AI | NOT STARTED | 0/6 | Billing + evaluations |
-| 13. Scale/operations | NOT STARTED | 0/8 | Measured bottleneck |
+| 7. Transcription/exports | IN PROGRESS | 9/10 | Live provider evaluation требует API key |
+| 8. Summary/Q&A | IN PROGRESS | 8/9 | Live model evaluation требует API key |
+| 9. Images | DONE | 7/7 | — |
+| 10. Documents | DONE | 8/8 | — |
+| 11. Billing | DONE | 8/8 | — |
+| 12. Advanced AI | IN PROGRESS | 5/6 | Live semantic provider evaluation требует API key |
+| 13. Scale/operations | IN PROGRESS | 7/8 | Target Raspberry Pi capacity/deploy gate |
 
 ## 3. Phase 0 checklist
 
@@ -142,25 +142,137 @@ Evidence завершения Phase 5: 600 тестов, 96.98% общей line/
 
 Evidence завершения Phase 6: 708 тестов, 96.93% общей line/branch coverage и 100% `diva.core`/`diva.application`; unit, SQLite integration и real-FFmpeg E2E проверяют duplicate claim, lost heartbeat, retryable/non-retryable failure, queued/running cancellation, crash до/после delivery side effect, восстановление `DELIVERING`, повторную доставку без повторной обработки и restart state matrix. Evidence: `migrations/versions/0003_durable_execution.sql`, `src/diva/{core/jobs.py,core/delivery.py,application/durable_jobs.py,application/durable_worker.py,application/durable_media.py,application/delivery_ledger.py}`, `tests/{unit,integration,e2e}`, ADR-0006.
 
-## 10. Ближайший milestone
+Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565c662f482fab73d23f3ddb54da94c78ea` развёрнут на Raspberry Pi. `diva-ai.service` active, enabled, `NRestarts=0`, schema migration 3 применена, `@idivaibot` отвечает через `getMe`, старый `media-downloader-bot.service` остаётся active. Atomic claim benchmark на Raspberry Pi, 100 jobs: p50 4.756 ms, p95 5.379 ms, max 6.291 ms.
 
-**Milestone M7 — Transcription and exports**
+## 10. Phase 7 checklist
+
+- [x] Добавлены provider-neutral `Transcript`, `TranscriptSegment`, language, speaker, confidence и timecodes.
+- [x] Созданы `SubtitleSource`, `AudioPreparer` и `TranscriptionProvider` contracts.
+- [x] Реализована детерминированная нормализация chunks, границ и дублей.
+- [x] Добавлены SQLite migration/repository для transcripts и segments с restart tests.
+- [x] Реализован subtitle-first fallback к provider и ownership/input validation.
+- [x] Реализован cache по checksum и параметрам; повтор не вызывает provider.
+- [x] Реализованы TXT, DOCX, PDF, SRT и VTT exporters; DOCX/PDF прошли render + visual QA.
+- [x] Реализованы production FFmpeg SubtitleSource, bounded AudioPreparer и OpenAI adapter.
+- [x] Подключён durable Telegram flow транскрибации и всех пяти экспортов.
+- [ ] Провести provider evaluation на фиксированном русском/английском/mixed evaluation set.
+
+## 11. Phase 8 checklist
+
+- [x] Добавлены provider-neutral structured model contracts, provenance и usage/cost accounting.
+- [x] Реализованы summary templates: short, detailed, study и meeting.
+- [x] Реализована bounded hierarchical summarization длинных transcript.
+- [x] Главы получают time ranges только из подтверждающих transcript segments.
+- [x] Создан deterministic retrieval index; Q&A получает только bounded subset сегментов.
+- [x] Grounded answers требуют segment references и явно отказываются при отсутствии данных.
+- [x] Transcript изолирован как недоверенный JSON; prompt injection и schema violations покрыты тестами.
+- [x] Добавлен versioned RU/EN/mixed evaluation dataset с retrieval precision/recall regression gate.
+- [ ] Выполнить live regression evaluation configured model по summary, groundedness, refusal, latency и cost.
+
+Evidence реализации Phase 8: `src/diva/intelligence/{language,retrieval,knowledge,durable_knowledge}.py`,
+OpenAI Responses adapter, durable Telegram commands, `tests/fixtures/knowledge/evaluation-v1.json`,
+ADR-0008. Локальный фиксированный retrieval dataset проходит с precision=1.0 и recall=1.0; live
+model evaluation не запускается без внешнего секрета. Полный локальный gate: 887 тестов, 95.63%
+общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+## 12. Phase 9 checklist
+
+- [x] Добавлены image domain values и независимый `ImageProcessor` port.
+- [x] Реализованы inspect, resize, compress, convert, crop, rotate и strip metadata.
+- [x] Pixel, dimension и output-byte limits защищают декомпрессию, память и результат.
+- [x] EXIF orientation нормализуется; прозрачность PNG/WebP и JPEG compositing определены тестами.
+- [x] Animation имеет явную inspect-only политику; ICC и metadata имеют определённое поведение.
+- [x] Image actions подключены к Telegram и durable `documents_cpu` worker.
+- [x] Golden RGBA fixture, real-Pillow tests и property tests проходят; Images не зависит от Documents.
+
+Evidence завершения Phase 9: Pillow 12.3.0 adapter, `src/diva/core/images.py`,
+`src/diva/application/ports/images.py`, `src/diva/modules/images`, `src/diva/infrastructure/images`,
+ADR-0009. Полный gate: 913 тестов, 95.21% общей line/branch
+coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+## 13. Phase 10 checklist
+
+- [x] Добавлены document domain values и независимый `DocumentProcessor` port.
+- [x] Реализованы PDF merge, split, extract, remove и reorder с one-based page semantics.
+- [x] Реализованы PDF → PNG ZIP и images → PDF без импорта Documents → Images.
+- [x] Реализованы DOCX/TXT → PDF через bounded LibreOffice и ReportLab.
+- [x] Реализована визуальная подпись PDF с сохранением структуры страниц.
+- [x] Добавлены input/page/output limits и corrupt/encrypted/empty/large negative tests.
+- [x] Операции подключены к Telegram и durable `documents_cpu`, включая multi-file commands.
+- [x] Structural tests, real bundled LibreOffice conversion и render/visual QA проходят.
+
+Evidence завершения Phase 10: `src/diva/core/documents.py`,
+`src/diva/application/ports/documents.py`, `src/diva/modules/documents`,
+`src/diva/infrastructure/documents`, ADR-0010. Контрольный DOCX → PDF через bundled
+LibreOffice: 1 страница, 28,570 bytes; повторный PNG-render визуально проверен без clipping/overlap.
+Полный gate Phase 10: 948 тестов, 95.12% общей line/branch coverage, Ruff, strict mypy и сборка
+sdist/wheel.
+
+## 14. Phase 11 checklist
+
+- [x] Добавлены immutable plans, entitlements и server-owned credit offers.
+- [x] Добавлены integer-only balances и reserve/commit/release state machine без `float`.
+- [x] Миграция 0005 хранит accounts, reservations, append-only payments и quota counters.
+- [x] Telegram Stars boundary проверяет user-bound payload, `XTR` и точную сумму offer.
+- [x] Payment callbacks идемпотентны при повторной доставке и рестарте процесса.
+- [x] Terminal durable-job transition атомарно commit/release существующий резерв.
+- [x] Queue claim учитывает plan priority, сохраняя per-user/resource admission limits.
+- [x] Reconciliation и support diagnostics без пользовательского содержимого покрыты тестами.
+
+Evidence завершения Phase 11: `src/diva/core/billing.py`,
+`src/diva/application/billing.py`, `src/diva/infrastructure/payments`, migration 0005 и ADR-0011.
+Полный gate Phase 11: 974 теста, 94.03% общей line/branch coverage, Ruff, strict mypy и сборка
+sdist/wheel. Production invoice UI выключен до утверждения владельцем реальных offers/prices.
+
+## 15. Phase 12 checklist
+
+- [x] Добавлен bounded local OCR для PDF/DOCX/TXT/images с page/char/subprocess limits.
+- [x] Реализованы structured document understand, compare и closed-schema extract.
+- [x] Реализованы provider-neutral image upscale/background/style/generation contracts и adapter.
+- [x] Versioned routes поддерживают feature flags и fallback только для transient failure.
+- [x] Migration 0006 сохраняет actual operation usage/cost; `/status` показывает microunits.
+- [ ] Выполнить live semantic evaluation всех внешних capabilities. Блокировка: локально и на сервере
+  отсутствует `OPENAI_API_KEY`; mocked score не считается доказательством качества.
+
+Evidence локальной реализации Phase 12: `src/diva/intelligence/document_ai.py`, `image_ai.py`,
+`routing.py`, `durable_advanced.py`, local/OpenAI adapters, evaluation dataset v1 и ADR-0012.
+Локальные contract/deterministic gates проходят; Tesseract 5.5.2 и Poppler 4.06 обнаружены. Полный
+gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+## 16. Phase 13 checklist
+
+- [x] Определены измеримые 50 ms p95 thresholds для SQLite enqueue/claim/settle.
+- [x] Локальный 1,000-job soak прошёл: enqueue p95 6.677 ms, claim 15.479 ms, settle 7.481 ms.
+- [x] PostgreSQL, Redis и object storage отложены по измеренным критериям ADR-0013.
+- [x] Сохранены отдельные worker pools: media, documents, network x2 и external AI.
+- [x] Добавлены OpenTelemetry OTLP traces/metrics без пользовательского содержимого.
+- [x] Добавлены dashboard, SLO alerts и сценарные цели queue wait/failure/health.
+- [x] Добавлены ежедневный verified backup/restore drill, health, Telegram smoke и rollback.
+- [ ] Выполнить 1,000-job soak и release/backup smoke на целевом Raspberry Pi.
+
+Локальный gate Phase 13: 1,061 тест, 91.30% общей line/branch coverage, Ruff, strict mypy и сборка
+sdist/wheel. Evidence: `src/diva/infrastructure/{capacity,health,observability}.py`,
+`src/diva/infrastructure/database/backup.py`, `deploy/`, operations runbook и ADR-0013.
+
+## 17. Ближайший milestone
+
+**Milestone M13 — Scale and operations**
 
 Результат:
 
-- SubtitleSource и TranscriptionProvider contracts;
-- нормализованные transcript segments и timecodes;
-- TXT/DOCX/PDF/SRT/VTT exports;
-- provider evaluation, cache и измеримый usage/cost.
+- измеренные thresholds для SQLite/local storage;
+- traces/metrics, dashboards и alerts;
+- проверяемые backup/restore и capacity plan;
+- health checks, canary, rollback, load и soak tests.
 
 Следующие действия:
 
-1. Зафиксировать transcript/segment/export domain contracts.
-2. Реализовать готовые subtitles как первый источник и подготовку аудиодорожки как fallback.
-3. Провести provider evaluation на фиксированном наборе русского, английского и смешанного аудио.
-4. Добавить exports и доказать, что повторный экспорт не запускает транскрибацию.
+1. Отправить Phase 13 в PR и дождаться обязательных CI/CodeQL checks.
+2. Провести 1,000-job soak на Raspberry Pi.
+3. Развернуть проверенный release через backup/canary/rollback script и выполнить smoke.
+4. При появлении `OPENAI_API_KEY` завершить live evaluations Phase 7/8/12.
 
-## 11. Активные решения
+## 18. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -174,9 +286,15 @@ Evidence завершения Phase 6: 708 тестов, 96.93% общей line/
 | Media execution | managed subprocess + FFmpeg/FFprobe/yt-dlp adapters | `docs/adr/0005-managed-media-toolchain.md` |
 | Production Python | Python 3.13 | `.python-version`, целевой Raspberry Pi 3.13.5 |
 | Durable queue technology | SQLite leases; Redis отложен до bottleneck/multi-host | `docs/adr/0006-sqlite-durable-execution.md` |
-| Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
+| Транскрибация | OpenAI `whisper-1` как временный timestamp-capable adapter | `docs/adr/0007-transcription-provider-and-exports.md` |
+| Transcript knowledge | bounded retrieval + OpenAI Responses structured output | `docs/adr/0008-grounded-knowledge-and-responses-api.md` |
+| Images | bounded Pillow adapter за независимым port | `docs/adr/0009-bounded-pillow-image-module.md` |
+| Documents | bounded pypdf/Poppler/LibreOffice toolchain за port | `docs/adr/0010-bounded-local-document-toolchain.md` |
+| Billing | integer ledger + idempotent Telegram Stars boundary | `docs/adr/0011-integer-credit-ledger-and-telegram-stars.md` |
+| Advanced AI | versioned routes + local OCR + per-operation usage | `docs/adr/0012-versioned-advanced-ai-routing.md` |
+| Scale/operations | measured single-host thresholds; distributed services deferred | `docs/adr/0013-measured-single-host-operations.md` |
 
-## 12. Риски текущей фазы
+## 19. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -192,8 +310,14 @@ Evidence завершения Phase 6: 708 тестов, 96.93% общей line/
 | yt-dlp после initial DNS следует на private redirect/rebinding | перед публичным запуском обязателен OS/container egress policy; initial guard не объявляется полной защитой |
 | Crash после Telegram send, но до фиксации external ID | delivery остаётся reserved и требует reconciliation; автоматический дубль запрещён |
 | SQLite writer становится bottleneck | короткие claim-транзакции, измерение latency; Redis только по порогу ADR-0006 |
+| Transcript содержит prompt injection | fragment JSON считается недоверенным; citations валидируются по переданному subset |
+| AI-ответ правдоподобен без основания | обязательные segment references либо явный not-found; regression dataset и live eval |
+| Image decompression bomb исчерпывает память | decoded pixel/dimension limits до load и output byte limit |
+| PDF/office parser зависает или раздувает output | page/input/output limits и managed subprocess timeout |
+| Повторный или изменённый payment callback начисляет credits дважды | unique provider IDs, exact offer validation и atomic replay test |
+| Fallback скрывает ошибку запроса или удваивает стоимость | fallback только для transient failures; idempotent operation usage keys |
 
-## 13. Журнал обновлений
+## 20. Журнал обновлений
 
 ### 2026-09-23
 
@@ -235,3 +359,15 @@ Evidence завершения Phase 6: 708 тестов, 96.93% общей line/
 - Restart/crash matrix покрыта unit/integration/E2E; application и core сохраняют 100% line/branch coverage.
 - Принят ADR-0006: Redis не добавляется на single-host Raspberry Pi до измеренного bottleneck или перехода к нескольким host.
 - Интеграционный retry-тест подтвердил: временный сбой delivery сохраняет operation в `DELIVERING`, повтор использует готовый Artifact и не запускает media processing второй раз; неопределённая отправка требует reconciliation и не ретраится автоматически.
+- Phase 6 PR #11 прошёл CI/CodeQL и развёрнут на Raspberry Pi; claim p95 на 100 jobs составил 5.379 ms.
+- Начат Phase 7: transcript domain, provider contracts, normalization, SQLite cache/repository и пять экспортных форматов реализованы и покрыты тестами.
+- DOCX/PDF exporters прошли обязательный render/visual QA; исправлен скрытый border стандартного Word Title style.
+- Завершена локальная реализация Phase 7: subtitle-first provider, persistent transcripts и durable exports TXT/DOCX/PDF/SRT/VTT; live evaluation ожидает API key.
+- Начата Phase 8: четыре summary style, hierarchical merge, chapters, bounded retrieval, grounded Q&A и durable Telegram commands.
+- Принят ADR-0008; добавлен versioned RU/EN/mixed retrieval dataset с precision=1.0/recall=1.0 и prompt-injection case.
+- Phase 9 завершена: отдельный bounded Pillow image module, семь durable actions, golden/property tests и явные orientation/alpha/animation/ICC policies.
+- Phase 10 завершена: bounded PDF/office toolchain, multi-file durable commands, structural tests и повторный DOCX render/visual QA.
+- Phase 11 завершена: integer credit ledger, quotas/plans, Telegram Stars boundary, priority queue, atomic settlement и restart reconciliation.
+- Phase 12 реализована локально: OCR, document/image AI, versioned routing и operation usage; live semantic evaluation ожидает API key.
+- Phase 13 реализована локально: OpenTelemetry, SLO artifacts, health, verified daily backup,
+  rollback deployment и capacity suite; целевой Raspberry Pi gate ожидает PR/CI.

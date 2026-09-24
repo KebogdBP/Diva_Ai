@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import pytest
+
+from diva.core.errors import ValidationError
+from diva.core.identifiers import ArtifactId, ChatId, OperationId, UserId
+from diva.intelligence.durable import TranscriptionActionResult
+from diva.intelligence.exports import TranscriptExportFormat
+from diva.interfaces.telegram import transcription_router
+from diva.interfaces.telegram.callback_codec import (
+    TranscriptionCallback,
+    encode_transcription_callback,
+)
+from diva.interfaces.telegram.presenters import RussianPresenter
+from diva.interfaces.telegram.transcription_router import (
+    build_transcription_router,
+    handle_transcription_callback,
+)
+
+
+class Gateway:
+    def __init__(self, *, duplicate: bool = False) -> None:
+        self.duplicate = duplicate
+        self.calls = []
+
+    async def execute(self, artifact_id, output, **kwargs):
+        self.calls.append((artifact_id, output, kwargs))
+        return TranscriptionActionResult(
+            OperationId(UUID("30000000-0000-4000-8000-000000000001")),
+            self.duplicate,
+            True,
+        )
+
+
+def test_transcription_callback_enqueues_selected_export(monkeypatch) -> None:
+    monkeypatch.setattr(transcription_router, "Message", SimpleNamespace)
+    gateway = Gateway()
+    artifact_id = ArtifactId(UUID("20000000-0000-4000-8000-000000000001"))
+    message = SimpleNamespace(answer=AsyncMock())
+    callback = SimpleNamespace(
+        id="callback-1",
+        data=encode_transcription_callback(
+            TranscriptionCallback(TranscriptExportFormat.PDF, artifact_id)
+        ),
+        answer=AsyncMock(),
+        message=message,
+    )
+    asyncio.run(
+        handle_transcription_callback(
+            callback,
+            gateway,
+            UserId(42),
+            ChatId(100),  # type: ignore[arg-type]
+        )
+    )
+    callback.answer.assert_awaited_once()
+    assert gateway.calls[0][0:2] == (artifact_id, TranscriptExportFormat.PDF)
+    assert gateway.calls[0][2]["idempotency_key"].endswith(":transcript:pdf")
+    message.answer.assert_awaited_once()
+
+
+def test_transcription_callback_requires_data_and_router_is_guarded() -> None:
+    with pytest.raises(ValidationError):
+        asyncio.run(
+            handle_transcription_callback(  # type: ignore[arg-type]
+                SimpleNamespace(data=None), Gateway(), UserId(1), ChatId(1)
+            )
+        )
+    router = build_transcription_router(Gateway(), RussianPresenter())
+    assert router.name == "transcription"
+    assert len(router.callback_query.handlers) == 1

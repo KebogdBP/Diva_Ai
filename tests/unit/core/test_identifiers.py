@@ -9,7 +9,15 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ArtifactId, ChatId, JobId, OperationId, UserId
+from diva.core.identifiers import (
+    ArtifactId,
+    ChatId,
+    JobId,
+    OperationId,
+    SegmentId,
+    TranscriptId,
+    UserId,
+)
 
 
 @given(st.uuids(version=4))
@@ -24,6 +32,8 @@ def test_identifier_generation_uses_injected_factory() -> None:
 
     assert ArtifactId.new(lambda: value) == ArtifactId(value)
     assert JobId.new(lambda: value) == JobId(value)
+    assert TranscriptId.new(lambda: value) == TranscriptId(value)
+    assert SegmentId.new(lambda: value) == SegmentId(value)
 
 
 @pytest.mark.parametrize("value", [UUID(int=0), UUID("12345678-1234-1234-1234-123456789abc")])
