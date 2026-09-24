@@ -35,6 +35,34 @@ def link_actions_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def video_quality_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📱 480p", callback_data="l:v:480"),
+                InlineKeyboardButton(text="📺 720p", callback_data="l:v:720"),
+                InlineKeyboardButton(text="🖥 1080p", callback_data="l:v:1080"),
+            ],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:b")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
+        ]
+    )
+
+
+def audio_quality_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎵 MP3 128", callback_data="l:a:128"),
+                InlineKeyboardButton(text="🎵 MP3 192", callback_data="l:a:192"),
+            ],
+            [InlineKeyboardButton(text="💿 MP3 320", callback_data="l:a:320")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:b")],
+            [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
+        ]
+    )
+
+
 def extract_first_url(text: str | None) -> str | None:
     match = _URL.search(text or "")
     if match is None:
@@ -65,7 +93,19 @@ async def handle_link_callback(
     user_id: UserId,
     chat_id: ChatId,
 ) -> None:
-    if callback.data not in {"l:v", "l:a", "l:c"}:
+    allowed = {
+        "l:v",
+        "l:a",
+        "l:v:480",
+        "l:v:720",
+        "l:v:1080",
+        "l:a:128",
+        "l:a:192",
+        "l:a:320",
+        "l:b",
+        "l:c",
+    }
+    if callback.data not in allowed:
         raise ValidationError("unknown link action")
     if not isinstance(callback.message, Message):
         raise ValidationError("link action message is unavailable")
@@ -73,11 +113,34 @@ async def handle_link_callback(
         await callback.answer("Отменено")
         await callback.message.edit_text("❌ Действие отменено.")
         return
+    if callback.data == "l:v":
+        await callback.answer()
+        await callback.message.edit_text(
+            "🎬 Выберите качество видео. Бот скачает не выше выбранного разрешения:",
+            reply_markup=video_quality_keyboard(),
+        )
+        return
+    if callback.data == "l:a":
+        await callback.answer()
+        await callback.message.edit_text(
+            "🎧 Выберите качество MP3:",
+            reply_markup=audio_quality_keyboard(),
+        )
+        return
+    if callback.data == "l:b":
+        await callback.answer()
+        await callback.message.edit_text(
+            "🔗 Ссылка получена. Что вы хотите получить?",
+            reply_markup=link_actions_keyboard(),
+        )
+        return
     original = callback.message.reply_to_message
     url = extract_first_url(None if original is None else (original.text or original.caption))
     if url is None or original is None:
         raise ValidationError("source link is unavailable")
-    module = "video" if callback.data == "l:v" else "audio"
+    _, module_code, raw_quality = callback.data.split(":")
+    module = "video" if module_code == "v" else "audio"
+    quality = int(raw_quality)
     await callback.answer("Начинаю загрузку")
     await callback.message.edit_reply_markup(reply_markup=None)
     await handle_media_download_url(
@@ -88,6 +151,8 @@ async def handle_link_callback(
         user_id,
         chat_id,
         source_message_id=original.message_id,
+        video_height=quality if module == "video" else None,
+        audio_bitrate_kbps=quality if module == "audio" else None,
     )
 
 

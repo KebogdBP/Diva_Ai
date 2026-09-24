@@ -42,6 +42,8 @@ def test_ffmpeg_job_rejects_invalid_contract(overrides: dict[str, object]) -> No
         {"max_items": 0},
         {"max_bytes": 0},
         {"timeout": timedelta(0)},
+        {"video_height": 360},
+        {"audio_bitrate_kbps": 192},
     ],
 )
 def test_download_job_rejects_invalid_contract(overrides: dict[str, object]) -> None:
@@ -55,6 +57,20 @@ def test_download_job_rejects_invalid_contract(overrides: dict[str, object]) -> 
     }
     with pytest.raises(ValidationError):
         DownloadJob(**(values | overrides))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bitrate", [64, 256, 321])
+def test_audio_download_job_rejects_unsupported_bitrate(bitrate: int) -> None:
+    with pytest.raises(ValidationError):
+        DownloadJob(
+            "https://example.com/audio",
+            MediaKind.AUDIO,
+            "audio.mp3",
+            1,
+            10,
+            timedelta(seconds=1),
+            audio_bitrate_kbps=bitrate,
+        )
 
 
 def test_process_request_accepts_typed_cwd() -> None:

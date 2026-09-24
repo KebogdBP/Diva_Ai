@@ -91,7 +91,7 @@ def setup_service(
     async def action_handler(artifact, progress):
         return source
 
-    async def download_handler(url, progress):
+    async def download_handler(url, video_height, audio_bitrate_kbps, progress):
         return source
 
     async def multi_handler(artifacts, progress):
@@ -227,6 +227,8 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
 
     assert result.queued
     assert workflow.calls[0][0] is source
+    lease_payload = lease.job.payload
+    assert lease_payload["video_height"] == "720"
 
 
 def test_multi_artifact_action_is_enqueued_and_handled(tmp_path: Path) -> None:

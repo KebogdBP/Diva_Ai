@@ -224,7 +224,14 @@ async def handle_media_download_url(
     chat_id: ChatId,
     *,
     source_message_id: int,
+    video_height: int | None = None,
+    audio_bitrate_kbps: int | None = None,
 ) -> None:
+    if module == "video" and video_height is None:
+        video_height = 720
+    if module == "audio" and audio_bitrate_kbps is None:
+        audio_bitrate_kbps = 192
+    quality = video_height if module == "video" else audio_bitrate_kbps
     progress_message = await message.answer("⏳ Начинаю загрузку…")
     progress = TelegramProgressReporter(progress_message.edit_text)
     result = await downloads.execute(
@@ -232,7 +239,9 @@ async def handle_media_download_url(
         url,
         owner_user_id=user_id,
         chat_id=chat_id.value,
-        idempotency_key=f"telegram:{chat_id}:{source_message_id}:{module}.download",
+        idempotency_key=(f"telegram:{chat_id}:{source_message_id}:{module}.download:{quality}"),
+        video_height=video_height,
+        audio_bitrate_kbps=audio_bitrate_kbps,
         progress=progress.report,
     )
     if result.queued:

@@ -13,6 +13,7 @@ from diva.application.media_actions import (
     MediaActionResult,
     MediaDownloadHandler,
     MultiMediaActionHandler,
+    normalized_download_quality,
     supported_media_actions,
 )
 from diva.application.media_workflow import MediaSourceFactory, MediaWorkflow
@@ -105,22 +106,32 @@ class DurableMediaService:
         owner_user_id: UserId,
         chat_id: int,
         idempotency_key: str,
+        video_height: int | None = None,
+        audio_bitrate_kbps: int | None = None,
     ) -> MediaActionResult:
         if module not in self._download_handlers:
             raise CapabilityDisabledError("media download is disabled")
+        video_height, audio_bitrate_kbps = normalized_download_quality(
+            module, video_height, audio_bitrate_kbps
+        )
+        payload = {
+            "handler": "media",
+            "kind": "download",
+            "module": module,
+            "url": url,
+            "owner_user_id": str(owner_user_id),
+            "chat_id": str(chat_id),
+        }
+        if video_height is not None:
+            payload["video_height"] = str(video_height)
+        if audio_bitrate_kbps is not None:
+            payload["audio_bitrate_kbps"] = str(audio_bitrate_kbps)
         return self._enqueue(
             f"{module}.download",
             owner_user_id,
             chat_id,
             idempotency_key,
-            {
-                "handler": "media",
-                "kind": "download",
-                "module": module,
-                "url": url,
-                "owner_user_id": str(owner_user_id),
-                "chat_id": str(chat_id),
-            },
+            payload,
         )
 
     async def enqueue_multi_action(
@@ -247,11 +258,16 @@ class DurableMediaService:
             module = job.payload["module"]
             url = job.payload["url"]
             handler = self._download_handlers[module]
-        except KeyError as error:
+            video_height = _optional_int(job.payload.get("video_height"))
+            audio_bitrate_kbps = _optional_int(job.payload.get("audio_bitrate_kbps"))
+            video_height, audio_bitrate_kbps = normalized_download_quality(
+                module, video_height, audio_bitrate_kbps
+            )
+        except (KeyError, ValueError) as error:
             raise ValidationError("durable media download payload is invalid") from error
 
         async def source(progress: ProgressCallback) -> ContentSource:
-            return await handler(url, progress)
+            return await handler(url, video_height, audio_bitrate_kbps, progress)
 
         return source
 
@@ -330,6 +346,8 @@ class QueuedMediaDownloads:
         owner_user_id: UserId,
         chat_id: int,
         idempotency_key: str,
+        video_height: int | None = None,
+        audio_bitrate_kbps: int | None = None,
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult:
         return await self._service.enqueue_download(
@@ -338,4 +356,10 @@ class QueuedMediaDownloads:
             owner_user_id=owner_user_id,
             chat_id=chat_id,
             idempotency_key=idempotency_key,
+            video_height=video_height,
+            audio_bitrate_kbps=audio_bitrate_kbps,
         )
+
+
+def _optional_int(value: str | None) -> int | None:
+    return None if value is None else int(value)

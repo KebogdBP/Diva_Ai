@@ -53,6 +53,7 @@ class VideoDownloadCommand:
     url: str
     max_bytes: int
     max_items: int = 1
+    height: int = 720
 
 
 class VideoService:
@@ -78,6 +79,8 @@ class VideoService:
     ) -> ContentSource:
         if not 1 <= command.max_items <= 10:
             raise LimitExceededError("video playlist size must be between 1 and 10")
+        if command.height not in {480, 720, 1080}:
+            raise ValidationError("video height must be 480, 720 or 1080")
         return self._downloader.download(
             DownloadJob(
                 command.url,
@@ -86,6 +89,7 @@ class VideoService:
                 command.max_items,
                 command.max_bytes,
                 timedelta(minutes=20),
+                video_height=command.height,
             ),
             progress=progress,
         )

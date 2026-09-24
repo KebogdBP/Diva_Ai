@@ -186,7 +186,8 @@ def test_media_download_command_runs_typed_download() -> None:
     )
 
     assert downloads.calls[0][0:2] == ("video", "https://example.com/watch?v=1")
-    assert downloads.calls[0][2]["idempotency_key"] == "telegram:100:77:video.download"
+    assert downloads.calls[0][2]["video_height"] == 720
+    assert downloads.calls[0][2]["idempotency_key"] == "telegram:100:77:video.download:720"
     message.answer.assert_awaited_once()
 
 

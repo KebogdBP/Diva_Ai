@@ -271,7 +271,7 @@ def build_telegram_application(
         max_pages=settings.document_max_pages,
         max_inputs=settings.document_max_inputs,
     )
-    downloader = YtDlpAdapter(process_runner)
+    downloader = YtDlpAdapter(process_runner, proxy_url=settings.media_proxy_url)
     video_service = VideoService(probe, processor, downloader)
     audio_service = AudioService(probe, processor, downloader)
     telegram_delivery = TelegramArtifactDelivery(
@@ -367,9 +367,20 @@ def build_telegram_application(
             }
         )
 
-        async def video_download(url: str, progress: ProgressCallback) -> ContentSource:
+        async def video_download(
+            url: str,
+            video_height: int | None,
+            audio_bitrate_kbps: int | None,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            if video_height is None or audio_bitrate_kbps is not None:
+                raise ValidationError("video download quality is invalid")
             return video_service.download(
-                VideoDownloadCommand(url, settings.http_download_max_bytes),
+                VideoDownloadCommand(
+                    url,
+                    settings.http_download_max_bytes,
+                    height=video_height,
+                ),
                 progress=progress,
             )
 
@@ -414,9 +425,20 @@ def build_telegram_application(
             }
         )
 
-        async def audio_download(url: str, progress: ProgressCallback) -> ContentSource:
+        async def audio_download(
+            url: str,
+            video_height: int | None,
+            audio_bitrate_kbps: int | None,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            if audio_bitrate_kbps is None or video_height is not None:
+                raise ValidationError("audio download quality is invalid")
             return audio_service.download(
-                AudioDownloadCommand(url, settings.http_download_max_bytes),
+                AudioDownloadCommand(
+                    url,
+                    settings.http_download_max_bytes,
+                    bitrate_kbps=audio_bitrate_kbps,
+                ),
                 progress=progress,
             )
 

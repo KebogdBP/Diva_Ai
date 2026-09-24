@@ -61,6 +61,7 @@ class AudioDownloadCommand:
     url: str
     max_bytes: int
     max_items: int = 1
+    bitrate_kbps: int = 192
 
 
 class AudioService:
@@ -86,6 +87,8 @@ class AudioService:
     ) -> ContentSource:
         if not 1 <= command.max_items <= 10:
             raise LimitExceededError("audio playlist size must be between 1 and 10")
+        if command.bitrate_kbps not in {128, 192, 320}:
+            raise ValidationError("audio bitrate must be 128, 192 or 320")
         return self._downloader.download(
             DownloadJob(
                 command.url,
@@ -94,6 +97,7 @@ class AudioService:
                 command.max_items,
                 command.max_bytes,
                 timedelta(minutes=20),
+                audio_bitrate_kbps=command.bitrate_kbps,
             ),
             progress=progress,
         )

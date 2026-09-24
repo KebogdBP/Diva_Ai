@@ -22,7 +22,9 @@ type MediaActionHandler = Callable[[Artifact, ProgressCallback], Awaitable[Conte
 type MultiMediaActionHandler = Callable[
     [tuple[Artifact, ...], ProgressCallback], Awaitable[ContentSource]
 ]
-type MediaDownloadHandler = Callable[[str, ProgressCallback], Awaitable[ContentSource]]
+type MediaDownloadHandler = Callable[
+    [str, int | None, int | None, ProgressCallback], Awaitable[ContentSource]
+]
 
 
 class MediaAction(StrEnum):
@@ -156,6 +158,8 @@ class MediaDownloadGateway(Protocol):
         owner_user_id: UserId,
         chat_id: int,
         idempotency_key: str,
+        video_height: int | None = None,
+        audio_bitrate_kbps: int | None = None,
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult: ...
 
@@ -254,6 +258,8 @@ class MediaDownloadService:
         owner_user_id: UserId,
         chat_id: int,
         idempotency_key: str,
+        video_height: int | None = None,
+        audio_bitrate_kbps: int | None = None,
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult:
         capability_id = f"{module}.download"
@@ -262,8 +268,12 @@ class MediaDownloadService:
         except KeyError as error:
             raise CapabilityDisabledError("media download is disabled") from error
 
+        video_height, audio_bitrate_kbps = normalized_download_quality(
+            module, video_height, audio_bitrate_kbps
+        )
+
         async def source_factory(progress: ProgressCallback) -> ContentSource:
-            return await handler(url, progress)
+            return await handler(url, video_height, audio_bitrate_kbps, progress)
 
         result = await self._workflow.execute(
             source_factory,
@@ -275,3 +285,24 @@ class MediaDownloadService:
             progress_callback=progress,
         )
         return MediaActionResult(result.operation_id, result.duplicate)
+
+
+def normalized_download_quality(
+    module: str,
+    video_height: int | None,
+    audio_bitrate_kbps: int | None,
+) -> tuple[int | None, int | None]:
+    if video_height is None and audio_bitrate_kbps is None:
+        if module == "video":
+            video_height = 720
+        elif module == "audio":
+            audio_bitrate_kbps = 192
+    if module == "video" and (
+        video_height not in {480, 720, 1080} or audio_bitrate_kbps is not None
+    ):
+        raise UnsupportedInputError("video download quality is invalid")
+    if module == "audio" and (
+        audio_bitrate_kbps not in {128, 192, 320} or video_height is not None
+    ):
+        raise UnsupportedInputError("audio download quality is invalid")
+    return video_height, audio_bitrate_kbps

@@ -46,6 +46,8 @@ class DownloadJob:
     max_items: int
     max_bytes: int
     timeout: timedelta
+    video_height: int | None = None
+    audio_bitrate_kbps: int | None = None
 
     def __post_init__(self) -> None:
         if not self.url.strip():
@@ -56,6 +58,16 @@ class DownloadJob:
             raise ValidationError("download limits must be positive")
         if self.timeout <= timedelta(0):
             raise ValidationError("download timeout must be positive")
+        if self.kind is MediaKind.VIDEO:
+            if self.audio_bitrate_kbps is not None:
+                raise ValidationError("video download must not define an audio bitrate")
+            if self.video_height not in {None, 480, 720, 1080}:
+                raise ValidationError("video height must be 480, 720 or 1080")
+        elif self.kind is MediaKind.AUDIO:
+            if self.video_height is not None:
+                raise ValidationError("audio download must not define a video height")
+            if self.audio_bitrate_kbps not in {None, 128, 192, 320}:
+                raise ValidationError("audio bitrate must be 128, 192 or 320")
 
 
 class MediaProbe(Protocol):

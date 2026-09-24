@@ -250,6 +250,36 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
     assert "--extract-audio" in audio_runner.calls[0].argv
 
 
+def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
+    async def consume(source) -> None:
+        async with source.open() as incoming:
+            _ = b"".join([part async for part in incoming.chunks])
+
+    video_runner = DownloadRunner((("mp4", b"video"),))
+    video = YtDlpAdapter(
+        video_runner,
+        resolver=Resolver(),
+        proxy_url="http://127.0.0.1:10811",
+        concurrent_fragments=6,
+    ).download(job(video_height=480))
+    asyncio.run(consume(video))
+    argv = video_runner.calls[0].argv
+    selector = argv[argv.index("--format") + 1]
+    assert "height<=480" in selector
+    assert argv[argv.index("--proxy") + 1] == "http://127.0.0.1:10811"
+    assert argv[argv.index("--retries") + 1] == "5"
+    assert argv[argv.index("--fragment-retries") + 1] == "5"
+    assert argv[argv.index("--concurrent-fragments") + 1] == "6"
+
+    audio_runner = DownloadRunner((("mp3", b"audio"),))
+    audio = YtDlpAdapter(audio_runner, resolver=Resolver()).download(
+        job(kind=MediaKind.AUDIO, audio_bitrate_kbps=320)
+    )
+    asyncio.run(consume(audio))
+    audio_argv = audio_runner.calls[0].argv
+    assert audio_argv[audio_argv.index("--audio-quality") + 1] == "320K"
+
+
 def test_ytdlp_normalizes_byte_progress() -> None:
     runner = DownloadRunner(
         (("mp4", b"video"),),
@@ -286,6 +316,8 @@ def test_ytdlp_enforces_playlist_and_output_limits() -> None:
         YtDlpAdapter(DownloadRunner(()), max_playlist_items=0)
     with pytest.raises(ValidationError):
         YtDlpAdapter(DownloadRunner(()), chunk_size=0)
+    with pytest.raises(ValidationError):
+        YtDlpAdapter(DownloadRunner(()), concurrent_fragments=0)
 
 
 @pytest.mark.parametrize(

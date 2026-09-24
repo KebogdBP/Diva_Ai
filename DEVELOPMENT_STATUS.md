@@ -385,3 +385,9 @@ backup timer active/enabled; немедленный restore drill заверши
   отображается в отдельный read-only host root, без HTTP URL с токеном.
 - Детали неожиданных исключений Telegram больше не попадают в production-журнал; старый проект
   DIVA и его сервисы не изменяются.
+- Диагностирована production-ошибка YouTube: прямой российский IP получал anti-bot challenge,
+  а тот же URL успешно анализируется через selective media proxy. В Diva_Ai добавлен отдельный
+  `MEDIA_PROXY_URL`, не меняющий маршрутизацию остального сервера.
+- Кнопочный URL-flow расширен выбором видео 480p/720p/1080p и MP3 128/192/320 kbps; параметры
+  качества сохраняются в durable job и применяются `yt-dlp` вместе с retries, fragment retries и
+  проверенными format fallback из старого DIVA. Старый проект остаётся read-only.

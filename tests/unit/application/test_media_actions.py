@@ -200,8 +200,8 @@ def test_media_download_runs_selected_handler_through_workflow() -> None:
     source = object()
     calls = []
 
-    async def handler(url, progress):
-        calls.append((url, progress))
+    async def handler(url, video_height, audio_bitrate_kbps, progress):
+        calls.append((url, video_height, audio_bitrate_kbps, progress))
         return source
 
     policy = IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"}))
@@ -218,6 +218,7 @@ def test_media_download_runs_selected_handler_through_workflow() -> None:
 
     assert not result.duplicate
     assert calls[0][0] == "https://example.com/video"
+    assert calls[0][1:3] == (720, None)
     assert workflow.calls[0][0] is source
     assert workflow.calls[0][1]["capability_id"] == "video.download"
 

@@ -108,7 +108,7 @@ def test_retry_resumes_delivery_without_reprocessing_media(tmp_path: Path) -> No
     jobs = DurableJobService(lambda: SQLiteUnitOfWork(factory), clock, ids)
     source = Source()
 
-    async def download(url, progress):
+    async def download(url, video_height, audio_bitrate_kbps, progress):
         return source
 
     media = DurableMediaService(

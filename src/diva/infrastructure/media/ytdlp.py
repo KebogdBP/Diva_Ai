@@ -38,14 +38,18 @@ class YtDlpAdapter:
         executable: str = "yt-dlp",
         max_playlist_items: int = 10,
         chunk_size: int = 64 * 1024,
+        proxy_url: str | None = None,
+        concurrent_fragments: int = 4,
     ) -> None:
-        if max_playlist_items <= 0 or chunk_size <= 0:
+        if max_playlist_items <= 0 or chunk_size <= 0 or concurrent_fragments <= 0:
             raise ValidationError("yt-dlp limits must be positive")
         self._runner = runner
         self._resolver = resolver or SystemAddressResolver()
         self._executable = executable
         self._max_playlist_items = max_playlist_items
         self._chunk_size = chunk_size
+        self._proxy_url = proxy_url
+        self._concurrent_fragments = concurrent_fragments
 
     def download(
         self,
@@ -62,6 +66,8 @@ class YtDlpAdapter:
             job,
             self._chunk_size,
             progress,
+            self._proxy_url,
+            self._concurrent_fragments,
         )
 
 
@@ -74,6 +80,8 @@ class _YtDlpContentSource:
         job: DownloadJob,
         chunk_size: int,
         progress: ProgressCallback | None,
+        proxy_url: str | None,
+        concurrent_fragments: int,
     ) -> None:
         self._runner = runner
         self._resolver = resolver
@@ -81,6 +89,8 @@ class _YtDlpContentSource:
         self._job = job
         self._chunk_size = chunk_size
         self._progress = progress
+        self._proxy_url = proxy_url
+        self._concurrent_fragments = concurrent_fragments
 
     def open(self) -> AbstractAsyncContextManager[IncomingContent]:
         return self._open()
@@ -102,6 +112,12 @@ class _YtDlpContentSource:
                 "download:%(progress.downloaded_bytes)s/%(progress.total_bytes_estimate)s",
                 "--playlist-end",
                 str(self._job.max_items),
+                "--retries",
+                "5",
+                "--fragment-retries",
+                "5",
+                "--concurrent-fragments",
+                str(self._concurrent_fragments),
                 "--max-filesize",
                 str(self._job.max_bytes),
                 "--output",
@@ -109,10 +125,28 @@ class _YtDlpContentSource:
             ]
             if self._job.max_items == 1:
                 argv.append("--no-playlist")
+            if self._proxy_url is not None:
+                argv.extend(("--proxy", self._proxy_url))
             if self._job.kind is MediaKind.AUDIO:
-                argv.extend(("--extract-audio", "--audio-format", "mp3"))
+                bitrate = self._job.audio_bitrate_kbps or 192
+                argv.extend(
+                    (
+                        "--extract-audio",
+                        "--audio-format",
+                        "mp3",
+                        "--audio-quality",
+                        f"{bitrate}K",
+                    )
+                )
             else:
-                argv.extend(("--format", "bv*+ba/b", "--merge-output-format", "mp4"))
+                argv.extend(
+                    (
+                        "--format",
+                        _video_format(self._job.video_height),
+                        "--merge-output-format",
+                        "mp4",
+                    )
+                )
             argv.append(self._job.url)
             result = await self._runner.run(
                 ProcessRequest(
@@ -174,6 +208,22 @@ async def _validate_public_url(url: str, resolver: AddressResolver) -> None:
     addresses = await resolver.resolve(parsed.hostname, port)
     if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
         raise ValidationError("download URL resolves to a non-public address")
+
+
+def _video_format(height: int | None) -> str:
+    if height is None:
+        return (
+            "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/"
+            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+            "bestvideo+bestaudio/best[ext=mp4]/best"
+        )
+    return (
+        f"bestvideo[ext=mp4][vcodec^=avc1][height<={height}]+bestaudio[ext=m4a]/"
+        f"bestvideo[ext=mp4][height<={height}]+bestaudio[ext=m4a]/"
+        f"bestvideo[height<={height}]+bestaudio/"
+        f"best[ext=mp4][height<={height}]/best[height<={height}]/"
+        "best[ext=mp4]/best"
+    )
 
 
 async def _file_chunks(path: Path, chunk_size: int) -> AsyncIterator[bytes]:

@@ -17,6 +17,7 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
     assert settings.telegram_local_files_root is None
+    assert settings.media_proxy_url is None
     assert settings.openai_api_key is None
     assert settings.openai_proxy_url is None
     assert settings.groq_proxy_url is None
@@ -64,6 +65,7 @@ def test_load_settings_normalizes_values() -> None:
             "TELEGRAM_BOT_TOKEN": " secret-value ",
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
             "TELEGRAM_LOCAL_FILES_ROOT": " /srv/telegram-files ",
+            "MEDIA_PROXY_URL": " http://127.0.0.1:10811/ ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "OPENAI_API_KEY": " openai-secret ",
             "OPENAI_PROXY_URL": " http://127.0.0.1:10811/ ",
@@ -110,6 +112,7 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
     assert settings.telegram_local_files_root is not None
     assert settings.telegram_local_files_root.as_posix() == "/srv/telegram-files"
+    assert settings.media_proxy_url == "http://127.0.0.1:10811"
     assert settings.telegram_request_timeout_seconds == 90
     assert settings.openai_api_key == "openai-secret"
     assert settings.openai_proxy_url == "http://127.0.0.1:10811"
@@ -171,6 +174,8 @@ def test_load_settings_normalizes_values() -> None:
         ("TELEGRAM_API_BASE_URL", "http://user:pass@localhost", "credentials"),
         ("TELEGRAM_LOCAL_FILES_ROOT", "bad\x00path", "null byte"),
         ("TELEGRAM_LOCAL_FILES_ROOT", "relative/path", "requires TELEGRAM_API_BASE_URL"),
+        ("MEDIA_PROXY_URL", "localhost:10811", "absolute HTTP"),
+        ("MEDIA_PROXY_URL", "http://user:pass@localhost", "credentials"),
         ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "http://u:p@localhost", "credentials"),
@@ -232,6 +237,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
         log_level="DEBUG",
         telegram_bot_token="very-secret-token",  # noqa: S106 - inert test fixture
         telegram_api_base_url="http://127.0.0.1:8081",
+        media_proxy_url="http://media-proxy.internal:1080",
         openai_api_key="openai-secret",
         openai_proxy_url="http://proxy.internal:1080",
         groq_proxy_url="http://proxy.internal:1080",
@@ -247,6 +253,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
     assert "very-secret-token" not in rendered
     assert "openai-secret" not in rendered
     assert "proxy.internal" not in rendered
+    assert "media-proxy.internal" not in rendered
     assert "127.0.0.1" not in rendered
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered

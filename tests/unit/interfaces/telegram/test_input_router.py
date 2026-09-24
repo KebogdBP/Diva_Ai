@@ -11,11 +11,13 @@ from aiogram.types import CallbackQuery, Chat, Message, User
 from diva.application.media_actions import MediaActionResult
 from diva.core.identifiers import ChatId, OperationId, UserId
 from diva.interfaces.telegram.input_router import (
+    audio_quality_keyboard,
     build_input_router,
     extract_first_url,
     handle_friendly_text,
     handle_link_callback,
     link_actions_keyboard,
+    video_quality_keyboard,
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
 
@@ -86,7 +88,7 @@ def test_link_callback_starts_selected_download(monkeypatch) -> None:
         from_user=User(id=42, is_bot=False, first_name="Igor"),
         chat_instance="instance",
         message=prompt,
-        data="l:a",
+        data="l:a:192",
     )
     answer = AsyncMock()
     edit_reply_markup = AsyncMock()
@@ -108,8 +110,55 @@ def test_link_callback_starts_selected_download(monkeypatch) -> None:
     )
 
     assert downloads.calls[0][0:2] == ("audio", "https://example.com/video")
-    assert downloads.calls[0][2]["idempotency_key"] == "telegram:100:10:audio.download"
+    assert downloads.calls[0][2]["audio_bitrate_kbps"] == 192
+    assert downloads.calls[0][2]["idempotency_key"] == "telegram:100:10:audio.download:192"
     edit_reply_markup.assert_awaited_once_with(reply_markup=None)
+
+
+def test_quality_keyboards_offer_video_resolution_and_audio_bitrate() -> None:
+    assert [button.text for button in video_quality_keyboard().inline_keyboard[0]] == [
+        "📱 480p",
+        "📺 720p",
+        "🖥 1080p",
+    ]
+    assert [button.text for row in audio_quality_keyboard().inline_keyboard for button in row][
+        :3
+    ] == ["🎵 MP3 128", "🎵 MP3 192", "💿 MP3 320"]
+
+
+def test_video_choice_opens_quality_menu_before_download(monkeypatch) -> None:
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Что сделать?",
+    )
+    callback = CallbackQuery(
+        id="callback-1",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:v",
+    )
+    answer = AsyncMock()
+    edit_text = AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", answer)
+    monkeypatch.setattr(Message, "edit_text", edit_text)
+    downloads = Downloads()
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            downloads,  # type: ignore[arg-type]
+            UserId(42),
+            ChatId(100),
+        )
+    )
+
+    assert not downloads.calls
+    keyboard = edit_text.await_args.kwargs["reply_markup"]
+    assert keyboard.inline_keyboard[0][1].callback_data == "l:v:720"
 
 
 def test_input_router_registers_text_and_link_callbacks() -> None:
