@@ -62,8 +62,8 @@ class Processor:
     def __init__(self) -> None:
         self.calls = []
 
-    def process(self, item, job):
-        self.calls.append((item, job))
+    def process(self, item, job, *, progress=None):
+        self.calls.append((item, job, progress))
         return SimpleNamespace(job=job)
 
 
@@ -71,8 +71,8 @@ class Downloader:
     def __init__(self) -> None:
         self.calls = []
 
-    def download(self, job):
-        self.calls.append(job)
+    def download(self, job, *, progress=None):
+        self.calls.append((job, progress))
         return SimpleNamespace(job=job)
 
 
@@ -117,7 +117,7 @@ def test_video_inspect_and_download_map_to_ports() -> None:
     assert asyncio.run(video.inspect(item)) is probe.info
     source = video.download(VideoDownloadCommand("https://example.com/v", 100, 10))
     assert source.job.kind is MediaKind.VIDEO
-    assert downloader.calls[0].max_items == 10
+    assert downloader.calls[0][0].max_items == 10
 
 
 @pytest.mark.parametrize("items", [0, 11])
@@ -130,7 +130,9 @@ def test_video_download_enforces_playlist_limit(items: int) -> None:
 @pytest.mark.parametrize("target", [MediaFormat.MP4, MediaFormat.WEBM, MediaFormat.MKV])
 def test_video_convert_builds_explicit_command(target: MediaFormat) -> None:
     video, _, _, processor, _ = services()
-    source = video.convert(VideoConvertCommand(artifact(ArtifactKind.VIDEO), target, 720, 30))
+    source = asyncio.run(
+        video.convert(VideoConvertCommand(artifact(ArtifactKind.VIDEO), target, 720, 30))
+    )
     assert source.job.output_filename == f"video.{target}"
     assert "scale=-2:720" in source.job.output_arguments
     assert processor.calls
@@ -149,7 +151,7 @@ def test_video_convert_builds_explicit_command(target: MediaFormat) -> None:
 def test_video_convert_rejects_invalid_quality(command: VideoConvertCommand) -> None:
     video, *_ = services()
     with pytest.raises((LimitExceededError, UnsupportedInputError)):
-        video.convert(command)
+        asyncio.run(video.convert(command))
 
 
 def test_video_trim_and_gif_validate_duration_and_build_commands() -> None:
@@ -187,9 +189,11 @@ def test_audio_operations_build_independent_commands() -> None:
         is MediaKind.AUDIO
     )
     assert downloader.calls
-    extracted = audio.extract_from_video(AudioExtractCommand(artifact(ArtifactKind.VIDEO), 128))
-    converted = audio.convert(AudioConvertCommand(item, MediaFormat.FLAC, 320))
-    compressed = audio.compress(AudioConvertCommand(item, MediaFormat.MP3, 64))
+    extracted = asyncio.run(
+        audio.extract_from_video(AudioExtractCommand(artifact(ArtifactKind.VIDEO), 128))
+    )
+    converted = asyncio.run(audio.convert(AudioConvertCommand(item, MediaFormat.FLAC, 320)))
+    compressed = asyncio.run(audio.compress(AudioConvertCommand(item, MediaFormat.MP3, 64)))
     trimmed = asyncio.run(audio.trim(AudioTrimCommand(item, TimeRange(0, 1000))))
     assert extracted.job.output_filename == "audio.mp3"
     assert "-b:a" not in converted.job.output_arguments
@@ -208,7 +212,11 @@ def test_audio_download_enforces_playlist_limit(items: int) -> None:
 def test_audio_rejects_bitrate_boundaries(bitrate: int) -> None:
     _, audio, *_ = services()
     with pytest.raises(LimitExceededError):
-        audio.convert(AudioConvertCommand(artifact(ArtifactKind.AUDIO), MediaFormat.MP3, bitrate))
+        asyncio.run(
+            audio.convert(
+                AudioConvertCommand(artifact(ArtifactKind.AUDIO), MediaFormat.MP3, bitrate)
+            )
+        )
 
 
 def test_audio_rejects_wrong_formats_and_kinds() -> None:
@@ -218,11 +226,15 @@ def test_audio_rejects_wrong_formats_and_kinds() -> None:
     with pytest.raises(UnsupportedInputError):
         asyncio.run(audio.inspect(artifact(ArtifactKind.VIDEO)))
     with pytest.raises(UnsupportedInputError):
-        audio.extract_from_video(AudioExtractCommand(artifact(ArtifactKind.AUDIO)))
+        asyncio.run(audio.extract_from_video(AudioExtractCommand(artifact(ArtifactKind.AUDIO))))
     with pytest.raises(UnsupportedInputError):
-        audio.convert(AudioConvertCommand(artifact(ArtifactKind.AUDIO), MediaFormat.MP4))
+        asyncio.run(
+            audio.convert(AudioConvertCommand(artifact(ArtifactKind.AUDIO), MediaFormat.MP4))
+        )
     with pytest.raises(UnsupportedInputError):
-        audio.compress(AudioConvertCommand(artifact(ArtifactKind.AUDIO), MediaFormat.FLAC))
+        asyncio.run(
+            audio.compress(AudioConvertCommand(artifact(ArtifactKind.AUDIO), MediaFormat.FLAC))
+        )
 
 
 def test_audio_trim_rejects_too_long_and_outside_input() -> None:

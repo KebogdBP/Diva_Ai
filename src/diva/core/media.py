@@ -26,6 +26,11 @@ class MediaFormat(StrEnum):
     GIF = "gif"
 
 
+class ProgressUnit(StrEnum):
+    TIME_MS = "time_ms"
+    BYTES = "bytes"
+
+
 @dataclass(frozen=True, slots=True)
 class TimeRange:
     start_ms: int
@@ -76,18 +81,19 @@ class MediaInfo:
 
 @dataclass(frozen=True, slots=True)
 class MediaProgress:
-    completed_ms: int
-    total_ms: int
+    completed: int
+    total: int
+    unit: ProgressUnit = ProgressUnit.TIME_MS
 
     def __post_init__(self) -> None:
         if (
-            isinstance(self.completed_ms, bool)
-            or isinstance(self.total_ms, bool)
-            or self.completed_ms < 0
-            or self.total_ms <= 0
+            isinstance(self.completed, bool)
+            or isinstance(self.total, bool)
+            or self.completed < 0
+            or self.total <= 0
         ):
             raise ValidationError("media progress values are outside their allowed range")
 
     @property
     def fraction(self) -> float:
-        return min(self.completed_ms / self.total_ms, 1.0)
+        return min(self.completed / self.total, 1.0)

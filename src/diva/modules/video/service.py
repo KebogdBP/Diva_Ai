@@ -12,6 +12,7 @@ from diva.application.ports.media import (
     MediaDownloader,
     MediaProbe,
     MediaProcessor,
+    ProgressCallback,
 )
 from diva.core.artifacts import Artifact, ArtifactKind
 from diva.core.errors import LimitExceededError, UnsupportedInputError, ValidationError
@@ -69,7 +70,12 @@ class VideoService:
         _require_video(artifact)
         return await self._probe.inspect(artifact)
 
-    def download(self, command: VideoDownloadCommand) -> ContentSource:
+    def download(
+        self,
+        command: VideoDownloadCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         if not 1 <= command.max_items <= 10:
             raise LimitExceededError("video playlist size must be between 1 and 10")
         return self._downloader.download(
@@ -80,10 +86,16 @@ class VideoService:
                 command.max_items,
                 command.max_bytes,
                 timedelta(minutes=20),
-            )
+            ),
+            progress=progress,
         )
 
-    def convert(self, command: VideoConvertCommand) -> ContentSource:
+    async def convert(
+        self,
+        command: VideoConvertCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         _require_video(command.artifact)
         if command.target_format not in _VIDEO_FORMATS:
             raise UnsupportedInputError("unsupported target video format")
@@ -91,6 +103,7 @@ class VideoService:
             raise LimitExceededError("video height must be between 144 and 2160")
         if not 0 <= command.crf <= 51:
             raise LimitExceededError("video CRF must be between 0 and 51")
+        info = await self._probe.inspect(command.artifact)
         arguments = ["-map", "0:v:0", "-map", "0:a?", "-c:v"]
         if command.target_format is MediaFormat.WEBM:
             arguments.extend(("libvpx-vp9", "-c:a", "libopus"))
@@ -106,10 +119,17 @@ class VideoService:
                 _MIME_TYPES[command.target_format],
                 tuple(arguments),
                 timedelta(minutes=20),
+                info.duration_ms or None,
             ),
+            progress=progress,
         )
 
-    async def trim(self, command: VideoTrimCommand) -> ContentSource:
+    async def trim(
+        self,
+        command: VideoTrimCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         info = await self.inspect(command.artifact)
         _validate_range(command.time_range, info, max_duration_ms=2 * 60 * 60 * 1000)
         return self._processor.process(
@@ -132,10 +152,17 @@ class VideoService:
                     "aac",
                 ),
                 timedelta(minutes=20),
+                command.time_range.duration_ms,
             ),
+            progress=progress,
         )
 
-    async def gif(self, command: VideoGifCommand) -> ContentSource:
+    async def gif(
+        self,
+        command: VideoGifCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
         info = await self.inspect(command.artifact)
         _validate_range(command.time_range, info, max_duration_ms=15_000)
         if not 64 <= command.width <= 1280:
@@ -162,7 +189,9 @@ class VideoService:
                     "0",
                 ),
                 timedelta(minutes=10),
+                command.time_range.duration_ms,
             ),
+            progress=progress,
         )
 
 

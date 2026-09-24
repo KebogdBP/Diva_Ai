@@ -35,9 +35,12 @@ Video и Audio используют одни и те же внешние инс�
 
 - Command builders полностью unit-тестируемы без настоящих сайтов и процессов.
 - Golden integration использует локально создаваемый малый fixture и реальные FFmpeg/FFprobe.
+- E2E использует реальные FFmpeg и yt-dlp с локальным HTTP server, не обращаясь к публичной сети.
 - Cooperative task cancellation действительно останавливает process tree.
+- FFmpeg и yt-dlp progress нормализуется в единый value object, сохраняется как throttled operation
+  events и обновляет отдельное Telegram-сообщение с дополнительным rate limit.
+- Telegram callbacks передают короткий artifact token в typed application action; `/vdownload` и
+  `/adownload` используют тот же persisted workflow и delivery boundary.
 - Initial DNS guard yt-dlp не защищает от всех redirect/DNS-rebinding сценариев внутри самого
   downloader. До публичного запуска требуется системный egress policy; этот остаточный риск нельзя
   скрывать предварительной проверкой URL.
-- Machine-readable progress и Telegram processing callbacks остаются следующими двумя работами
-  Phase 5 и не считаются завершёнными этим ADR.

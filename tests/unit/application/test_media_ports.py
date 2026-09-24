@@ -20,6 +20,7 @@ from diva.core.media import MediaKind
         {"output_arguments": ("",)},
         {"output_arguments": ("bad\x00arg",)},
         {"timeout": timedelta(0)},
+        {"expected_duration_ms": 0},
     ],
 )
 def test_ffmpeg_job_rejects_invalid_contract(overrides: dict[str, object]) -> None:

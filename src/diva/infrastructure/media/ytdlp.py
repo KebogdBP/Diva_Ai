@@ -11,10 +11,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from diva.application.ports.files import IncomingContent
-from diva.application.ports.media import DownloadJob
+from diva.application.ports.media import DownloadJob, ProgressCallback
 from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.errors import LimitExceededError, TemporaryUnavailableError, ValidationError
-from diva.core.media import MediaKind
+from diva.core.media import MediaKind, MediaProgress, ProgressUnit
 from diva.infrastructure.intake.http import AddressResolver, SystemAddressResolver
 
 _MIME_TYPES = {
@@ -47,7 +47,12 @@ class YtDlpAdapter:
         self._max_playlist_items = max_playlist_items
         self._chunk_size = chunk_size
 
-    def download(self, job: DownloadJob) -> _YtDlpContentSource:
+    def download(
+        self,
+        job: DownloadJob,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> _YtDlpContentSource:
         if job.max_items > self._max_playlist_items:
             raise LimitExceededError("requested playlist exceeds configured limit")
         return _YtDlpContentSource(
@@ -56,6 +61,7 @@ class YtDlpAdapter:
             self._executable,
             job,
             self._chunk_size,
+            progress,
         )
 
 
@@ -67,12 +73,14 @@ class _YtDlpContentSource:
         executable: str,
         job: DownloadJob,
         chunk_size: int,
+        progress: ProgressCallback | None,
     ) -> None:
         self._runner = runner
         self._resolver = resolver
         self._executable = executable
         self._job = job
         self._chunk_size = chunk_size
+        self._progress = progress
 
     def open(self) -> AbstractAsyncContextManager[IncomingContent]:
         return self._open()
@@ -89,8 +97,9 @@ class _YtDlpContentSource:
                 "--no-update",
                 "--no-warnings",
                 "--no-progress",
-                "--max-downloads",
-                str(self._job.max_items),
+                "--newline",
+                "--progress-template",
+                "download:%(progress.downloaded_bytes)s/%(progress.total_bytes_estimate)s",
                 "--playlist-end",
                 str(self._job.max_items),
                 "--max-filesize",
@@ -106,7 +115,12 @@ class _YtDlpContentSource:
                 argv.extend(("--format", "bv*+ba/b", "--merge-output-format", "mp4"))
             argv.append(self._job.url)
             result = await self._runner.run(
-                ProcessRequest(tuple(argv), self._job.timeout, cwd=root)
+                ProcessRequest(
+                    tuple(argv),
+                    self._job.timeout,
+                    cwd=root,
+                    stdout_line_handler=self._handle_progress,
+                )
             )
             if result.returncode != 0:
                 raise TemporaryUnavailableError("yt-dlp download failed")
@@ -130,6 +144,21 @@ class _YtDlpContentSource:
                 size,
                 _file_chunks(output, self._chunk_size),
             )
+
+    async def _handle_progress(self, line: bytes) -> None:
+        if self._progress is None or not line.startswith(b"download:"):
+            return
+        downloaded, separator, total = line.removeprefix(b"download:").partition(b"/")
+        if not separator:
+            return
+        try:
+            completed_bytes = int(downloaded)
+            total_bytes = int(total)
+        except ValueError:
+            return
+        if total_bytes <= 0:
+            return
+        await self._progress(MediaProgress(completed_bytes, total_bytes, ProgressUnit.BYTES))
 
 
 async def _validate_public_url(url: str, resolver: AddressResolver) -> None:

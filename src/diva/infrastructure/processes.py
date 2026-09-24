@@ -6,7 +6,7 @@ import asyncio
 import os
 import signal
 
-from diva.application.ports.processes import ProcessRequest, ProcessResult
+from diva.application.ports.processes import ProcessLineHandler, ProcessRequest, ProcessResult
 from diva.core.errors import OperationTimeoutError, TemporaryUnavailableError
 
 
@@ -24,7 +24,13 @@ class AsyncioProcessRunner:
         except OSError as error:
             raise TemporaryUnavailableError("could not start external process") from error
 
-        stdout_task = asyncio.create_task(_read_bounded(process.stdout, request.stdout_limit_bytes))
+        stdout_task = asyncio.create_task(
+            _read_bounded(
+                process.stdout,
+                request.stdout_limit_bytes,
+                request.stdout_line_handler,
+            )
+        )
         stderr_task = asyncio.create_task(_read_bounded(process.stderr, request.stderr_limit_bytes))
         try:
             async with asyncio.timeout(request.timeout.total_seconds()):
@@ -43,15 +49,27 @@ class AsyncioProcessRunner:
         return ProcessResult(request.argv, returncode, stdout, stderr)
 
 
-async def _read_bounded(reader: asyncio.StreamReader | None, limit: int) -> bytes:
+async def _read_bounded(
+    reader: asyncio.StreamReader | None,
+    limit: int,
+    line_handler: ProcessLineHandler | None = None,
+) -> bytes:
     if reader is None:
         return b""
     chunks = bytearray()
-    while chunk := await reader.read(64 * 1024):
+    while chunk := await _read_next(reader, line_handler is not None):
+        if line_handler is not None:
+            await line_handler(chunk.rstrip(b"\r\n"))
         remaining = limit - len(chunks)
         if remaining > 0:
             chunks.extend(chunk[:remaining])
     return bytes(chunks)
+
+
+async def _read_next(reader: asyncio.StreamReader, by_line: bool) -> bytes:
+    if by_line:
+        return await reader.readline()
+    return await reader.read(64 * 1024)
 
 
 async def _stop(process: asyncio.subprocess.Process) -> None:

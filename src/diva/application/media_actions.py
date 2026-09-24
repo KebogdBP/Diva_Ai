@@ -1,0 +1,170 @@
+"""Telegram-safe media action orchestration over typed module handlers."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+
+from diva.application.file_intake import IntakePolicy
+from diva.application.media_workflow import MediaWorkflow
+from diva.application.ports.files import ContentSource, DeliveryTarget
+from diva.application.ports.media import ProgressCallback
+from diva.application.ports.transactions import UnitOfWork
+from diva.core.artifacts import Artifact, ArtifactKind
+from diva.core.errors import CapabilityDisabledError, NotFoundError, UnsupportedInputError
+from diva.core.identifiers import ArtifactId, OperationId, UserId
+from diva.core.time import Clock
+
+type UnitOfWorkFactory = Callable[[], UnitOfWork]
+type MediaActionHandler = Callable[[Artifact, ProgressCallback], Awaitable[ContentSource]]
+type MediaDownloadHandler = Callable[[str, ProgressCallback], Awaitable[ContentSource]]
+
+
+class MediaAction(StrEnum):
+    VIDEO_CONVERT = "vc"
+    VIDEO_TRIM = "vt"
+    VIDEO_GIF = "vg"
+    AUDIO_EXTRACT = "ae"
+    AUDIO_CONVERT = "ac"
+    AUDIO_COMPRESS = "az"
+    AUDIO_TRIM = "at"
+
+
+_ACTION_CAPABILITIES = {
+    MediaAction.VIDEO_CONVERT: "video.convert",
+    MediaAction.VIDEO_TRIM: "video.trim",
+    MediaAction.VIDEO_GIF: "video.gif",
+    MediaAction.AUDIO_EXTRACT: "audio.extract_from_video",
+    MediaAction.AUDIO_CONVERT: "audio.convert",
+    MediaAction.AUDIO_COMPRESS: "audio.compress",
+    MediaAction.AUDIO_TRIM: "audio.trim",
+}
+_VIDEO_ACTIONS = (
+    MediaAction.VIDEO_CONVERT,
+    MediaAction.VIDEO_TRIM,
+    MediaAction.VIDEO_GIF,
+    MediaAction.AUDIO_EXTRACT,
+)
+_AUDIO_ACTIONS = (
+    MediaAction.AUDIO_CONVERT,
+    MediaAction.AUDIO_COMPRESS,
+    MediaAction.AUDIO_TRIM,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class MediaActionResult:
+    operation_id: OperationId
+    duplicate: bool
+
+
+class MediaActionService:
+    def __init__(
+        self,
+        unit_of_work_factory: UnitOfWorkFactory,
+        workflow: MediaWorkflow,
+        handlers: Mapping[MediaAction, MediaActionHandler],
+        policy: IntakePolicy,
+        clock: Clock,
+    ) -> None:
+        self._unit_of_work_factory = unit_of_work_factory
+        self._workflow = workflow
+        self._handlers = dict(handlers)
+        self._policy = policy
+        self._clock = clock
+
+    def available_actions(self, artifact: Artifact) -> tuple[MediaAction, ...]:
+        candidates = self._supported_actions(artifact)
+        return tuple(action for action in candidates if action in self._handlers)
+
+    @staticmethod
+    def _supported_actions(artifact: Artifact) -> tuple[MediaAction, ...]:
+        if artifact.kind is ArtifactKind.VIDEO:
+            return _VIDEO_ACTIONS
+        if artifact.kind is ArtifactKind.AUDIO:
+            return _AUDIO_ACTIONS
+        return ()
+
+    async def execute(
+        self,
+        action: MediaAction,
+        artifact_id: ArtifactId,
+        *,
+        owner_user_id: UserId,
+        chat_id: int,
+        idempotency_key: str,
+        progress: ProgressCallback | None = None,
+    ) -> MediaActionResult:
+        artifact = self._artifact(artifact_id, owner_user_id)
+        if action not in self._supported_actions(artifact):
+            raise UnsupportedInputError("media action does not support this artifact")
+        try:
+            handler = self._handlers[action]
+        except KeyError as error:
+            raise CapabilityDisabledError("media action is disabled") from error
+
+        async def source_factory(progress: ProgressCallback) -> ContentSource:
+            return await handler(artifact, progress)
+
+        result = await self._workflow.execute(
+            source_factory,
+            owner_user_id=owner_user_id,
+            idempotency_key=idempotency_key,
+            capability_id=_ACTION_CAPABILITIES[action],
+            target=DeliveryTarget(chat_id),
+            policy=self._policy,
+            progress_callback=progress,
+        )
+        return MediaActionResult(result.operation_id, result.duplicate)
+
+    def _artifact(self, artifact_id: ArtifactId, owner_user_id: UserId) -> Artifact:
+        with self._unit_of_work_factory() as unit_of_work:
+            artifact = unit_of_work.artifacts.get_for_owner(artifact_id, owner_user_id)
+        if artifact is None or artifact.is_expired(at=self._clock.now()):
+            raise NotFoundError("media artifact does not exist or has expired")
+        return artifact
+
+
+class MediaDownloadService:
+    """Run URL downloads through the same persisted media workflow as file actions."""
+
+    def __init__(
+        self,
+        workflow: MediaWorkflow,
+        handlers: Mapping[str, MediaDownloadHandler],
+        policy: IntakePolicy,
+    ) -> None:
+        self._workflow = workflow
+        self._handlers = dict(handlers)
+        self._policy = policy
+
+    async def execute(
+        self,
+        module: str,
+        url: str,
+        *,
+        owner_user_id: UserId,
+        chat_id: int,
+        idempotency_key: str,
+        progress: ProgressCallback | None = None,
+    ) -> MediaActionResult:
+        capability_id = f"{module}.download"
+        try:
+            handler = self._handlers[module]
+        except KeyError as error:
+            raise CapabilityDisabledError("media download is disabled") from error
+
+        async def source_factory(progress: ProgressCallback) -> ContentSource:
+            return await handler(url, progress)
+
+        result = await self._workflow.execute(
+            source_factory,
+            owner_user_id=owner_user_id,
+            idempotency_key=idempotency_key,
+            capability_id=capability_id,
+            target=DeliveryTarget(chat_id),
+            policy=self._policy,
+            progress_callback=progress,
+        )
+        return MediaActionResult(result.operation_id, result.duplicate)
