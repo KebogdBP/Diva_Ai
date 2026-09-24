@@ -133,3 +133,8 @@ Production process запускается отдельным systemd unit
 `/srv/apps/diva-ai/releases/<git-commit>`, активная версия выбирается symlink `current`, runtime
 данные остаются в `/srv/apps/diva-ai/var`, а секреты — в недоступном для Git
 `/srv/apps/diva-ai/shared/.env` с mode `0600`.
+
+Health, verified backup/restore, capacity thresholds, OpenTelemetry, SLO и rollback описаны в
+[`docs/operations/scale-and-operations.md`](docs/operations/scale-and-operations.md). Безопасный
+release выполняется [`deploy/release.sh`](deploy/release.sh); ежедневная проверка восстановления —
+`diva-ai-backup.timer`.

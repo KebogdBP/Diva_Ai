@@ -61,6 +61,7 @@ from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLa
 from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
 from diva.infrastructure.media.ytdlp import YtDlpAdapter
+from diva.infrastructure.observability import build_job_telemetry
 from diva.infrastructure.payments.telegram import TelegramStarsInvoiceSender
 from diva.infrastructure.processes import AsyncioProcessRunner
 from diva.infrastructure.resource_limiter import InProcessResourceLimiter
@@ -180,6 +181,11 @@ def build_telegram_application(
         clock,
         uuid4,
         billing_lifecycle=billing,
+    )
+    job_telemetry = build_job_telemetry(
+        enabled=settings.otel_enabled,
+        endpoint=settings.otel_endpoint,
+        service_name=settings.otel_service_name,
     )
     job_controller = DurableJobController(durable_jobs)
     shell = TelegramShellService(
@@ -739,6 +745,7 @@ def build_telegram_application(
             ),
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
         )
     registry.register(
         "file_intake",
@@ -829,6 +836,7 @@ def build_telegram_application(
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -838,6 +846,7 @@ def build_telegram_application(
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -847,6 +856,7 @@ def build_telegram_application(
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -856,6 +866,7 @@ def build_telegram_application(
             claim_policy=claim_policy,
             heartbeat_interval_seconds=20,
             controller=job_controller,
+            telemetry=job_telemetry,
         ),
     )
     workers: list[BackgroundService] = [cleanup_worker, *media_workers]

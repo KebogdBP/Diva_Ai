@@ -43,6 +43,9 @@ class Settings:
     advanced_document_model: str = "gpt-6-luna"
     image_ai_model: str = "gpt-image-2.5-sunburst"
     openai_images_endpoint: str = "https://api.openai.com/v1/images"
+    otel_enabled: bool = False
+    otel_endpoint: str | None = None
+    otel_service_name: str = "diva-ai"
     telegram_request_timeout_seconds: int = 60
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
@@ -85,6 +88,9 @@ class Settings:
             f"advanced_document_model={self.advanced_document_model!r}, "
             f"image_ai_model={self.image_ai_model!r}, "
             f"openai_images_endpoint={self.openai_images_endpoint!r}, "
+            f"otel_enabled={self.otel_enabled!r}, "
+            f"otel_endpoint=<{('configured' if self.otel_endpoint else 'not configured')}>, "
+            f"otel_service_name={self.otel_service_name!r}, "
             f"telegram_request_timeout_seconds={self.telegram_request_timeout_seconds!r}, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
@@ -168,6 +174,9 @@ def load_settings(
     openai_images_endpoint = source.get(
         "OPENAI_IMAGES_ENDPOINT", "https://api.openai.com/v1/images"
     ).strip()
+    otel_enabled = _parse_boolean(source, "DIVA_OTEL_ENABLED", default=False)
+    otel_endpoint = source.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+    otel_service_name = source.get("OTEL_SERVICE_NAME", "diva-ai").strip()
 
     if raw_environment not in _ENVIRONMENTS:
         choices = ", ".join(sorted(_ENVIRONMENTS))
@@ -221,6 +230,18 @@ def load_settings(
         raise ConfigurationError("OPENAI_IMAGES_ENDPOINT must be an absolute HTTP(S) URL")
     if parsed_images_url.username is not None or parsed_images_url.password is not None:
         raise ConfigurationError("OPENAI_IMAGES_ENDPOINT must not contain credentials")
+    if otel_enabled and not otel_endpoint:
+        raise ConfigurationError(
+            "OTEL_EXPORTER_OTLP_ENDPOINT is required when telemetry is enabled"
+        )
+    if otel_endpoint:
+        parsed_otel_url = urlsplit(otel_endpoint)
+        if parsed_otel_url.scheme not in {"http", "https"} or parsed_otel_url.hostname is None:
+            raise ConfigurationError("OTEL_EXPORTER_OTLP_ENDPOINT must be an absolute HTTP(S) URL")
+        if parsed_otel_url.username is not None or parsed_otel_url.password is not None:
+            raise ConfigurationError("OTEL_EXPORTER_OTLP_ENDPOINT must not contain credentials")
+    if not otel_service_name:
+        raise ConfigurationError("OTEL_SERVICE_NAME must not be empty")
 
     return Settings(
         environment=cast(Environment, raw_environment),
@@ -242,6 +263,9 @@ def load_settings(
         advanced_document_model=advanced_document_model,
         image_ai_model=image_ai_model,
         openai_images_endpoint=openai_images_endpoint.rstrip("/"),
+        otel_enabled=otel_enabled,
+        otel_endpoint=otel_endpoint.rstrip("/") or None,
+        otel_service_name=otel_service_name,
         telegram_request_timeout_seconds=_parse_positive_integer(
             source,
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS",

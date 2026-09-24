@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Diva_Ai verified backup every day
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15m
+Unit=diva-ai-backup.service
+
+[Install]
+WantedBy=timers.target

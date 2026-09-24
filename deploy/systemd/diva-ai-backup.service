@@ -1,0 +1,18 @@
+[Unit]
+Description=Diva_Ai verified SQLite backup and restore drill
+ConditionPathExists=/srv/apps/diva-ai/var/diva.sqlite3
+
+[Service]
+Type=oneshot
+User=kebogd
+Group=kebogd
+WorkingDirectory=/srv/apps/diva-ai/current
+EnvironmentFile=/srv/apps/diva-ai/shared/.env
+ExecStart=/srv/apps/diva-ai/current/.venv/bin/diva --backup-dir /srv/apps/diva-ai/backups
+UMask=0077
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/apps/diva-ai/backups

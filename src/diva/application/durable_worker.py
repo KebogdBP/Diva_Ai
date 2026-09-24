@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 
 from diva.application.durable_jobs import ClaimPolicy, DurableJobService
+from diva.application.ports.telemetry import JobTelemetry, NoOpJobTelemetry
 from diva.core.errors import ValidationError
 from diva.core.identifiers import JobId
 from diva.core.jobs import Job, JobLease
@@ -50,6 +51,7 @@ class DurableJobWorker:
         heartbeat_interval_seconds: float = 10.0,
         recovery_batch_size: int = 100,
         controller: DurableJobController | None = None,
+        telemetry: JobTelemetry | None = None,
     ) -> None:
         if not queue.strip() or not worker_id.strip():
             raise ValidationError("worker queue and ID must not be empty")
@@ -69,6 +71,7 @@ class DurableJobWorker:
         self._recovery_batch_size = recovery_batch_size
         self._tasks: dict[JobId, asyncio.Task[None]] = {}
         self._controller = controller
+        self._telemetry = telemetry or NoOpJobTelemetry()
 
     @property
     def active_count(self) -> int:
@@ -114,30 +117,34 @@ class DurableJobWorker:
         return True
 
     async def _execute(self, lease: JobLease) -> None:
-        processing = asyncio.create_task(self._invoke(lease.job))
-        heartbeat = asyncio.create_task(self._heartbeat(lease))
-        try:
-            done, _ = await asyncio.wait(
-                (processing, heartbeat),
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if heartbeat in done:
-                heartbeat.result()
-            await processing
-        except asyncio.CancelledError:
-            processing.cancel()
-            await asyncio.gather(processing, return_exceptions=True)
-            await asyncio.to_thread(self._service.cancel, lease.job.id)
-            raise
-        except BaseException as error:
-            processing.cancel()
-            await asyncio.gather(processing, return_exceptions=True)
-            await asyncio.to_thread(self._service.fail, lease, error)
-        else:
-            await asyncio.to_thread(self._service.succeed, lease)
-        finally:
-            heartbeat.cancel()
-            await asyncio.gather(heartbeat, return_exceptions=True)
+        with self._telemetry.execution(lease.job) as observation:
+            processing = asyncio.create_task(self._invoke(lease.job))
+            heartbeat = asyncio.create_task(self._heartbeat(lease))
+            try:
+                done, _ = await asyncio.wait(
+                    (processing, heartbeat),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if heartbeat in done:
+                    heartbeat.result()
+                await processing
+            except asyncio.CancelledError:
+                processing.cancel()
+                await asyncio.gather(processing, return_exceptions=True)
+                await asyncio.to_thread(self._service.cancel, lease.job.id)
+                observation.finish("cancelled")
+                raise
+            except BaseException as error:
+                processing.cancel()
+                await asyncio.gather(processing, return_exceptions=True)
+                await asyncio.to_thread(self._service.fail, lease, error)
+                observation.finish("failed")
+            else:
+                await asyncio.to_thread(self._service.succeed, lease)
+                observation.finish("succeeded")
+            finally:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
 
     async def _invoke(self, job: Job) -> None:
         handler_id = job.payload.get("handler")

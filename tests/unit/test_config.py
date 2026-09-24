@@ -28,6 +28,9 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.advanced_document_model == "gpt-6-luna"
     assert settings.image_ai_model == "gpt-image-2.5-sunburst"
     assert settings.openai_images_endpoint == "https://api.openai.com/v1/images"
+    assert settings.otel_enabled is False
+    assert settings.otel_endpoint is None
+    assert settings.otel_service_name == "diva-ai"
     assert settings.telegram_request_timeout_seconds == 60
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
@@ -68,6 +71,9 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_ADVANCED_DOCUMENT_MODEL": " doc-model ",
             "DIVA_IMAGE_AI_MODEL": " image-model ",
             "OPENAI_IMAGES_ENDPOINT": " http://localhost:9002/v1/images/ ",
+            "DIVA_OTEL_ENABLED": "true",
+            "OTEL_EXPORTER_OTLP_ENDPOINT": " http://localhost:4318/ ",
+            "OTEL_SERVICE_NAME": " diva-ai-test ",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
             "DIVA_BILLING_ENABLED": "yes",
@@ -105,6 +111,9 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.advanced_document_model == "doc-model"
     assert settings.image_ai_model == "image-model"
     assert settings.openai_images_endpoint == "http://localhost:9002/v1/images"
+    assert settings.otel_enabled is True
+    assert settings.otel_endpoint == "http://localhost:4318"
+    assert settings.otel_service_name == "diva-ai-test"
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
     assert settings.billing_enabled is True
@@ -155,6 +164,10 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_IMAGE_AI_MODEL", " ", "must not be empty"),
         ("OPENAI_IMAGES_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_IMAGES_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("DIVA_OTEL_ENABLED", "sometimes", "must be a boolean"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4318", "absolute HTTP"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("OTEL_SERVICE_NAME", " ", "must not be empty"),
         ("DIVA_TELEGRAM_UPLOAD_MAX_BYTES", "0", "positive integer"),
         ("DIVA_HTTP_DOWNLOAD_MAX_BYTES", "-1", "positive integer"),
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
@@ -228,6 +241,11 @@ def test_enabled_knowledge_requires_openai_key() -> None:
         }
     )
     assert configured.knowledge_enabled is True
+
+
+def test_enabled_telemetry_requires_endpoint() -> None:
+    with pytest.raises(ConfigurationError, match="OTEL_EXPORTER_OTLP_ENDPOINT"):
+        load_settings({"DIVA_OTEL_ENABLED": "true"})
 
 
 @pytest.mark.parametrize(

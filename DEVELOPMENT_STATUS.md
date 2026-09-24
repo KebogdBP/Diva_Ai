@@ -37,7 +37,7 @@
 | 10. Documents | DONE | 8/8 | — |
 | 11. Billing | DONE | 8/8 | — |
 | 12. Advanced AI | IN PROGRESS | 5/6 | Live semantic provider evaluation требует API key |
-| 13. Scale/operations | IN PROGRESS | 0/8 | Measured bottleneck |
+| 13. Scale/operations | IN PROGRESS | 7/8 | Target Raspberry Pi capacity/deploy gate |
 
 ## 3. Phase 0 checklist
 
@@ -239,7 +239,22 @@ Evidence локальной реализации Phase 12: `src/diva/intelligenc
 Локальные contract/deterministic gates проходят; Tesseract 5.5.2 и Poppler 4.06 обнаружены. Полный
 gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
 
-## 16. Ближайший milestone
+## 16. Phase 13 checklist
+
+- [x] Определены измеримые 50 ms p95 thresholds для SQLite enqueue/claim/settle.
+- [x] Локальный 1,000-job soak прошёл: enqueue p95 6.677 ms, claim 15.479 ms, settle 7.481 ms.
+- [x] PostgreSQL, Redis и object storage отложены по измеренным критериям ADR-0013.
+- [x] Сохранены отдельные worker pools: media, documents, network x2 и external AI.
+- [x] Добавлены OpenTelemetry OTLP traces/metrics без пользовательского содержимого.
+- [x] Добавлены dashboard, SLO alerts и сценарные цели queue wait/failure/health.
+- [x] Добавлены ежедневный verified backup/restore drill, health, Telegram smoke и rollback.
+- [ ] Выполнить 1,000-job soak и release/backup smoke на целевом Raspberry Pi.
+
+Локальный gate Phase 13: 1,061 тест, 91.30% общей line/branch coverage, Ruff, strict mypy и сборка
+sdist/wheel. Evidence: `src/diva/infrastructure/{capacity,health,observability}.py`,
+`src/diva/infrastructure/database/backup.py`, `deploy/`, operations runbook и ADR-0013.
+
+## 17. Ближайший milestone
 
 **Milestone M13 — Scale and operations**
 
@@ -252,12 +267,12 @@ gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy 
 
 Следующие действия:
 
-1. Измерить single-host bottlenecks до решения о PostgreSQL/Redis/object storage.
-2. Добавить OpenTelemetry-compatible observability и SLO alerts.
-3. Автоматизировать backup/restore drill и release health/rollback.
-4. Провести load/soak suite и зафиксировать capacity plan Raspberry Pi.
+1. Отправить Phase 13 в PR и дождаться обязательных CI/CodeQL checks.
+2. Провести 1,000-job soak на Raspberry Pi.
+3. Развернуть проверенный release через backup/canary/rollback script и выполнить smoke.
+4. При появлении `OPENAI_API_KEY` завершить live evaluations Phase 7/8/12.
 
-## 17. Активные решения
+## 18. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -277,8 +292,9 @@ gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy 
 | Documents | bounded pypdf/Poppler/LibreOffice toolchain за port | `docs/adr/0010-bounded-local-document-toolchain.md` |
 | Billing | integer ledger + idempotent Telegram Stars boundary | `docs/adr/0011-integer-credit-ledger-and-telegram-stars.md` |
 | Advanced AI | versioned routes + local OCR + per-operation usage | `docs/adr/0012-versioned-advanced-ai-routing.md` |
+| Scale/operations | measured single-host thresholds; distributed services deferred | `docs/adr/0013-measured-single-host-operations.md` |
 
-## 18. Риски текущей фазы
+## 19. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -301,7 +317,7 @@ gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy 
 | Повторный или изменённый payment callback начисляет credits дважды | unique provider IDs, exact offer validation и atomic replay test |
 | Fallback скрывает ошибку запроса или удваивает стоимость | fallback только для transient failures; idempotent operation usage keys |
 
-## 19. Журнал обновлений
+## 20. Журнал обновлений
 
 ### 2026-09-23
 
@@ -353,3 +369,5 @@ gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy 
 - Phase 10 завершена: bounded PDF/office toolchain, multi-file durable commands, structural tests и повторный DOCX render/visual QA.
 - Phase 11 завершена: integer credit ledger, quotas/plans, Telegram Stars boundary, priority queue, atomic settlement и restart reconciliation.
 - Phase 12 реализована локально: OCR, document/image AI, versioned routing и operation usage; live semantic evaluation ожидает API key.
+- Phase 13 реализована локально: OpenTelemetry, SLO artifacts, health, verified daily backup,
+  rollback deployment и capacity suite; целевой Raspberry Pi gate ожидает PR/CI.
