@@ -9,6 +9,7 @@ from pathlib import Path
 CORE_ROOT = Path(__file__).parents[2] / "src" / "diva" / "core"
 APPLICATION_ROOT = Path(__file__).parents[2] / "src" / "diva" / "application"
 INTERFACES_ROOT = Path(__file__).parents[2] / "src" / "diva" / "interfaces"
+MODULES_ROOT = Path(__file__).parents[2] / "src" / "diva" / "modules"
 
 
 def imported_roots(path: Path) -> set[str]:
@@ -106,4 +107,15 @@ def test_telegram_routers_do_not_import_processing_or_io_implementations() -> No
         if forbidden:
             violations.append(f"{path.name}: {sorted(forbidden)}")
 
+    assert violations == []
+
+
+def test_video_and_audio_modules_do_not_import_each_other() -> None:
+    violations: list[str] = []
+    for module in ("video", "audio"):
+        other = "audio" if module == "video" else "video"
+        for path in (MODULES_ROOT / module).rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            if f"diva.modules.{other}" in source:
+                violations.append(f"{module}/{path.name}")
     assert violations == []

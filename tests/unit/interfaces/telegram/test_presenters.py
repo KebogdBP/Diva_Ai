@@ -7,14 +7,21 @@ import pytest
 
 from diva.application.session_service import CancelOutcome, OperationSummary
 from diva.core.errors import (
+    CapabilityDisabledError,
     CapabilityNotFoundError,
     ConflictError,
+    DeliveryError,
     DivaError,
     DuplicateCapabilityError,
+    ExternalServiceUnavailableError,
     ForbiddenError,
     InvalidOperationTransitionError,
+    LimitExceededError,
     NotFoundError,
+    OperationCancelledError,
+    OperationTimeoutError,
     TemporaryUnavailableError,
+    UnsupportedInputError,
     ValidationError,
 )
 from diva.core.identifiers import OperationId
@@ -52,6 +59,13 @@ def test_presenter_renders_shell_views() -> None:
         CapabilityNotFoundError(),
         DuplicateCapabilityError(),
         TemporaryUnavailableError(),
+        UnsupportedInputError(),
+        LimitExceededError(),
+        CapabilityDisabledError(),
+        OperationCancelledError(),
+        ExternalServiceUnavailableError(),
+        OperationTimeoutError(),
+        DeliveryError(),
     ],
 )
 def test_every_public_error_has_a_safe_localized_message(error: DivaError) -> None:

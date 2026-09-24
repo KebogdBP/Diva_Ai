@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 4 завершена; следующая — Phase 5 Video and Audio MVP**
-Состояние продукта: **готов безопасный потоковый файловый контур Telegram/HTTP → Artifact → delivery**
+Текущая фаза: **Phase 5 Video and Audio MVP — IN PROGRESS**
+Состояние продукта: **готов media engine и processing workflow; Telegram actions ещё не подключены**
 
 ## 1. Правила этого документа
 
@@ -29,7 +29,7 @@
 | 2. Core operation platform | DONE | 11/11 | — |
 | 3. Telegram shell | DONE | 9/9 | — |
 | 4. File intake/delivery | DONE | 10/10 | — |
-| 5. Video/Audio MVP | NOT STARTED | 0/12 | File platform |
+| 5. Video/Audio MVP | IN PROGRESS | 10/12 | Progress events и Telegram processing actions |
 | 6. Durable execution | NOT STARTED | 0/8 | MVP measurements |
 | 7. Transcription/exports | NOT STARTED | 0/10 | Media MVP + provider evaluation |
 | 8. Summary/Q&A | NOT STARTED | 0/9 | Stable transcripts |
@@ -112,7 +112,24 @@ Evidence завершения Phase 3: 318 тестов, 97.73% общей line/
 
 Evidence завершения Phase 4: 439 тестов, 97.79% общей line/branch coverage, 100% `diva.core` и `diva.application`; общий fake/filesystem ArtifactStore contract, fake/Telegram Delivery contract, локальные HTTP integration tests без публичной сети, Ruff и strict mypy проходят. `aiohttp 3.14.3` и `aiofiles 25.1.0` импортируются на Raspberry Pi / Python 3.13.5; `/srv/apps/diva-ai` имеет 10,182,361,088 свободных bytes при watermark 5 GiB. Evidence: `src/diva/application/file_*`, `src/diva/infrastructure/{storage,intake,delivery}`, `tests/contract/test_file_ports_contract.py`, ADR-0004.
 
-## 8. Ближайший milestone
+## 8. Phase 5 checklist
+
+- [x] Проведён read-only аудит старого DIVA: доступный каталог содержит только документы, исходного `app/downloader.py` в нём нет; старый проект не изменялся.
+- [x] Добавлены typed media values, команды, результаты и полная публичная error taxonomy.
+- [x] Реализован async subprocess runner: только argv, без shell, с timeout, process group, TERM/KILL и cancellation tests.
+- [x] Реализованы общие FFprobe/FFmpeg adapters с проверкой return code, metadata и непустого output.
+- [x] Реализован yt-dlp adapter с pinned dependency, URL/DNS guard, byte и playlist limits.
+- [x] Реализованы независимые `video.inspect/download/convert/trim/gif` service contracts.
+- [x] Реализованы независимые `audio.inspect/download/extract_from_video/convert/compress/trim` service contracts.
+- [x] Добавлены capability manifests, resource classes и in-process concurrency limits.
+- [x] Добавлены независимые `/video` и `/audio` menus и runtime flags `DIVA_VIDEO_ENABLED` / `DIVA_AUDIO_ENABLED`.
+- [x] Реализован идемпотентный media processing → result artifact → delivery workflow с cleanup при ошибке и отмене.
+- [ ] Подключить чтение FFmpeg/yt-dlp progress к нормализованным progress events и Telegram update throttling.
+- [ ] Подключить Telegram callbacks к typed media commands и добавить единый E2E upload/link → real processing → stub delivery.
+
+Evidence текущего Phase 5 slice: 556 тестов, 97.64% общей line/branch coverage, 100% `diva.core` и `diva.application`; golden FFmpeg/FFprobe integration на динамическом 1-second fixture, subprocess cancellation/timeout, command construction, output failure, playlist/quality/bitrate/time boundaries и architecture isolation tests. Локально доступны FFmpeg/FFprobe 8.1.2 и pinned yt-dlp 2026.8.19; Raspberry Pi имеет FFmpeg/FFprobe 7.1.5, Python 3.13.5 и принимает dry-run установки yt-dlp 2026.8.19. Evidence: `src/diva/{modules,application/media_workflow.py,infrastructure/media}`, ADR-0005.
+
+## 9. Ближайший milestone
 
 **Milestone M5 — Video and Audio MVP**
 
@@ -125,13 +142,12 @@ Evidence завершения Phase 4: 439 тестов, 97.79% общей line/
 
 Следующие действия:
 
-1. Провести read-only аудит проверенной download/FFmpeg логики старого DIVA и переносить только нужные идеи с новыми contracts/tests.
-2. Создать общие FFprobe/FFmpeg/yt-dlp adapters без shell interpolation.
-3. Реализовать `video.inspect/download/convert/trim/gif` и модульный router.
-4. Реализовать `audio.inspect/download/extract/convert/compress/trim` и модульный router.
-5. Добавить cancellation, progress, capability flags, golden fixtures и E2E smoke.
+1. Разбирать machine-readable progress FFmpeg/yt-dlp и сохранять throttled progress events.
+2. Добавить Telegram callback state для выбора capability, формата, качества, битрейта и интервала.
+3. Связать callback → typed module service → `MediaWorkflow` → Telegram delivery.
+4. Добавить единый E2E smoke без публичной сети и измерить runtime/RSS на Raspberry Pi fixtures.
 
-## 9. Активные решения
+## 10. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -142,11 +158,12 @@ Evidence завершения Phase 4: 439 тестов, 97.79% общей line/
 | SQLite на старте | принято | `docs/adr/0002-sqlite-and-migrations.md` |
 | Telegram framework | aiogram 3.31.0 | `docs/adr/0003-aiogram-telegram-adapter.md` |
 | File platform | streamed local ArtifactStore | `docs/adr/0004-streamed-artifact-platform.md` |
+| Media execution | managed subprocess + FFmpeg/FFprobe/yt-dlp adapters | `docs/adr/0005-managed-media-toolchain.md` |
 | Production Python | Python 3.13 | `.python-version`, целевой Raspberry Pi 3.13.5 |
 | Durable queue technology | отложено до измерения | Phase 6 ADR |
 | Конкретные AI-провайдеры | не выбраны | Phase 7 evaluation |
 
-## 10. Риски текущей фазы
+## 11. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -159,8 +176,9 @@ Evidence завершения Phase 4: 439 тестов, 97.79% общей line/
 | Повторный запрос создаёт дубликат operation | уникальный idempotency key и одинаковые contract tests для fake/SQLite |
 | Недоверенный файл исчерпывает RAM или диск | streaming hard limits, magic validation, disk watermark и cleanup во всех исходах |
 | Media subprocess зависает или оставляет дочерние процессы | timeout, process groups, cooperative cancel и forced termination tests |
+| yt-dlp после initial DNS следует на private redirect/rebinding | перед публичным запуском обязателен OS/container egress policy; initial guard не объявляется полной защитой |
 
-## 11. Журнал обновлений
+## 12. Журнал обновлений
 
 ### 2026-09-23
 
@@ -188,6 +206,8 @@ Evidence завершения Phase 4: 439 тестов, 97.79% общей line/
 - Принят ADR-0004: потоковый ArtifactStore, SSRF-safe HTTP intake, magic MIME и HMAC temporary links.
 - Telegram file updates создают идемпотентную operation, проходят streaming validation и сохраняются с SHA-256.
 - Добавлены filesystem storage, HTTP/Telegram content sources, Telegram delivery, signed download endpoint и TTL worker.
+- Начат Phase 5: добавлены независимые Video/Audio services, managed subprocess, FFmpeg/FFprobe и yt-dlp adapters.
+- Добавлены resource concurrency limiter, media result workflow, module flags/menus и golden toolchain integration tests.
 - Failure-path tests подтверждают cleanup при oversize, partial body, persistence failure, отмене и expiry.
 - Новые async file dependencies проверены во временном virtualenv Raspberry Pi; доступно 10,182,361,088 bytes, выше watermark 5 GiB.
 - Phase 4 завершена: 439 тестов, 97.79% общей coverage, contract/integration suites и полный quality gate проходят.

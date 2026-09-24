@@ -25,20 +25,24 @@ def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: 
 
     assert (tmp_path / "var" / "diva.sqlite3").is_file()
     assert [router.name for router in application.dispatcher.sub_routers] == [
+        "audio",
         "common",
         "file_intake",
+        "video",
     ]
     asyncio.run(application.bot.session.close())
 
 
 def test_composition_root_supports_feature_flag(tmp_path: Path) -> None:
     disabled = Settings(
-        "test",
-        tmp_path / "var",
-        "INFO",
-        "123456:TEST_TOKEN",
-        False,
-        False,
+        environment="test",
+        data_dir=tmp_path / "var",
+        log_level="INFO",
+        telegram_bot_token="123456:TEST_TOKEN",  # noqa: S106 - inert fixture
+        telegram_common_enabled=False,
+        telegram_file_intake_enabled=False,
+        video_enabled=False,
+        audio_enabled=False,
     )
     application = build_telegram_application(disabled, migrations_dir=MIGRATIONS_DIR)
 

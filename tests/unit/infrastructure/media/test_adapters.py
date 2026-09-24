@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from diva.application.ports.media import DownloadJob, FFmpegJob
+from diva.application.ports.processes import ProcessResult
+from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
+from diva.core.errors import (
+    LimitExceededError,
+    TemporaryUnavailableError,
+    UnsupportedInputError,
+    ValidationError,
+)
+from diva.core.identifiers import ArtifactId, OperationId, UserId
+from diva.core.media import MediaKind
+from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
+from diva.infrastructure.media.ytdlp import YtDlpAdapter
+
+
+def artifact(path: Path, kind: ArtifactKind = ArtifactKind.VIDEO) -> Artifact:
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    return Artifact(
+        ArtifactId(UUID("00000000-0000-4000-8000-000000000001")),
+        OperationId(UUID("00000000-0000-4000-8000-000000000002")),
+        UserId(1),
+        kind,
+        ArtifactRole.INPUT,
+        "workspaces/1/op/artifacts/item",
+        path.name,
+        "video/mp4",
+        path.stat().st_size,
+        "a" * 64,
+        now,
+        now + timedelta(hours=1),
+        {},
+    )
+
+
+class Store:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @asynccontextmanager
+    async def local_path(self, item):
+        yield self.path
+
+
+class Runner:
+    def __init__(
+        self, stdout: bytes = b"", returncode: int = 0, output: bytes | None = None
+    ) -> None:
+        self.stdout = stdout
+        self.returncode = returncode
+        self.output = output
+        self.calls = []
+
+    async def run(self, request):
+        self.calls.append(request)
+        if self.output is not None:
+            Path(request.argv[-1]).write_bytes(self.output)
+        return ProcessResult(request.argv, self.returncode, self.stdout, b"failure")
+
+
+class Resolver:
+    def __init__(self, addresses=("93.184.216.34",)) -> None:
+        self.addresses = addresses
+
+    async def resolve(self, hostname, port):
+        return self.addresses
+
+
+def probe_payload() -> bytes:
+    return json.dumps(
+        {
+            "format": {"duration": "1.25", "size": "42", "format_name": "mov,mp4"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264", "width": 320, "height": 240},
+                {"codec_type": "audio", "codec_name": "aac", "sample_rate": "48000", "channels": 2},
+            ],
+        }
+    ).encode()
+
+
+def test_ffprobe_maps_json_to_typed_metadata(tmp_path: Path) -> None:
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"source")
+    runner = Runner(probe_payload())
+    info = asyncio.run(FFprobeAdapter(Store(source), runner).inspect(artifact(source)))
+    assert (info.duration_ms, info.size_bytes, info.width, info.sample_rate_hz) == (
+        1250,
+        42,
+        320,
+        48000,
+    )
+    assert runner.calls[0].argv[0] == "ffprobe"
+
+
+@pytest.mark.parametrize(("stdout", "returncode"), [(b"not-json", 0), (probe_payload(), 1)])
+def test_ffprobe_rejects_bad_tool_results(tmp_path: Path, stdout: bytes, returncode: int) -> None:
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"source")
+    with pytest.raises(UnsupportedInputError):
+        asyncio.run(
+            FFprobeAdapter(Store(source), Runner(stdout, returncode)).inspect(artifact(source))
+        )
+
+
+def test_ffmpeg_source_builds_no_shell_command_and_streams_output(tmp_path: Path) -> None:
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"source")
+    runner = Runner(output=b"result")
+    content = FFmpegAdapter(Store(source), runner).process(
+        artifact(source),
+        FFmpegJob("out.mp4", "video/mp4", ("-metadata", "title=a;echo bad"), timedelta(seconds=3)),
+    )
+
+    async def consume() -> bytes:
+        async with content.open() as incoming:
+            assert incoming.declared_size_bytes == 6
+            return b"".join([chunk async for chunk in incoming.chunks])
+
+    assert asyncio.run(consume()) == b"result"
+    assert runner.calls[0].argv[0] == "ffmpeg"
+    assert "title=a;echo bad" in runner.calls[0].argv
+
+
+def test_ffmpeg_rejects_invalid_chunk_size(tmp_path: Path) -> None:
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"source")
+    with pytest.raises(ValueError):
+        FFmpegAdapter(Store(source), Runner(), chunk_size=0)
+
+
+@pytest.mark.parametrize(("returncode", "output"), [(1, b"bad"), (0, None), (0, b"")])
+def test_ffmpeg_rejects_failed_missing_or_empty_output(
+    tmp_path: Path, returncode: int, output: bytes | None
+) -> None:
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"source")
+    content = FFmpegAdapter(Store(source), Runner(returncode=returncode, output=output)).process(
+        artifact(source), FFmpegJob("out.mp4", "video/mp4", ("-c", "copy"), timedelta(seconds=1))
+    )
+
+    async def open_source() -> None:
+        async with content.open():
+            pass
+
+    with pytest.raises(UnsupportedInputError):
+        asyncio.run(open_source())
+
+
+class DownloadRunner(Runner):
+    def __init__(self, outputs: tuple[tuple[str, bytes], ...], returncode: int = 0) -> None:
+        super().__init__(returncode=returncode)
+        self.outputs = outputs
+
+    async def run(self, request):
+        self.calls.append(request)
+        template = Path(request.argv[request.argv.index("--output") + 1])
+        for suffix, content in self.outputs:
+            template.with_name(template.name.replace("%(ext)s", suffix)).write_bytes(content)
+        return ProcessResult(request.argv, self.returncode, b"", b"")
+
+
+def job(**overrides) -> DownloadJob:
+    values = {
+        "url": "https://example.com/watch",
+        "kind": MediaKind.VIDEO,
+        "output_filename": "video.mp4",
+        "max_items": 1,
+        "max_bytes": 20,
+        "timeout": timedelta(seconds=5),
+    }
+    values.update(overrides)
+    return DownloadJob(**values)
+
+
+def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
+    async def consume(source) -> tuple[str, bytes]:
+        async with source.open() as incoming:
+            return incoming.declared_mime_type or "", b"".join(
+                [part async for part in incoming.chunks]
+            )
+
+    video_runner = DownloadRunner((("mp4", b"video"),))
+    video = YtDlpAdapter(video_runner, resolver=Resolver()).download(job())
+    assert asyncio.run(consume(video)) == ("video/mp4", b"video")
+    assert "--no-playlist" in video_runner.calls[0].argv
+
+    audio_runner = DownloadRunner((("mp3", b"audio"),))
+    audio = YtDlpAdapter(audio_runner, resolver=Resolver()).download(job(kind=MediaKind.AUDIO))
+    assert asyncio.run(consume(audio)) == ("audio/mpeg", b"audio")
+    assert "--extract-audio" in audio_runner.calls[0].argv
+
+
+def test_ytdlp_enforces_playlist_and_output_limits() -> None:
+    adapter = YtDlpAdapter(DownloadRunner(()), resolver=Resolver(), max_playlist_items=2)
+    with pytest.raises(LimitExceededError):
+        adapter.download(job(max_items=3))
+    with pytest.raises(ValidationError):
+        YtDlpAdapter(DownloadRunner(()), max_playlist_items=0)
+    with pytest.raises(ValidationError):
+        YtDlpAdapter(DownloadRunner(()), chunk_size=0)
+
+
+@pytest.mark.parametrize(
+    ("current_job", "outputs", "returncode", "error"),
+    [
+        (job(url="file:///tmp/a"), (), 0, ValidationError),
+        (job(), (), 1, TemporaryUnavailableError),
+        (job(), (), 0, LimitExceededError),
+        (job(), (("mp4", b""),), 0, TemporaryUnavailableError),
+        (job(max_bytes=2), (("mp4", b"large"),), 0, LimitExceededError),
+        (job(max_items=2), (("mp4", b"one"), ("webm", b"two")), 0, LimitExceededError),
+    ],
+)
+def test_ytdlp_rejects_unsafe_or_invalid_results(current_job, outputs, returncode, error) -> None:
+    source = YtDlpAdapter(DownloadRunner(outputs, returncode), resolver=Resolver()).download(
+        current_job
+    )
+
+    async def open_source() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(error):
+        asyncio.run(open_source())
+
+
+@pytest.mark.parametrize(
+    ("url", "addresses"),
+    [
+        ("https://user:pass@example.com/a", ("93.184.216.34",)),
+        ("https://example.com:bad/a", ("93.184.216.34",)),
+        ("https://example.com/a", ()),
+        ("https://example.com/a", ("127.0.0.1",)),
+    ],
+)
+def test_ytdlp_rejects_credentials_ports_and_non_public_dns(
+    url: str, addresses: tuple[str, ...]
+) -> None:
+    source = YtDlpAdapter(DownloadRunner(()), resolver=Resolver(addresses)).download(job(url=url))
+
+    async def open_source() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(ValidationError):
+        asyncio.run(open_source())

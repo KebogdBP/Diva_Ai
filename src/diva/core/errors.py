@@ -17,6 +17,13 @@ class ErrorCode(StrEnum):
     CAPABILITY_NOT_FOUND = "capability_not_found"
     DUPLICATE_CAPABILITY = "duplicate_capability"
     TEMPORARY_UNAVAILABLE = "temporary_unavailable"
+    UNSUPPORTED_INPUT = "unsupported_input"
+    LIMIT_EXCEEDED = "limit_exceeded"
+    CAPABILITY_DISABLED = "capability_disabled"
+    OPERATION_CANCELLED = "operation_cancelled"
+    EXTERNAL_SERVICE_UNAVAILABLE = "external_service_unavailable"
+    OPERATION_TIMEOUT = "operation_timeout"
+    DELIVERY = "delivery"
 
 
 class DivaError(Exception):
@@ -83,3 +90,37 @@ class TemporaryUnavailableError(DivaError):
     code = ErrorCode.TEMPORARY_UNAVAILABLE
     public_message = "The service is temporarily unavailable."
     retryable = True
+
+
+class UnsupportedInputError(ValidationError):
+    code = ErrorCode.UNSUPPORTED_INPUT
+    public_message = "This input format is not supported."
+
+
+class LimitExceededError(ValidationError):
+    code = ErrorCode.LIMIT_EXCEEDED
+    public_message = "The operation exceeds an allowed limit."
+
+
+class CapabilityDisabledError(DivaError):
+    code = ErrorCode.CAPABILITY_DISABLED
+    public_message = "This capability is currently disabled."
+
+
+class OperationCancelledError(DivaError):
+    code = ErrorCode.OPERATION_CANCELLED
+    public_message = "The operation was cancelled."
+
+
+class ExternalServiceUnavailableError(TemporaryUnavailableError):
+    code = ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE
+
+
+class OperationTimeoutError(TemporaryUnavailableError):
+    code = ErrorCode.OPERATION_TIMEOUT
+    public_message = "The operation took too long and was stopped."
+
+
+class DeliveryError(TemporaryUnavailableError):
+    code = ErrorCode.DELIVERY
+    public_message = "The result could not be delivered."
