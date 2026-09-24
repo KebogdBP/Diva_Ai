@@ -50,6 +50,24 @@ def test_composition_root_supports_feature_flag(tmp_path: Path) -> None:
     asyncio.run(application.bot.session.close())
 
 
+def test_composition_root_configures_local_telegram_api(tmp_path: Path) -> None:
+    configured = settings(tmp_path)
+    configured = Settings(
+        environment=configured.environment,
+        data_dir=configured.data_dir,
+        log_level=configured.log_level,
+        telegram_bot_token=configured.telegram_bot_token,
+        telegram_api_base_url="http://127.0.0.1:8081",
+        telegram_request_timeout_seconds=90,
+    )
+    application = build_telegram_application(configured, migrations_dir=MIGRATIONS_DIR)
+
+    assert application.bot.session.api.is_local
+    assert application.bot.session.api.base.startswith("http://127.0.0.1:8081")
+    assert application.bot.session.timeout == 90
+    asyncio.run(application.bot.session.close())
+
+
 def test_composition_root_requires_token_before_creating_data(tmp_path: Path) -> None:
     with pytest.raises(ConfigurationError, match="TELEGRAM_BOT_TOKEN"):
         build_telegram_application(settings(tmp_path, token=None), migrations_dir=MIGRATIONS_DIR)

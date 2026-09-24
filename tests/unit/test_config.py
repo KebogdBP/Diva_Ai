@@ -14,6 +14,8 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.data_dir.as_posix() == "var"
     assert settings.log_level == "INFO"
     assert settings.telegram_bot_token is None
+    assert settings.telegram_api_base_url is None
+    assert settings.telegram_request_timeout_seconds == 60
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
     assert settings.video_enabled is True
@@ -30,6 +32,8 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_DATA_DIR": "/srv/apps/diva-ai/var",
             "DIVA_LOG_LEVEL": "warning",
             "TELEGRAM_BOT_TOKEN": " secret-value ",
+            "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
+            "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
             "DIVA_VIDEO_ENABLED": "false",
@@ -44,6 +48,8 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.data_dir.as_posix() == "/srv/apps/diva-ai/var"
     assert settings.log_level == "WARNING"
     assert settings.telegram_bot_token == "secret-value"  # noqa: S105 - inert test fixture
+    assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
+    assert settings.telegram_request_timeout_seconds == 90
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
     assert settings.video_enabled is False
@@ -64,6 +70,9 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_TELEGRAM_FILE_INTAKE_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_VIDEO_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_AUDIO_ENABLED", "sometimes", "must be a boolean"),
+        ("TELEGRAM_API_BASE_URL", "localhost:8081", "absolute HTTP"),
+        ("TELEGRAM_API_BASE_URL", "http://user:pass@localhost", "credentials"),
+        ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
         ("DIVA_TELEGRAM_UPLOAD_MAX_BYTES", "0", "positive integer"),
         ("DIVA_HTTP_DOWNLOAD_MAX_BYTES", "-1", "positive integer"),
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
@@ -88,6 +97,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
         data_dir=load_settings({}).data_dir,
         log_level="DEBUG",
         telegram_bot_token="very-secret-token",  # noqa: S106 - inert test fixture
+        telegram_api_base_url="http://127.0.0.1:8081",
         telegram_common_enabled=False,
         telegram_file_intake_enabled=False,
         video_enabled=False,
@@ -97,6 +107,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
     rendered = repr(settings)
 
     assert "very-secret-token" not in rendered
+    assert "127.0.0.1" not in rendered
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered
     assert "telegram_file_intake_enabled=False" in rendered
