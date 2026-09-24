@@ -31,6 +31,9 @@ class Settings:
     backup_dir: Path = Path("backups")
     telegram_api_base_url: str | None = None
     openai_api_key: str | None = None
+    openai_proxy_url: str | None = None
+    groq_proxy_url: str | None = None
+    gemini_proxy_url: str | None = None
     openai_transcription_endpoint: str = "https://api.openai.com/v1/audio/transcriptions"
     openai_responses_endpoint: str = "https://api.openai.com/v1/responses"
     transcription_enabled: bool = False
@@ -77,6 +80,9 @@ class Settings:
             f"backup_dir={self.backup_dir!r}, "
             f"telegram_api_base_url=<{api_state}>, "
             f"openai_api_key=<{openai_state}>, "
+            f"openai_proxy_url=<{('configured' if self.openai_proxy_url else 'not configured')}>, "
+            f"groq_proxy_url=<{('configured' if self.groq_proxy_url else 'not configured')}>, "
+            f"gemini_proxy_url=<{('configured' if self.gemini_proxy_url else 'not configured')}>, "
             f"openai_transcription_endpoint={self.openai_transcription_endpoint!r}, "
             f"openai_responses_endpoint={self.openai_responses_endpoint!r}, "
             f"transcription_enabled={self.transcription_enabled!r}, "
@@ -138,6 +144,18 @@ def _parse_positive_integer(source: Mapping[str, str], key: str, *, default: int
     return value
 
 
+def _parse_optional_proxy_url(source: Mapping[str, str], key: str) -> str | None:
+    raw = source.get(key, "").strip()
+    if not raw:
+        return None
+    parsed = urlsplit(raw)
+    if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
+        raise ConfigurationError(f"{key} must be an absolute HTTP(S) URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise ConfigurationError(f"{key} must not contain credentials")
+    return raw.rstrip("/")
+
+
 def load_settings(
     environ: Mapping[str, str] | None = None,
     *,
@@ -154,6 +172,9 @@ def load_settings(
     raw_token = source.get("TELEGRAM_BOT_TOKEN", "").strip()
     raw_api_base_url = source.get("TELEGRAM_API_BASE_URL", "").strip()
     raw_openai_api_key = source.get("OPENAI_API_KEY", "").strip()
+    openai_proxy_url = _parse_optional_proxy_url(source, "OPENAI_PROXY_URL")
+    groq_proxy_url = _parse_optional_proxy_url(source, "GROQ_PROXY_URL")
+    gemini_proxy_url = _parse_optional_proxy_url(source, "GEMINI_PROXY_URL")
     raw_openai_endpoint = source.get(
         "OPENAI_TRANSCRIPTION_ENDPOINT",
         "https://api.openai.com/v1/audio/transcriptions",
@@ -258,6 +279,9 @@ def load_settings(
         backup_dir=Path(raw_backup_dir),
         telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
         openai_api_key=raw_openai_api_key or None,
+        openai_proxy_url=openai_proxy_url,
+        groq_proxy_url=groq_proxy_url,
+        gemini_proxy_url=gemini_proxy_url,
         openai_transcription_endpoint=raw_openai_endpoint,
         openai_responses_endpoint=raw_responses_endpoint,
         transcription_enabled=transcription_enabled,

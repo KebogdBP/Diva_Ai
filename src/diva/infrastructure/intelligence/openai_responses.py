@@ -27,6 +27,7 @@ class OpenAIStructuredLanguageModel:
         max_response_bytes: int = 10 * 1024 * 1024,
         input_microunits_per_million_tokens: int = 100_000,
         output_microunits_per_million_tokens: int = 500_000,
+        proxy_url: str | None = None,
     ) -> None:
         if not api_key.strip():
             raise ValueError("OpenAI API key must not be empty")
@@ -42,6 +43,7 @@ class OpenAIStructuredLanguageModel:
         self._max_response_bytes = max_response_bytes
         self._input_price = input_microunits_per_million_tokens
         self._output_price = output_microunits_per_million_tokens
+        self._proxy_url = proxy_url
 
     def __repr__(self) -> str:
         return f"OpenAIStructuredLanguageModel(endpoint={self._endpoint!r}, api_key=<configured>)"
@@ -69,6 +71,7 @@ class OpenAIStructuredLanguageModel:
                     self._endpoint,
                     json=body,
                     headers={"Authorization": f"Bearer {self._api_key}"},
+                    proxy=self._proxy_url,
                 ) as response,
             ):
                 payload = await _read_bounded(response, self._max_response_bytes)

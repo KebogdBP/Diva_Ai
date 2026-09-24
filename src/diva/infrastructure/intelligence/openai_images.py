@@ -23,6 +23,7 @@ class OpenAIImageProvider:
         timeout_seconds: int = 300,
         max_response_bytes: int = 30 * 1024 * 1024,
         cost_microunits_per_image: int = 100_000,
+        proxy_url: str | None = None,
     ) -> None:
         if not api_key.strip():
             raise ValueError("OpenAI API key must not be empty")
@@ -33,6 +34,7 @@ class OpenAIImageProvider:
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._max_response_bytes = max_response_bytes
         self._cost = cost_microunits_per_image
+        self._proxy_url = proxy_url
 
     def __repr__(self) -> str:
         return f"OpenAIImageProvider(base_url={self._base_url!r}, api_key=<configured>)"
@@ -70,9 +72,19 @@ class OpenAIImageProvider:
         try:
             async with aiohttp.ClientSession(timeout=self._timeout) as session:
                 request_context = (
-                    session.post(endpoint, headers=headers, json=body)
+                    session.post(
+                        endpoint,
+                        headers=headers,
+                        json=body,
+                        proxy=self._proxy_url,
+                    )
                     if body is not None
-                    else session.post(endpoint, headers=headers, data=form)
+                    else session.post(
+                        endpoint,
+                        headers=headers,
+                        data=form,
+                        proxy=self._proxy_url,
+                    )
                 )
                 async with request_context as response:
                     payload = await _read_bounded(response, self._max_response_bytes)

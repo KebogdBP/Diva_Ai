@@ -51,6 +51,7 @@ class OpenAITranscriptionProvider:
         timeout_seconds: int = 20 * 60,
         max_response_bytes: int = 10 * 1024 * 1024,
         cost_microunits_per_minute: int = 6_000,
+        proxy_url: str | None = None,
         session_factory: SessionFactory | None = None,
     ) -> None:
         if not api_key.strip():
@@ -64,6 +65,7 @@ class OpenAITranscriptionProvider:
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._max_response_bytes = max_response_bytes
         self._cost_microunits_per_minute = cost_microunits_per_minute
+        self._proxy_url = proxy_url
         self._session_factory = session_factory or self._new_session
 
     def __repr__(self) -> str:
@@ -104,6 +106,7 @@ class OpenAITranscriptionProvider:
                         self._endpoint,
                         data=form,
                         headers={"Authorization": f"Bearer {self._api_key}"},
+                        proxy=self._proxy_url,
                     ) as response:
                         payload = await _bounded_response(response, self._max_response_bytes)
                         if response.status == 429 or response.status >= 500:

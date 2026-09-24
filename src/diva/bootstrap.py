@@ -614,6 +614,7 @@ def build_telegram_application(
             OpenAITranscriptionProvider(
                 settings.openai_api_key,
                 endpoint=settings.openai_transcription_endpoint,
+                proxy_url=settings.openai_proxy_url,
             ),
             clock,
             uuid4,
@@ -645,6 +646,7 @@ def build_telegram_application(
                 OpenAIStructuredLanguageModel(
                     settings.openai_api_key,
                     endpoint=settings.openai_responses_endpoint,
+                    proxy_url=settings.openai_proxy_url,
                 ),
                 model=settings.knowledge_model,
                 budget=ModelBudget(),
@@ -682,6 +684,7 @@ def build_telegram_application(
                         OpenAIStructuredLanguageModel(
                             advanced_api_key,
                             endpoint=settings.openai_responses_endpoint,
+                            proxy_url=settings.openai_proxy_url,
                         ),
                         frozenset({"document.understand", "document.compare", "document.extract"}),
                     ),
@@ -703,6 +706,7 @@ def build_telegram_application(
                         OpenAIImageProvider(
                             advanced_api_key,
                             base_url=settings.openai_images_endpoint,
+                            proxy_url=settings.openai_proxy_url,
                         ),
                         frozenset(ImageAITask),
                     ),

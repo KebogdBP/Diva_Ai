@@ -17,6 +17,9 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
     assert settings.openai_api_key is None
+    assert settings.openai_proxy_url is None
+    assert settings.groq_proxy_url is None
+    assert settings.gemini_proxy_url is None
     assert settings.openai_responses_endpoint == "https://api.openai.com/v1/responses"
     assert settings.transcription_enabled is False
     assert settings.transcription_model == "whisper-1"
@@ -61,6 +64,9 @@ def test_load_settings_normalizes_values() -> None:
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "OPENAI_API_KEY": " openai-secret ",
+            "OPENAI_PROXY_URL": " http://127.0.0.1:10811/ ",
+            "GROQ_PROXY_URL": " http://127.0.0.1:10811/ ",
+            "GEMINI_PROXY_URL": " http://127.0.0.1:10811/ ",
             "OPENAI_TRANSCRIPTION_ENDPOINT": " http://localhost:9000/transcribe ",
             "OPENAI_RESPONSES_ENDPOINT": " http://localhost:9001/responses ",
             "DIVA_TRANSCRIPTION_ENABLED": "yes",
@@ -102,6 +108,9 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
     assert settings.telegram_request_timeout_seconds == 90
     assert settings.openai_api_key == "openai-secret"
+    assert settings.openai_proxy_url == "http://127.0.0.1:10811"
+    assert settings.groq_proxy_url == "http://127.0.0.1:10811"
+    assert settings.gemini_proxy_url == "http://127.0.0.1:10811"
     assert settings.openai_transcription_endpoint == "http://localhost:9000/transcribe"
     assert settings.openai_responses_endpoint == "http://localhost:9001/responses"
     assert settings.transcription_enabled is True
@@ -168,6 +177,9 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_IMAGE_AI_MODEL", " ", "must not be empty"),
         ("OPENAI_IMAGES_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_IMAGES_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("OPENAI_PROXY_URL", "localhost:10811", "absolute HTTP"),
+        ("GROQ_PROXY_URL", "http://u:p@localhost", "credentials"),
+        ("GEMINI_PROXY_URL", "socks5://localhost:10811", "absolute HTTP"),
         ("DIVA_OTEL_ENABLED", "sometimes", "must be a boolean"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4318", "absolute HTTP"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://u:p@localhost", "credentials"),
@@ -203,6 +215,9 @@ def test_settings_repr_does_not_reveal_token() -> None:
         telegram_bot_token="very-secret-token",  # noqa: S106 - inert test fixture
         telegram_api_base_url="http://127.0.0.1:8081",
         openai_api_key="openai-secret",
+        openai_proxy_url="http://proxy.internal:1080",
+        groq_proxy_url="http://proxy.internal:1080",
+        gemini_proxy_url="http://proxy.internal:1080",
         telegram_common_enabled=False,
         telegram_file_intake_enabled=False,
         video_enabled=False,
@@ -213,6 +228,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
 
     assert "very-secret-token" not in rendered
     assert "openai-secret" not in rendered
+    assert "proxy.internal" not in rendered
     assert "127.0.0.1" not in rendered
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered
