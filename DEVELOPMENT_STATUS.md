@@ -1,8 +1,8 @@
 # Diva_Ai — Development Status
 
 Последнее обновление: 2026-09-24
-Текущая фаза: **Phase 12 Advanced AI — IN PROGRESS**
-Состояние продукта: **Phase 11 завершена локально; live AI evaluation Phase 7/8 ожидает API key**
+Текущая фаза: **Phase 13 Scale and operations — IN PROGRESS**
+Состояние продукта: **Phase 12 реализована локально; live AI evaluation Phase 7/8/12 ожидает API key**
 
 ## 1. Правила этого документа
 
@@ -36,8 +36,8 @@
 | 9. Images | DONE | 7/7 | — |
 | 10. Documents | DONE | 8/8 | — |
 | 11. Billing | DONE | 8/8 | — |
-| 12. Advanced AI | IN PROGRESS | 0/6 | Live providers require API key |
-| 13. Scale/operations | NOT STARTED | 0/8 | Measured bottleneck |
+| 12. Advanced AI | IN PROGRESS | 5/6 | Live semantic provider evaluation требует API key |
+| 13. Scale/operations | IN PROGRESS | 0/8 | Measured bottleneck |
 
 ## 3. Phase 0 checklist
 
@@ -224,25 +224,40 @@ Evidence завершения Phase 11: `src/diva/core/billing.py`,
 Полный gate Phase 11: 974 теста, 94.03% общей line/branch coverage, Ruff, strict mypy и сборка
 sdist/wheel. Production invoice UI выключен до утверждения владельцем реальных offers/prices.
 
-## 15. Ближайший milestone
+## 15. Phase 12 checklist
 
-**Milestone M12 — Advanced AI**
+- [x] Добавлен bounded local OCR для PDF/DOCX/TXT/images с page/char/subprocess limits.
+- [x] Реализованы structured document understand, compare и closed-schema extract.
+- [x] Реализованы provider-neutral image upscale/background/style/generation contracts и adapter.
+- [x] Versioned routes поддерживают feature flags и fallback только для transient failure.
+- [x] Migration 0006 сохраняет actual operation usage/cost; `/status` показывает microunits.
+- [ ] Выполнить live semantic evaluation всех внешних capabilities. Блокировка: локально и на сервере
+  отсутствует `OPENAI_API_KEY`; mocked score не считается доказательством качества.
+
+Evidence локальной реализации Phase 12: `src/diva/intelligence/document_ai.py`, `image_ai.py`,
+`routing.py`, `durable_advanced.py`, local/OpenAI adapters, evaluation dataset v1 и ADR-0012.
+Локальные contract/deterministic gates проходят; Tesseract 5.5.2 и Poppler 4.06 обнаружены. Полный
+gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+## 16. Ближайший milestone
+
+**Milestone M13 — Scale and operations**
 
 Результат:
 
-- OCR и понимание документов;
-- сравнение и структурированное извлечение;
-- image AI capabilities;
-- versioned provider routing, fallback, budgets и evaluation sets.
+- измеренные thresholds для SQLite/local storage;
+- traces/metrics, dashboards и alerts;
+- проверяемые backup/restore и capacity plan;
+- health checks, canary, rollback, load и soak tests.
 
 Следующие действия:
 
-1. Зафиксировать provider-neutral contracts и operation cost reporting.
-2. Реализовать bounded OCR/document understanding и evaluation corpus.
-3. Добавить compare/extract schemas и adversarial cases.
-4. Добавить feature-flagged image AI provider routing и fallback.
+1. Измерить single-host bottlenecks до решения о PostgreSQL/Redis/object storage.
+2. Добавить OpenTelemetry-compatible observability и SLO alerts.
+3. Автоматизировать backup/restore drill и release health/rollback.
+4. Провести load/soak suite и зафиксировать capacity plan Raspberry Pi.
 
-## 16. Активные решения
+## 17. Активные решения
 
 | Решение | Состояние | Где зафиксировать |
 |---|---|---|
@@ -261,8 +276,9 @@ sdist/wheel. Production invoice UI выключен до утверждения 
 | Images | bounded Pillow adapter за независимым port | `docs/adr/0009-bounded-pillow-image-module.md` |
 | Documents | bounded pypdf/Poppler/LibreOffice toolchain за port | `docs/adr/0010-bounded-local-document-toolchain.md` |
 | Billing | integer ledger + idempotent Telegram Stars boundary | `docs/adr/0011-integer-credit-ledger-and-telegram-stars.md` |
+| Advanced AI | versioned routes + local OCR + per-operation usage | `docs/adr/0012-versioned-advanced-ai-routing.md` |
 
-## 17. Риски текущей фазы
+## 18. Риски текущей фазы
 
 | Риск | Как снимаем |
 |---|---|
@@ -283,8 +299,9 @@ sdist/wheel. Production invoice UI выключен до утверждения 
 | Image decompression bomb исчерпывает память | decoded pixel/dimension limits до load и output byte limit |
 | PDF/office parser зависает или раздувает output | page/input/output limits и managed subprocess timeout |
 | Повторный или изменённый payment callback начисляет credits дважды | unique provider IDs, exact offer validation и atomic replay test |
+| Fallback скрывает ошибку запроса или удваивает стоимость | fallback только для transient failures; idempotent operation usage keys |
 
-## 18. Журнал обновлений
+## 19. Журнал обновлений
 
 ### 2026-09-23
 
@@ -335,3 +352,4 @@ sdist/wheel. Production invoice UI выключен до утверждения 
 - Phase 9 завершена: отдельный bounded Pillow image module, семь durable actions, golden/property tests и явные orientation/alpha/animation/ICC policies.
 - Phase 10 завершена: bounded PDF/office toolchain, multi-file durable commands, structural tests и повторный DOCX render/visual QA.
 - Phase 11 завершена: integer credit ledger, quotas/plans, Telegram Stars boundary, priority queue, atomic settlement и restart reconciliation.
+- Phase 12 реализована локально: OCR, document/image AI, versioned routing и operation usage; live semantic evaluation ожидает API key.

@@ -15,6 +15,7 @@ from diva.infrastructure.database.repositories import (
     SQLiteJobRepository,
     SQLiteOperationEventRepository,
     SQLiteOperationRepository,
+    SQLiteOperationUsageRepository,
     SQLiteSessionRepository,
     SQLiteTranscriptRepository,
 )
@@ -34,6 +35,7 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._deliveries: SQLiteDeliveryRepository | None = None
         self._transcripts: SQLiteTranscriptRepository | None = None
         self._billing: SQLiteBillingRepository | None = None
+        self._operation_usage: SQLiteOperationUsageRepository | None = None
         self._finished = False
 
     @property
@@ -84,6 +86,12 @@ class SQLiteUnitOfWork(UnitOfWork):
             raise RuntimeError("unit of work is not active")
         return self._billing
 
+    @property
+    def operation_usage(self) -> SQLiteOperationUsageRepository:
+        if self._operation_usage is None:
+            raise RuntimeError("unit of work is not active")
+        return self._operation_usage
+
     def __enter__(self) -> Self:
         if self._connection is not None:
             raise RuntimeError("unit of work is already active")
@@ -102,6 +110,7 @@ class SQLiteUnitOfWork(UnitOfWork):
         self._deliveries = SQLiteDeliveryRepository(connection)
         self._transcripts = SQLiteTranscriptRepository(connection)
         self._billing = SQLiteBillingRepository(connection)
+        self._operation_usage = SQLiteOperationUsageRepository(connection)
         self._finished = False
         return self
 
@@ -126,6 +135,7 @@ class SQLiteUnitOfWork(UnitOfWork):
             self._deliveries = None
             self._transcripts = None
             self._billing = None
+            self._operation_usage = None
             self._finished = False
 
     def commit(self) -> None:

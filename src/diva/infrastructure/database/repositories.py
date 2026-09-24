@@ -14,6 +14,7 @@ from diva.application.ports.repositories import (
     JobRepository,
     OperationEventRepository,
     OperationRepository,
+    OperationUsageRepository,
     SessionRepository,
     TranscriptRepository,
 )
@@ -45,6 +46,7 @@ from diva.core.operations import Operation, OperationStatus
 from diva.core.sessions import Session
 from diva.core.time import as_utc
 from diva.core.transcripts import Transcript, TranscriptSegment, TranscriptSource
+from diva.core.usage import OperationUsage
 
 
 def _encode_time(value: datetime) -> str:
@@ -1187,3 +1189,67 @@ class SQLiteBillingRepository(BillingRepository):
             (user_id.value,),
         ).fetchall()
         return [_quota_counter_from_row(row) for row in rows]
+
+
+def _operation_usage_from_row(row: sqlite3.Row) -> OperationUsage:
+    return OperationUsage(
+        OperationId.parse(str(row["operation_id"])),
+        str(row["usage_key"]),
+        str(row["provider"]),
+        str(row["model"]),
+        int(row["input_units"]),
+        int(row["output_units"]),
+        int(row["cost_microunits"]),
+        _decode_time(str(row["recorded_at"])),
+    )
+
+
+class SQLiteOperationUsageRepository(OperationUsageRepository):
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get(self, operation_id: OperationId, usage_key: str) -> OperationUsage | None:
+        row = self._connection.execute(
+            """
+            SELECT * FROM operation_usage WHERE operation_id = ? AND usage_key = ?
+            """,
+            (str(operation_id), usage_key),
+        ).fetchone()
+        return None if row is None else _operation_usage_from_row(row)
+
+    def get_or_add(self, usage: OperationUsage) -> tuple[OperationUsage, bool]:
+        existing = self.get(usage.operation_id, usage.usage_key)
+        if existing is not None:
+            return existing, False
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO operation_usage(
+                    operation_id, usage_key, provider, model, input_units,
+                    output_units, cost_microunits, recorded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(usage.operation_id),
+                    usage.usage_key,
+                    usage.provider,
+                    usage.model,
+                    usage.input_units,
+                    usage.output_units,
+                    usage.cost_microunits,
+                    _encode_time(usage.recorded_at),
+                ),
+            )
+        except sqlite3.IntegrityError as error:
+            raise ConflictError("operation usage could not be created") from error
+        return usage, True
+
+    def list_for_operation(self, operation_id: OperationId) -> list[OperationUsage]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM operation_usage WHERE operation_id = ?
+            ORDER BY recorded_at, usage_key
+            """,
+            (str(operation_id),),
+        ).fetchall()
+        return [_operation_usage_from_row(row) for row in rows]

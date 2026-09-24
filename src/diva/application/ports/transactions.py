@@ -12,6 +12,7 @@ from diva.application.ports.repositories import (
     JobRepository,
     OperationEventRepository,
     OperationRepository,
+    OperationUsageRepository,
     SessionRepository,
     TranscriptRepository,
 )
@@ -43,6 +44,9 @@ class UnitOfWork(Protocol):
 
     @property
     def billing(self) -> BillingRepository: ...
+
+    @property
+    def operation_usage(self) -> OperationUsageRepository: ...
 
     def __enter__(self) -> Self: ...
 

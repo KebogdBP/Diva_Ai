@@ -21,6 +21,13 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.transcription_model == "whisper-1"
     assert settings.knowledge_enabled is False
     assert settings.knowledge_model == "gpt-6-luna"
+    assert settings.ocr_enabled is False
+    assert settings.advanced_document_ai_enabled is False
+    assert settings.advanced_image_ai_enabled is False
+    assert settings.advanced_routing_version == "advanced-v1"
+    assert settings.advanced_document_model == "gpt-6-luna"
+    assert settings.image_ai_model == "gpt-image-2.5-sunburst"
+    assert settings.openai_images_endpoint == "https://api.openai.com/v1/images"
     assert settings.telegram_request_timeout_seconds == 60
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
@@ -54,6 +61,13 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_TRANSCRIPTION_ENABLED": "yes",
             "DIVA_KNOWLEDGE_ENABLED": "on",
             "DIVA_KNOWLEDGE_MODEL": " custom-model ",
+            "DIVA_OCR_ENABLED": "yes",
+            "DIVA_ADVANCED_DOCUMENT_AI_ENABLED": "on",
+            "DIVA_ADVANCED_IMAGE_AI_ENABLED": "true",
+            "DIVA_ADVANCED_ROUTING_VERSION": " routes-v2 ",
+            "DIVA_ADVANCED_DOCUMENT_MODEL": " doc-model ",
+            "DIVA_IMAGE_AI_MODEL": " image-model ",
+            "OPENAI_IMAGES_ENDPOINT": " http://localhost:9002/v1/images/ ",
             "DIVA_TELEGRAM_COMMON_ENABLED": "off",
             "DIVA_TELEGRAM_FILE_INTAKE_ENABLED": "no",
             "DIVA_BILLING_ENABLED": "yes",
@@ -84,6 +98,13 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.transcription_enabled is True
     assert settings.knowledge_enabled is True
     assert settings.knowledge_model == "custom-model"
+    assert settings.ocr_enabled is True
+    assert settings.advanced_document_ai_enabled is True
+    assert settings.advanced_image_ai_enabled is True
+    assert settings.advanced_routing_version == "routes-v2"
+    assert settings.advanced_document_model == "doc-model"
+    assert settings.image_ai_model == "image-model"
+    assert settings.openai_images_endpoint == "http://localhost:9002/v1/images"
     assert settings.telegram_common_enabled is False
     assert settings.telegram_file_intake_enabled is False
     assert settings.billing_enabled is True
@@ -117,6 +138,9 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_DOCUMENT_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TRANSCRIPTION_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_KNOWLEDGE_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_OCR_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_ADVANCED_DOCUMENT_AI_ENABLED", "sometimes", "must be a boolean"),
+        ("DIVA_ADVANCED_IMAGE_AI_ENABLED", "sometimes", "must be a boolean"),
         ("TELEGRAM_API_BASE_URL", "localhost:8081", "absolute HTTP"),
         ("TELEGRAM_API_BASE_URL", "http://user:pass@localhost", "credentials"),
         ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
@@ -126,6 +150,11 @@ def test_load_settings_normalizes_values() -> None:
         ("OPENAI_RESPONSES_ENDPOINT", "http://u:p@localhost", "credentials"),
         ("DIVA_TRANSCRIPTION_MODEL", " ", "must not be empty"),
         ("DIVA_KNOWLEDGE_MODEL", " ", "must not be empty"),
+        ("DIVA_ADVANCED_ROUTING_VERSION", " ", "must not be empty"),
+        ("DIVA_ADVANCED_DOCUMENT_MODEL", " ", "must not be empty"),
+        ("DIVA_IMAGE_AI_MODEL", " ", "must not be empty"),
+        ("OPENAI_IMAGES_ENDPOINT", "localhost", "absolute HTTP"),
+        ("OPENAI_IMAGES_ENDPOINT", "http://u:p@localhost", "credentials"),
         ("DIVA_TELEGRAM_UPLOAD_MAX_BYTES", "0", "positive integer"),
         ("DIVA_HTTP_DOWNLOAD_MAX_BYTES", "-1", "positive integer"),
         ("DIVA_MINIMUM_FREE_DISK_BYTES", "invalid", "positive integer"),
@@ -199,6 +228,18 @@ def test_enabled_knowledge_requires_openai_key() -> None:
         }
     )
     assert configured.knowledge_enabled is True
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["DIVA_ADVANCED_DOCUMENT_AI_ENABLED", "DIVA_ADVANCED_IMAGE_AI_ENABLED"],
+)
+def test_enabled_advanced_provider_requires_openai_key(flag: str) -> None:
+    with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
+        load_settings({flag: "true"})
+
+    configured = load_settings({flag: "true", "OPENAI_API_KEY": "secret"})
+    assert configured.openai_api_key == "secret"
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", " TRUE "])

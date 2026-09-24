@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import pytest
+
+from diva.core.errors import ValidationError
+from diva.core.identifiers import ArtifactId, ChatId, OperationId, UserId
+from diva.intelligence.durable_advanced import AdvancedActionResult, AdvancedTask
+from diva.interfaces.telegram.advanced_router import build_advanced_router, handle_advanced
+from diva.interfaces.telegram.presenters import RussianPresenter
+
+ARTIFACT_1 = ArtifactId(UUID("10000000-0000-4000-8000-000000000001"))
+ARTIFACT_2 = ArtifactId(UUID("10000000-0000-4000-8000-000000000002"))
+OPERATION = OperationId(UUID("20000000-0000-4000-8000-000000000001"))
+
+
+@dataclass
+class Gateway:
+    calls: list[tuple[AdvancedTask, tuple[ArtifactId, ...], str]] = field(default_factory=list)
+
+    async def enqueue(self, task, artifact_ids, argument, **kwargs):
+        self.calls.append((task, artifact_ids, argument))
+        return AdvancedActionResult(OPERATION, False, True)
+
+
+def message(text: str) -> Any:
+    return type("Message", (), {"text": text, "message_id": 7, "answer": AsyncMock()})()
+
+
+@pytest.mark.parametrize(
+    ("command", "text", "task", "ids", "argument"),
+    [
+        ("ocr", f"/ocr {ARTIFACT_1}", AdvancedTask.OCR, (ARTIFACT_1,), ""),
+        (
+            "doccompare",
+            f"/doccompare {ARTIFACT_1} {ARTIFACT_2}",
+            AdvancedTask.COMPARE,
+            (ARTIFACT_1, ARTIFACT_2),
+            "",
+        ),
+        (
+            "docextract",
+            f"/docextract {ARTIFACT_1} number,date",
+            AdvancedTask.EXTRACT,
+            (ARTIFACT_1,),
+            "number,date",
+        ),
+        (
+            "aigenerate",
+            "/aigenerate a blue geometric bird",
+            AdvancedTask.GENERATE,
+            (),
+            "a blue geometric bird",
+        ),
+    ],
+)
+def test_advanced_commands_map_to_gateway(command, text, task, ids, argument) -> None:
+    gateway = Gateway()
+    item = message(text)
+
+    asyncio.run(handle_advanced(item, gateway, UserId(42), ChatId(100), command))
+
+    assert gateway.calls == [(task, ids, argument)]
+    assert "поставлена в очередь" in item.answer.await_args.args[0]
+
+
+def test_advanced_command_rejects_missing_arguments() -> None:
+    with pytest.raises(ValidationError, match="Используйте"):
+        asyncio.run(
+            handle_advanced(
+                message("/docextract"),
+                Gateway(),
+                UserId(42),
+                ChatId(100),
+                "docextract",
+            )
+        )
+
+
+def test_advanced_router_registers_eight_commands() -> None:
+    router = build_advanced_router(Gateway(), RussianPresenter())
+    assert router.name == "advanced"
+    assert len(router.message.handlers) == 8

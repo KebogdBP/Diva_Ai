@@ -36,6 +36,13 @@ class Settings:
     transcription_model: str = "whisper-1"
     knowledge_enabled: bool = False
     knowledge_model: str = "gpt-6-luna"
+    ocr_enabled: bool = False
+    advanced_document_ai_enabled: bool = False
+    advanced_image_ai_enabled: bool = False
+    advanced_routing_version: str = "advanced-v1"
+    advanced_document_model: str = "gpt-6-luna"
+    image_ai_model: str = "gpt-image-2.5-sunburst"
+    openai_images_endpoint: str = "https://api.openai.com/v1/images"
     telegram_request_timeout_seconds: int = 60
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
@@ -71,6 +78,13 @@ class Settings:
             f"transcription_model={self.transcription_model!r}, "
             f"knowledge_enabled={self.knowledge_enabled!r}, "
             f"knowledge_model={self.knowledge_model!r}, "
+            f"ocr_enabled={self.ocr_enabled!r}, "
+            f"advanced_document_ai_enabled={self.advanced_document_ai_enabled!r}, "
+            f"advanced_image_ai_enabled={self.advanced_image_ai_enabled!r}, "
+            f"advanced_routing_version={self.advanced_routing_version!r}, "
+            f"advanced_document_model={self.advanced_document_model!r}, "
+            f"image_ai_model={self.image_ai_model!r}, "
+            f"openai_images_endpoint={self.openai_images_endpoint!r}, "
             f"telegram_request_timeout_seconds={self.telegram_request_timeout_seconds!r}, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
@@ -145,6 +159,15 @@ def load_settings(
     transcription_model = source.get("DIVA_TRANSCRIPTION_MODEL", "whisper-1").strip()
     knowledge_enabled = _parse_boolean(source, "DIVA_KNOWLEDGE_ENABLED", default=False)
     knowledge_model = source.get("DIVA_KNOWLEDGE_MODEL", "gpt-6-luna").strip()
+    ocr_enabled = _parse_boolean(source, "DIVA_OCR_ENABLED", default=False)
+    document_ai_enabled = _parse_boolean(source, "DIVA_ADVANCED_DOCUMENT_AI_ENABLED", default=False)
+    image_ai_enabled = _parse_boolean(source, "DIVA_ADVANCED_IMAGE_AI_ENABLED", default=False)
+    advanced_routing_version = source.get("DIVA_ADVANCED_ROUTING_VERSION", "advanced-v1").strip()
+    advanced_document_model = source.get("DIVA_ADVANCED_DOCUMENT_MODEL", "gpt-6-luna").strip()
+    image_ai_model = source.get("DIVA_IMAGE_AI_MODEL", "gpt-image-2.5-sunburst").strip()
+    openai_images_endpoint = source.get(
+        "OPENAI_IMAGES_ENDPOINT", "https://api.openai.com/v1/images"
+    ).strip()
 
     if raw_environment not in _ENVIRONMENTS:
         choices = ", ".join(sorted(_ENVIRONMENTS))
@@ -177,7 +200,9 @@ def load_settings(
         raise ConfigurationError("OPENAI_RESPONSES_ENDPOINT must be an absolute HTTP(S) URL")
     if parsed_responses_url.username is not None or parsed_responses_url.password is not None:
         raise ConfigurationError("OPENAI_RESPONSES_ENDPOINT must not contain credentials")
-    if (transcription_enabled or knowledge_enabled) and not raw_openai_api_key:
+    if (
+        transcription_enabled or knowledge_enabled or document_ai_enabled or image_ai_enabled
+    ) and not raw_openai_api_key:
         raise ConfigurationError("OPENAI_API_KEY is required when OpenAI features are enabled")
     if not transcription_model:
         raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must not be empty")
@@ -185,6 +210,17 @@ def load_settings(
         raise ConfigurationError("DIVA_TRANSCRIPTION_MODEL must be whisper-1")
     if not knowledge_model:
         raise ConfigurationError("DIVA_KNOWLEDGE_MODEL must not be empty")
+    if not advanced_routing_version:
+        raise ConfigurationError("DIVA_ADVANCED_ROUTING_VERSION must not be empty")
+    if not advanced_document_model:
+        raise ConfigurationError("DIVA_ADVANCED_DOCUMENT_MODEL must not be empty")
+    if not image_ai_model:
+        raise ConfigurationError("DIVA_IMAGE_AI_MODEL must not be empty")
+    parsed_images_url = urlsplit(openai_images_endpoint)
+    if parsed_images_url.scheme not in {"http", "https"} or parsed_images_url.hostname is None:
+        raise ConfigurationError("OPENAI_IMAGES_ENDPOINT must be an absolute HTTP(S) URL")
+    if parsed_images_url.username is not None or parsed_images_url.password is not None:
+        raise ConfigurationError("OPENAI_IMAGES_ENDPOINT must not contain credentials")
 
     return Settings(
         environment=cast(Environment, raw_environment),
@@ -199,6 +235,13 @@ def load_settings(
         transcription_model=transcription_model,
         knowledge_enabled=knowledge_enabled,
         knowledge_model=knowledge_model,
+        ocr_enabled=ocr_enabled,
+        advanced_document_ai_enabled=document_ai_enabled,
+        advanced_image_ai_enabled=image_ai_enabled,
+        advanced_routing_version=advanced_routing_version,
+        advanced_document_model=advanced_document_model,
+        image_ai_model=image_ai_model,
+        openai_images_endpoint=openai_images_endpoint.rstrip("/"),
         telegram_request_timeout_seconds=_parse_positive_integer(
             source,
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS",

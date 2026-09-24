@@ -115,3 +115,37 @@ def test_composition_root_builds_shared_ai_worker_and_knowledge_router(tmp_path:
     assert "knowledge" in router_names
     assert len(application.background_services) == 6
     asyncio.run(application.bot.session.close())
+
+
+def test_composition_root_builds_advanced_router_and_shared_worker(tmp_path: Path) -> None:
+    configured = settings(tmp_path)
+    configured = Settings(
+        environment=configured.environment,
+        data_dir=configured.data_dir,
+        log_level=configured.log_level,
+        telegram_bot_token=configured.telegram_bot_token,
+        openai_api_key="openai-test-key",
+        ocr_enabled=True,
+        advanced_document_ai_enabled=True,
+        advanced_image_ai_enabled=True,
+    )
+    application = build_telegram_application(configured, migrations_dir=MIGRATIONS_DIR)
+
+    assert "advanced" in [router.name for router in application.dispatcher.sub_routers]
+    assert len(application.background_services) == 6
+    asyncio.run(application.bot.session.close())
+
+
+def test_composition_root_can_enable_billing_router_without_provider_key(tmp_path: Path) -> None:
+    configured = settings(tmp_path)
+    configured = Settings(
+        environment=configured.environment,
+        data_dir=configured.data_dir,
+        log_level=configured.log_level,
+        telegram_bot_token=configured.telegram_bot_token,
+        billing_enabled=True,
+    )
+    application = build_telegram_application(configured, migrations_dir=MIGRATIONS_DIR)
+
+    assert "billing" in [router.name for router in application.dispatcher.sub_routers]
+    asyncio.run(application.bot.session.close())

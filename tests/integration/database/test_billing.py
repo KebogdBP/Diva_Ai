@@ -85,6 +85,7 @@ def test_payment_callback_is_idempotent_across_service_restart(tmp_path: Path) -
     assert first.credited
     assert not replay.credited
     assert restarted.account(USER).credits_available == 100
+    assert restarted.account(USER).plan_id == "pro"
     diagnostics = restarted.support_diagnostics(USER)
     assert diagnostics.payment_event_count == 1
     assert not hasattr(diagnostics, "invoice_payload")

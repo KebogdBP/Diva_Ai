@@ -36,6 +36,7 @@ from diva.application.media_workflow import MediaWorkflow
 from diva.application.ports.files import ContentSource
 from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShellService
+from diva.application.usage import OperationUsageService
 from diva.core.artifacts import Artifact
 from diva.core.capabilities import CapabilityRegistry, ResourceClass
 from diva.core.documents import PageSelection
@@ -53,7 +54,9 @@ from diva.infrastructure.documents.local import LocalDocumentProcessor
 from diva.infrastructure.images.pillow import PillowImageProcessor
 from diva.infrastructure.intake.telegram import TelegramContentSource
 from diva.infrastructure.intelligence.audio import FFmpegAudioPreparer
+from diva.infrastructure.intelligence.local_ocr import LocalOCRProvider
 from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
+from diva.infrastructure.intelligence.openai_images import OpenAIImageProvider
 from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLanguageModel
 from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
@@ -64,12 +67,22 @@ from diva.infrastructure.resource_limiter import InProcessResourceLimiter
 from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.infrastructure.telegram.session import build_telegram_session
+from diva.intelligence.document_ai import DocumentIntelligenceService
 from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
+from diva.intelligence.durable_advanced import DurableAdvancedService, QueuedAdvanced
 from diva.intelligence.durable_knowledge import DurableKnowledgeService, QueuedKnowledge
 from diva.intelligence.exports import TranscriptExporter
+from diva.intelligence.image_ai import (
+    ImageAIService,
+    ImageAITask,
+    ImageProviderRoute,
+    VersionedImageAIRouter,
+)
 from diva.intelligence.knowledge import KnowledgeService
 from diva.intelligence.language import ModelBudget
+from diva.intelligence.routing import LanguageModelRoute, VersionedLanguageModelRouter
 from diva.intelligence.transcription import TranscriptionService
+from diva.interfaces.telegram.advanced_router import build_advanced_router
 from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
 from diva.interfaces.telegram.billing_router import build_billing_router
 from diva.interfaces.telegram.common_router import build_common_router
@@ -79,6 +92,7 @@ from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.router_registry import RouterRegistry
 from diva.interfaces.telegram.transcription_router import build_transcription_router
+from diva.modules.advanced.manifest import advanced_capabilities
 from diva.modules.audio.manifest import audio_capabilities
 from diva.modules.audio.service import (
     AudioConvertCommand,
@@ -149,12 +163,18 @@ def build_telegram_application(
         + knowledge_capabilities(enabled=settings.knowledge_enabled)
         + image_capabilities(enabled=settings.image_enabled)
         + document_capabilities(enabled=settings.document_enabled)
+        + advanced_capabilities(
+            ocr_enabled=settings.ocr_enabled,
+            document_ai_enabled=settings.advanced_document_ai_enabled,
+            image_ai_enabled=settings.advanced_image_ai_enabled,
+        )
     )
     billing = BillingService(
         lambda: SQLiteUnitOfWork(factory),
         clock,
         uuid4,
     )
+    usage = OperationUsageService(lambda: SQLiteUnitOfWork(factory))
     durable_jobs = DurableJobService(
         lambda: SQLiteUnitOfWork(factory),
         clock,
@@ -572,7 +592,9 @@ def build_telegram_application(
         max_bytes=25 * 1024 * 1024,
         minimum_free_bytes=settings.minimum_free_disk_bytes,
         ttl=timedelta(hours=1),
-        allowed_mime_types=frozenset({"application/pdf", "application/zip", "text/plain"}),
+        allowed_mime_types=frozenset(
+            {"application/pdf", "application/zip", "image/png", "text/plain"}
+        ),
     )
     external_ai_handlers: dict[str, DurableJobHandler] = {}
     transcription_gateway: QueuedTranscriptions | None = None
@@ -630,6 +652,78 @@ def build_telegram_application(
         )
         knowledge_gateway = QueuedKnowledge(knowledge_service)
         external_ai_handlers["knowledge"] = knowledge_service.handle
+
+    advanced_gateway: QueuedAdvanced | None = None
+    if (
+        settings.ocr_enabled
+        or settings.advanced_document_ai_enabled
+        or settings.advanced_image_ai_enabled
+    ):
+        advanced_api_key = settings.openai_api_key
+        if (
+            settings.advanced_document_ai_enabled or settings.advanced_image_ai_enabled
+        ) and advanced_api_key is None:
+            raise ConfigurationError("OPENAI_API_KEY is required when Advanced AI is enabled")
+        document_intelligence: DocumentIntelligenceService | None = None
+        if settings.advanced_document_ai_enabled:
+            if advanced_api_key is None:
+                raise ConfigurationError("OPENAI_API_KEY is required for document AI")
+            language_router = VersionedLanguageModelRouter(
+                settings.advanced_routing_version,
+                (
+                    LanguageModelRoute(
+                        "openai-document-v1",
+                        OpenAIStructuredLanguageModel(
+                            advanced_api_key,
+                            endpoint=settings.openai_responses_endpoint,
+                        ),
+                        frozenset({"document.understand", "document.compare", "document.extract"}),
+                    ),
+                ),
+            )
+            document_intelligence = DocumentIntelligenceService(
+                language_router,
+                model=settings.advanced_document_model,
+            )
+        image_intelligence: ImageAIService | None = None
+        if settings.advanced_image_ai_enabled:
+            if advanced_api_key is None:
+                raise ConfigurationError("OPENAI_API_KEY is required for image AI")
+            image_router = VersionedImageAIRouter(
+                settings.advanced_routing_version,
+                (
+                    ImageProviderRoute(
+                        "openai-images-v1",
+                        OpenAIImageProvider(
+                            advanced_api_key,
+                            base_url=settings.openai_images_endpoint,
+                        ),
+                        frozenset(ImageAITask),
+                    ),
+                ),
+            )
+            image_intelligence = ImageAIService(
+                image_router,
+                model=settings.image_ai_model,
+            )
+        advanced_service = DurableAdvancedService(
+            lambda: SQLiteUnitOfWork(factory),
+            durable_jobs,
+            billing,
+            usage,
+            LocalOCRProvider(store, process_runner),
+            document_intelligence,
+            image_intelligence,
+            store,
+            intake,
+            delivery,
+            capabilities,
+            text_result_policy,
+            clock,
+            uuid4,
+        )
+        advanced_gateway = QueuedAdvanced(advanced_service)
+        external_ai_handlers["advanced"] = advanced_service.handle
 
     external_ai_worker: DurableJobWorker | None = None
     if external_ai_handlers:
@@ -694,6 +788,12 @@ def build_telegram_application(
         registry.register(
             "knowledge",
             build_knowledge_router(knowledge_gateway, presenter),
+            enabled=True,
+        )
+    if advanced_gateway is not None:
+        registry.register(
+            "advanced",
+            build_advanced_router(advanced_gateway, presenter),
             enabled=True,
         )
 

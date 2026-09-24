@@ -195,7 +195,10 @@ class BillingService:
                 unit_of_work.commit()
                 return PaymentReceipt(existing, False)
             account = self._account(unit_of_work.billing, user_id)
-            credited = account.grant(offer.credits, at=self._clock.now())
+            credited = replace(
+                account.grant(offer.credits, at=self._clock.now()),
+                plan_id="pro",
+            )
             unit_of_work.billing.add_payment_event(event)
             unit_of_work.billing.save_account(
                 credited,

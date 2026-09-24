@@ -29,6 +29,7 @@ from diva.core.jobs import Job, JobLease
 from diva.core.operations import Operation
 from diva.core.sessions import Session
 from diva.core.transcripts import Transcript
+from diva.core.usage import OperationUsage
 
 
 class OperationRepository(Protocol):
@@ -188,3 +189,11 @@ class BillingRepository(Protocol):
     def save_quota(self, counter: QuotaCounter, *, expected_updated_at: datetime) -> None: ...
 
     def list_quotas_for_user(self, user_id: UserId) -> Sequence[QuotaCounter]: ...
+
+
+class OperationUsageRepository(Protocol):
+    def get(self, operation_id: OperationId, usage_key: str) -> OperationUsage | None: ...
+
+    def get_or_add(self, usage: OperationUsage) -> tuple[OperationUsage, bool]: ...
+
+    def list_for_operation(self, operation_id: OperationId) -> Sequence[OperationUsage]: ...

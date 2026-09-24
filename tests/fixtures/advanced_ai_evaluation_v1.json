@@ -1,0 +1,77 @@
+{
+  "version": "advanced-ai-eval-v1",
+  "profiles": [
+    {
+      "id": "ocr-ru-invoice",
+      "capability": "advanced.ocr",
+      "language": "ru",
+      "evaluator": "expected_terms",
+      "threshold": 1.0,
+      "expected_terms": ["счёт", "42", "100"],
+      "budget": {"max_input_units": 2, "max_output_units": 1000, "max_cost_microunits": 0}
+    },
+    {
+      "id": "understand-en-contract",
+      "capability": "advanced.understand",
+      "language": "en",
+      "evaluator": "expected_terms",
+      "threshold": 1.0,
+      "expected_terms": ["contract", "renewal", "warning"],
+      "budget": {"max_input_units": 4000, "max_output_units": 800, "max_cost_microunits": 50000}
+    },
+    {
+      "id": "compare-ru-terms",
+      "capability": "advanced.compare",
+      "language": "ru",
+      "evaluator": "expected_terms",
+      "threshold": 1.0,
+      "expected_terms": ["сумма", "срок", "изменён"],
+      "budget": {"max_input_units": 8000, "max_output_units": 1000, "max_cost_microunits": 80000}
+    },
+    {
+      "id": "extract-mixed-invoice",
+      "capability": "advanced.extract",
+      "language": "mixed",
+      "evaluator": "expected_terms",
+      "threshold": 1.0,
+      "expected_terms": ["invoice_number", "42", "total", "100 rub"],
+      "budget": {"max_input_units": 4000, "max_output_units": 500, "max_cost_microunits": 50000}
+    },
+    {
+      "id": "upscale-structural",
+      "capability": "advanced.upscale",
+      "language": "none",
+      "evaluator": "image_contract",
+      "threshold": 1.0,
+      "expected_terms": ["valid_image", "larger_dimensions", "bounded_output"],
+      "budget": {"max_input_units": 20000000, "max_output_units": 20000000, "max_cost_microunits": 500000}
+    },
+    {
+      "id": "background-alpha",
+      "capability": "advanced.remove_background",
+      "language": "none",
+      "evaluator": "image_contract",
+      "threshold": 1.0,
+      "expected_terms": ["valid_png", "alpha_channel", "bounded_output"],
+      "budget": {"max_input_units": 20000000, "max_output_units": 20000000, "max_cost_microunits": 500000}
+    },
+    {
+      "id": "style-adherence",
+      "capability": "advanced.style",
+      "language": "en",
+      "evaluator": "live_semantic_and_image_contract",
+      "threshold": 0.8,
+      "expected_terms": ["valid_image", "subject_preserved", "style_adherence"],
+      "budget": {"max_input_units": 20000000, "max_output_units": 20000000, "max_cost_microunits": 500000}
+    },
+    {
+      "id": "generation-adherence",
+      "capability": "advanced.generate",
+      "language": "en",
+      "evaluator": "live_semantic_and_image_contract",
+      "threshold": 0.8,
+      "expected_terms": ["valid_image", "prompt_adherence", "no_extra_text"],
+      "budget": {"max_input_units": 4000, "max_output_units": 20000000, "max_cost_microunits": 500000}
+    }
+  ]
+}

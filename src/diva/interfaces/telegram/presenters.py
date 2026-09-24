@@ -72,6 +72,7 @@ class RussianPresenter:
         return (
             f"Последняя операция: {summary.capability_id}\n"
             f"Статус: {_STATUS_LABELS[summary.status]}\n"
+            f"Фактическая стоимость: {summary.cost_microunits} μ-credit\n"
             f"ID: {summary.operation_id}"
         )
 

@@ -30,6 +30,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0009-bounded-pillow-image-module.md`](docs/adr/0009-bounded-pillow-image-module.md).
 - [`docs/adr/0010-bounded-local-document-toolchain.md`](docs/adr/0010-bounded-local-document-toolchain.md).
 - [`docs/adr/0011-integer-credit-ledger-and-telegram-stars.md`](docs/adr/0011-integer-credit-ledger-and-telegram-stars.md).
+- [`docs/adr/0012-versioned-advanced-ai-routing.md`](docs/adr/0012-versioned-advanced-ai-routing.md).
 
 ## Границы проекта
 
@@ -113,6 +114,15 @@ append-only и идемпотентны, credits резервируются на
 terminal transition. План задаёт приоритет durable-очереди, но не обходит resource/per-user limits.
 Support diagnostics показывает только статусы и счётчики без содержимого пользовательских файлов.
 Подробности — ADR-0011.
+
+Phase 12 добавляет команды `/ocr`, `/docunderstand`, `/doccompare`, `/docextract`, `/aiupscale`,
+`/aibackground`, `/aistyle` и `/aigenerate`. OCR использует bounded local pypdf/python-docx,
+Poppler и Tesseract; document/image AI проходит versioned provider router с fallback только при
+временной недоступности. Все группы выключены по умолчанию (`DIVA_OCR_ENABLED`,
+`DIVA_ADVANCED_DOCUMENT_AI_ENABLED`, `DIVA_ADVANCED_IMAGE_AI_ENABLED`), а внешние группы требуют
+`OPENAI_API_KEY` и Pro entitlement. Фактические integer usage/cost rows сохраняются по operation и
+видны через `/status`. Evaluation budgets и thresholds описаны в
+[`docs/product/advanced-ai-evaluation.md`](docs/product/advanced-ai-evaluation.md) и ADR-0012.
 
 Актуальный прогресс находится в [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md).
 

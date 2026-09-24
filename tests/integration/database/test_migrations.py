@@ -21,8 +21,8 @@ APPLIED_AT = datetime(2026, 9, 23, 18, tzinfo=UTC)
 def test_migrate_empty_database_and_repeat_safely(tmp_path: Path) -> None:
     connection = open_connection(tmp_path / "diva.sqlite3")
 
-    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 5
-    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 5
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 6
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 6
 
     tables = {
         str(row[0])
@@ -49,6 +49,7 @@ def test_migrate_empty_database_and_repeat_safely(tmp_path: Path) -> None:
         "credit_reservations",
         "payment_events",
         "quota_counters",
+        "operation_usage",
     } <= tables
     assert [tuple(row) for row in migration_rows] == [
         (1, "0001_operation_lifecycle.sql", APPLIED_AT.isoformat(timespec="microseconds")),
@@ -56,6 +57,7 @@ def test_migrate_empty_database_and_repeat_safely(tmp_path: Path) -> None:
         (3, "0003_durable_execution.sql", APPLIED_AT.isoformat(timespec="microseconds")),
         (4, "0004_transcripts.sql", APPLIED_AT.isoformat(timespec="microseconds")),
         (5, "0005_billing_and_priority.sql", APPLIED_AT.isoformat(timespec="microseconds")),
+        (6, "0006_operation_usage.sql", APPLIED_AT.isoformat(timespec="microseconds")),
     ]
     assert foreign_keys == 1
 
@@ -82,7 +84,7 @@ def test_migrate_existing_phase_five_database_to_durable_schema(tmp_path: Path) 
     connection = open_connection(tmp_path / "upgrade.sqlite3")
     assert migrate(connection, old_migrations, applied_at=APPLIED_AT) == 2
 
-    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 5
+    assert migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT) == 6
     tables = {
         str(row[0])
         for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -97,12 +99,12 @@ def test_migrate_rejects_database_newer_than_available_code(tmp_path: Path) -> N
     connection.execute(
         """
         INSERT INTO schema_migrations(version, name, checksum, applied_at)
-        VALUES (6, '0006_future.sql', 'future', ?)
+        VALUES (7, '0007_future.sql', 'future', ?)
         """,
         (APPLIED_AT.isoformat(timespec="microseconds"),),
     )
 
-    with pytest.raises(MigrationError, match="unknown migration versions: 6"):
+    with pytest.raises(MigrationError, match="unknown migration versions: 7"):
         migrate(connection, MIGRATIONS_DIR, applied_at=APPLIED_AT)
     connection.close()
 
