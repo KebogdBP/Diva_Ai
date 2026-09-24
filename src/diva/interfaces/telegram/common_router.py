@@ -1,10 +1,17 @@
 """Thin Telegram handlers for commands shared by every capability."""
 
+# ruff: noqa: RUF001 - user-facing text is intentionally Russian.
+
 from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import (
+    CallbackQuery,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+)
 
 from diva.application.session_service import TelegramShell
 from diva.core.errors import ValidationError
@@ -17,6 +24,23 @@ from diva.interfaces.telegram.middleware import (
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
 
+MENU_LINK = "🔗 Скачать по ссылке"
+MENU_FILE = "📎 Обработать файл"
+MENU_STATUS = "📊 Статус"
+MENU_HELP = "ℹ️ Помощь"
+
+
+def main_menu_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text=MENU_LINK), KeyboardButton(text=MENU_FILE)],
+            [KeyboardButton(text=MENU_STATUS), KeyboardButton(text=MENU_HELP)],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="Пришлите ссылку или файл",
+    )
+
 
 async def handle_start(
     message: Message,
@@ -26,7 +50,7 @@ async def handle_start(
     chat_id: ChatId,
 ) -> None:
     await shell.start(user_id, chat_id)
-    await message.answer(presenter.start())
+    await message.answer(presenter.start(), reply_markup=main_menu_keyboard())
 
 
 async def handle_help(
@@ -35,7 +59,7 @@ async def handle_help(
     presenter: RussianPresenter,
 ) -> None:
     capabilities = await shell.enabled_capabilities()
-    await message.answer(presenter.help(capabilities))
+    await message.answer(presenter.help(capabilities), reply_markup=main_menu_keyboard())
 
 
 async def handle_status(
@@ -88,6 +112,14 @@ def build_common_router(shell: TelegramShell, presenter: RussianPresenter) -> Ro
     async def cancel(message: Message, user_id: UserId) -> None:
         await handle_cancel(message, shell, presenter, user_id)
 
+    async def link_hint(message: Message) -> None:
+        await message.answer("Пришлите ссылку одним сообщением — я покажу варианты кнопками.")
+
+    async def file_hint(message: Message) -> None:
+        await message.answer(
+            "Нажмите 📎 рядом с полем ввода и отправьте видео, аудио, изображение или документ."
+        )
+
     async def operation_callback(callback: CallbackQuery, user_id: UserId) -> None:
         await handle_operation_callback(callback, shell, presenter, user_id)
 
@@ -95,6 +127,10 @@ def build_common_router(shell: TelegramShell, presenter: RussianPresenter) -> Ro
     router.message.register(help_command, Command("help"))
     router.message.register(status, Command("status"))
     router.message.register(cancel, Command("cancel"))
+    router.message.register(link_hint, F.text == MENU_LINK)
+    router.message.register(file_hint, F.text == MENU_FILE)
+    router.message.register(status, F.text == MENU_STATUS)
+    router.message.register(help_command, F.text == MENU_HELP)
     router.callback_query.register(operation_callback, F.data.startswith("d:"))
 
     for observer in (router.message, router.callback_query):

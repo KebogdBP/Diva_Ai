@@ -88,6 +88,8 @@ from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
 from diva.interfaces.telegram.billing_router import build_billing_router
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.file_router import build_file_router
+from diva.interfaces.telegram.input_router import build_input_router
+from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
 from diva.interfaces.telegram.knowledge_router import build_knowledge_router
 from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
@@ -155,8 +157,10 @@ def build_telegram_application(
         session=build_telegram_session(
             api_base_url=settings.telegram_api_base_url,
             timeout_seconds=settings.telegram_request_timeout_seconds,
+            local_files_root=settings.telegram_local_files_root,
         ),
     )
+    failure_notifier = TelegramJobFailureNotifier(bot)
     capabilities = CapabilityRegistry(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)
@@ -750,6 +754,7 @@ def build_telegram_application(
             heartbeat_interval_seconds=20,
             controller=job_controller,
             telemetry=job_telemetry,
+            failure_observer=failure_notifier,
         )
     registry.register(
         "file_intake",
@@ -788,6 +793,11 @@ def build_telegram_application(
         "document",
         build_media_router("document", shell, media_actions, media_downloads, presenter),
         enabled=settings.document_enabled,
+    )
+    registry.register(
+        "zz_friendly_input",
+        build_input_router(media_downloads, presenter),
+        enabled=settings.telegram_common_enabled,
     )
     if transcription_gateway is not None:
         registry.register(
@@ -841,6 +851,7 @@ def build_telegram_application(
             heartbeat_interval_seconds=20,
             controller=job_controller,
             telemetry=job_telemetry,
+            failure_observer=failure_notifier,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -851,6 +862,7 @@ def build_telegram_application(
             heartbeat_interval_seconds=20,
             controller=job_controller,
             telemetry=job_telemetry,
+            failure_observer=failure_notifier,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -861,6 +873,7 @@ def build_telegram_application(
             heartbeat_interval_seconds=20,
             controller=job_controller,
             telemetry=job_telemetry,
+            failure_observer=failure_notifier,
         ),
         DurableJobWorker(
             durable_jobs,
@@ -871,6 +884,7 @@ def build_telegram_application(
             heartbeat_interval_seconds=20,
             controller=job_controller,
             telemetry=job_telemetry,
+            failure_observer=failure_notifier,
         ),
     )
     workers: list[BackgroundService] = [cleanup_worker, *media_workers]

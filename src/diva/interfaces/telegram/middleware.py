@@ -75,10 +75,12 @@ class ErrorBoundaryMiddleware(BaseMiddleware):
             return await handler(event, data)
         except DivaError as error:
             await self._answer(event, self._presenter.error(error))
-        except Exception:
+        except Exception as error:
             correlation_id = str(data.get("correlation_id") or self._correlation_factory())
-            self._logger.exception(
-                "Unhandled Telegram update", extra={"correlation_id": correlation_id}
+            self._logger.error(
+                "Unhandled Telegram update; error_type=%s",
+                type(error).__name__,
+                extra={"correlation_id": correlation_id},
             )
             await self._answer(event, self._presenter.unexpected_error(correlation_id))
         return None

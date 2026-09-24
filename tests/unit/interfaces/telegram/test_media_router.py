@@ -125,7 +125,7 @@ def test_media_keyboard_contains_compact_artifact_callback() -> None:
     keyboard = media_actions_keyboard(artifact(), Actions())
     assert keyboard is not None
     button = keyboard.inline_keyboard[0][0]
-    assert button.text == "MP4"
+    assert button.text == "🎬 Конвертировать в MP4"
     assert button.callback_data is not None and button.callback_data.startswith("m:1:vc:")
 
 

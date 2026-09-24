@@ -48,23 +48,44 @@ _ERROR_MESSAGES: Mapping[ErrorCode, str] = MappingProxyType(
 class RussianPresenter:
     def start(self) -> str:
         return (
-            "Привет! Я Diva_Ai. Помогу обработать видео и аудио. "
-            "Используйте /help, чтобы увидеть доступные команды."
+            "👋 Здравствуйте! Я Diva_Ai.\n\n"
+            "Здесь всё просто:\n"
+            "1. Отправьте мне ссылку или файл.\n"
+            "2. Выберите нужное действие кнопкой.\n"
+            "3. Дождитесь готового результата.\n\n"
+            "Можно начать прямо сейчас — просто пришлите ссылку на видео."
         )
 
     def help(self, capabilities: Sequence[str]) -> str:
-        commands = (
-            "/start — начать работу\n"
-            "/help — показать помощь\n"
-            "/status — состояние последней операции\n"
-            "/cancel — отменить текущую операцию"
+        groups = []
+        if any(item.startswith("video.") for item in capabilities):
+            groups.append("🎬 Видео: скачать, конвертировать, обрезать, сделать GIF")
+        if any(item.startswith("audio.") for item in capabilities):
+            groups.append("🎧 Аудио: скачать MP3, извлечь, сжать, обрезать")
+        if any(item.startswith("image.") for item in capabilities):
+            groups.append("🖼 Изображения: изменить размер, сжать, повернуть, конвертировать")
+        if any(item.startswith("document.") for item in capabilities):
+            groups.append("📄 Документы: PDF, страницы, объединение и конвертация")
+        if any(item.startswith("transcript.") for item in capabilities):
+            groups.append("📝 Расшифровка видео и аудио")
+        available = "\n".join(groups) or "Обработка медиа временно недоступна."
+        return (
+            "ℹ️ Как пользоваться Diva_Ai\n\n"
+            "• Пришлите ссылку — я предложу скачать видео или аудио.\n"
+            "• Пришлите файл — я покажу подходящие действия.\n"
+            "• Нажмите кнопку и дождитесь результата.\n\n"
+            f"Сейчас доступно:\n{available}\n\n"
+            "Если задача выполняется долго, нажмите «📊 Статус»."
         )
-        if not capabilities:
-            return (
-                f"Доступные команды:\n{commands}\n\nОбработка файлов появится на следующем этапе."
-            )
-        listed = "\n".join(f"• {capability}" for capability in capabilities)
-        return f"Доступные команды:\n{commands}\n\nВозможности:\n{listed}"
+
+    def link_prompt(self) -> str:
+        return "🔗 Ссылка получена. Что вы хотите получить?"
+
+    def unknown_input(self) -> str:
+        return (
+            "Я пока не общаюсь как чат-бот. Пришлите ссылку на медиа или загрузите файл, "
+            "а затем выберите действие кнопкой."
+        )
 
     def status(self, summary: OperationSummary | None) -> str:
         if summary is None:

@@ -7,6 +7,18 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
+
+_BOT_COMMANDS = [
+    BotCommand(command="start", description="Открыть главное меню"),
+    BotCommand(command="help", description="Как пользоваться ботом"),
+    BotCommand(command="status", description="Проверить текущую задачу"),
+    BotCommand(command="cancel", description="Отменить текущую задачу"),
+    BotCommand(command="video", description="Возможности для видео"),
+    BotCommand(command="audio", description="Возможности для аудио"),
+    BotCommand(command="image", description="Возможности для изображений"),
+    BotCommand(command="document", description="Возможности для документов"),
+]
 
 
 class BackgroundService(Protocol):
@@ -21,9 +33,11 @@ class TelegramApplication:
 
     async def run(self) -> None:
         """Poll until stopped and always release the HTTP session."""
-        tasks = [asyncio.create_task(self.dispatcher.start_polling(self.bot))]
-        tasks.extend(asyncio.create_task(service.run()) for service in self.background_services)
+        tasks: list[asyncio.Task[None]] = []
         try:
+            await self.bot.set_my_commands(_BOT_COMMANDS)
+            tasks.append(asyncio.create_task(self.dispatcher.start_polling(self.bot)))
+            tasks.extend(asyncio.create_task(service.run()) for service in self.background_services)
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()

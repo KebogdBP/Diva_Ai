@@ -30,6 +30,7 @@ class Settings:
     telegram_bot_token: str | None
     backup_dir: Path = Path("backups")
     telegram_api_base_url: str | None = None
+    telegram_local_files_root: Path | None = None
     openai_api_key: str | None = None
     openai_proxy_url: str | None = None
     groq_proxy_url: str | None = None
@@ -79,6 +80,8 @@ class Settings:
             f"telegram_bot_token=<{token_state}>, "
             f"backup_dir={self.backup_dir!r}, "
             f"telegram_api_base_url=<{api_state}>, "
+            "telegram_local_files_root="
+            f"<{('configured' if self.telegram_local_files_root else 'not configured')}>, "
             f"openai_api_key=<{openai_state}>, "
             f"openai_proxy_url=<{('configured' if self.openai_proxy_url else 'not configured')}>, "
             f"groq_proxy_url=<{('configured' if self.groq_proxy_url else 'not configured')}>, "
@@ -171,6 +174,7 @@ def load_settings(
     ).strip()
     raw_token = source.get("TELEGRAM_BOT_TOKEN", "").strip()
     raw_api_base_url = source.get("TELEGRAM_API_BASE_URL", "").strip()
+    raw_local_files_root = source.get("TELEGRAM_LOCAL_FILES_ROOT", "").strip()
     raw_openai_api_key = source.get("OPENAI_API_KEY", "").strip()
     openai_proxy_url = _parse_optional_proxy_url(source, "OPENAI_PROXY_URL")
     groq_proxy_url = _parse_optional_proxy_url(source, "GROQ_PROXY_URL")
@@ -224,6 +228,12 @@ def load_settings(
             raise ConfigurationError("TELEGRAM_API_BASE_URL must be an absolute HTTP(S) URL")
         if parsed_api_url.username is not None or parsed_api_url.password is not None:
             raise ConfigurationError("TELEGRAM_API_BASE_URL must not contain credentials")
+    if "\x00" in raw_local_files_root:
+        raise ConfigurationError("TELEGRAM_LOCAL_FILES_ROOT contains an invalid null byte")
+    if raw_local_files_root and not raw_api_base_url:
+        raise ConfigurationError("TELEGRAM_LOCAL_FILES_ROOT requires TELEGRAM_API_BASE_URL")
+    if raw_local_files_root and not Path(raw_local_files_root).is_absolute():
+        raise ConfigurationError("TELEGRAM_LOCAL_FILES_ROOT must be an absolute path")
     parsed_openai_url = urlsplit(raw_openai_endpoint)
     if parsed_openai_url.scheme not in {"http", "https"} or parsed_openai_url.hostname is None:
         raise ConfigurationError("OPENAI_TRANSCRIPTION_ENDPOINT must be an absolute HTTP(S) URL")
@@ -278,6 +288,7 @@ def load_settings(
         telegram_bot_token=raw_token or None,
         backup_dir=Path(raw_backup_dir),
         telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
+        telegram_local_files_root=Path(raw_local_files_root) if raw_local_files_root else None,
         openai_api_key=raw_openai_api_key or None,
         openai_proxy_url=openai_proxy_url,
         groq_proxy_url=groq_proxy_url,

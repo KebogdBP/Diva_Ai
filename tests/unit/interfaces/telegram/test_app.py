@@ -11,6 +11,7 @@ from diva.interfaces.telegram.app import TelegramApplication
 def test_polling_lifecycle_always_closes_bot_session() -> None:
     bot = Mock()
     bot.session.close = AsyncMock()
+    bot.set_my_commands = AsyncMock()
     dispatcher = Mock()
     dispatcher.start_polling = AsyncMock()
     application = TelegramApplication(bot, dispatcher)
@@ -18,12 +19,14 @@ def test_polling_lifecycle_always_closes_bot_session() -> None:
     asyncio.run(application.run())
 
     dispatcher.start_polling.assert_awaited_once_with(bot)
+    bot.set_my_commands.assert_awaited_once()
     bot.session.close.assert_awaited_once()
 
 
 def test_polling_failure_still_closes_bot_session() -> None:
     bot = Mock()
     bot.session.close = AsyncMock()
+    bot.set_my_commands = AsyncMock()
     dispatcher = Mock()
     dispatcher.start_polling = AsyncMock(side_effect=RuntimeError("polling failed"))
     application = TelegramApplication(bot, dispatcher)
@@ -37,6 +40,7 @@ def test_polling_failure_still_closes_bot_session() -> None:
 def test_background_failure_stops_polling_and_closes_session() -> None:
     bot = Mock()
     bot.session.close = AsyncMock()
+    bot.set_my_commands = AsyncMock()
     polling_cancelled = False
 
     async def polling(current_bot: object) -> None:
@@ -65,6 +69,7 @@ def test_external_cancellation_stops_all_lifecycle_tasks() -> None:
     async def scenario() -> tuple[bool, bool]:
         bot = Mock()
         bot.session.close = AsyncMock()
+        bot.set_my_commands = AsyncMock()
         polling_stopped = False
         background_stopped = False
 

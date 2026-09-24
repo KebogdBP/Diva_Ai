@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from diva.application.durable_jobs import ClaimPolicy
+from diva.application.durable_jobs import ClaimPolicy, FailureDisposition
 from diva.application.durable_worker import DurableJobController, DurableJobWorker
 from diva.core.capabilities import ResourceClass
 from diva.core.errors import ValidationError
@@ -46,6 +46,7 @@ class Service:
         self.cancelled = []
         self.recoveries = []
         self.heartbeat_error: BaseException | None = None
+        self.failure_disposition = FailureDisposition.FAILED
 
     def recover_expired(self, *, limit):
         self.recoveries.append(limit)
@@ -66,6 +67,7 @@ class Service:
 
     def fail(self, current, error):
         self.failed.append((current, error))
+        return self.failure_disposition
 
     def cancel(self, job_id):
         self.cancelled.append(job_id)
@@ -147,6 +149,30 @@ def test_handler_failure_is_recorded() -> None:
     asyncio.run(worker(service, {"work": handler}, telemetry=telemetry).run_once())
     assert isinstance(service.failed[0][1], RuntimeError)
     assert telemetry.outcomes == ["failed"]
+
+
+def test_terminal_failure_notifies_user_but_retry_does_not() -> None:
+    async def scenario(disposition: FailureDisposition) -> int:
+        current = lease()
+        service = Service((current,))
+        service.failure_disposition = disposition
+        notifications: list[JobId] = []
+
+        async def handler(job: Job) -> None:
+            raise RuntimeError("failed")
+
+        async def observe(job: Job, error: BaseException) -> None:
+            notifications.append(job.id)
+
+        await worker(
+            service,
+            {"work": handler},
+            failure_observer=observe,
+        ).run_once()
+        return len(notifications)
+
+    assert asyncio.run(scenario(FailureDisposition.FAILED)) == 1
+    assert asyncio.run(scenario(FailureDisposition.RETRY_SCHEDULED)) == 0
 
 
 def test_worker_heartbeats_while_handler_runs() -> None:

@@ -13,6 +13,8 @@ from diva.infrastructure.intake.telegram import TelegramContentSource
 
 
 class Api:
+    is_local = False
+
     def file_url(self, token: str, path: str) -> str:
         return f"https://api.telegram.test/file/{path}"
 
@@ -63,6 +65,29 @@ def test_streams_telegram_file_and_sanitizes_filename() -> None:
         assert session.closed
 
     asyncio.run(scenario())
+
+
+def test_streams_local_bot_api_file_without_building_token_url(tmp_path) -> None:
+    media = tmp_path / "video.mp4"
+    media.write_bytes(b"local-video")
+    instance, session = bot(file_size=11, file_path="/var/lib/telegram-bot-api/video.mp4")
+    session.api = SimpleNamespace(
+        is_local=True,
+        wrap_local_file=SimpleNamespace(to_local=lambda path: media),
+    )
+    source = TelegramContentSource(
+        instance,
+        file_id="file-id",
+        filename="video.mp4",
+        declared_mime_type="video/mp4",
+        chunk_size=3,
+    )
+
+    async def scenario() -> bytes:
+        async with source.open() as incoming:
+            return b"".join([chunk async for chunk in incoming.chunks])
+
+    assert asyncio.run(scenario()) == b"local-video"
 
 
 @pytest.mark.parametrize("filename", ["", ".", "bad\x00name"])

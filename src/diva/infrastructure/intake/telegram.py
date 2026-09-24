@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramNotFound
@@ -47,13 +49,17 @@ class TelegramContentSource:
             )
             if file.file_path is None:
                 raise TemporaryUnavailableError("Telegram did not return a file path")
-            url = self._bot.session.api.file_url(self._bot.token, file.file_path)
-            stream = self._bot.session.stream_content(
-                url,
-                timeout=self._timeout_seconds,
-                chunk_size=self._chunk_size,
-                raise_for_status=True,
-            )
+            if self._bot.session.api.is_local:
+                local_path = Path(self._bot.session.api.wrap_local_file.to_local(file.file_path))
+                stream = _local_file_chunks(local_path, self._chunk_size)
+            else:
+                url = self._bot.session.api.file_url(self._bot.token, file.file_path)
+                stream = self._bot.session.stream_content(
+                    url,
+                    timeout=self._timeout_seconds,
+                    chunk_size=self._chunk_size,
+                    raise_for_status=True,
+                )
             checked = _checked_chunks(stream, file.file_size)
             yield IncomingContent(
                 _safe_filename(self._filename),
@@ -65,6 +71,8 @@ class TelegramContentSource:
             raise ValidationError("Telegram file is unavailable") from error
         except TelegramAPIError as error:
             raise TemporaryUnavailableError("Telegram file download failed") from error
+        except (OSError, ValueError) as error:
+            raise TemporaryUnavailableError("Telegram local file is unavailable") from error
         finally:
             if stream is not None:
                 await stream.aclose()
@@ -80,6 +88,15 @@ async def _checked_chunks(
         yield chunk
     if declared_size is not None and received != declared_size:
         raise TemporaryUnavailableError("Telegram file download was incomplete")
+
+
+async def _local_file_chunks(path: Path, chunk_size: int) -> AsyncGenerator[bytes]:
+    handle = await asyncio.to_thread(path.open, "rb")
+    try:
+        while chunk := await asyncio.to_thread(handle.read, chunk_size):
+            yield chunk
+    finally:
+        await asyncio.to_thread(handle.close)
 
 
 def _safe_filename(filename: str) -> str:

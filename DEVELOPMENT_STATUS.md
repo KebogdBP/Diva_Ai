@@ -1,6 +1,6 @@
 # Diva_Ai — Development Status
 
-Последнее обновление: 2026-09-24
+Последнее обновление: 2026-09-25
 Текущая фаза: **Phase 13 Scale and operations — DONE**
 Состояние продукта: **Все локальные фазы реализованы; live AI evaluation Phase 7/8/12 ожидает API key**
 
@@ -373,3 +373,15 @@ backup timer active/enabled; немедленный restore drill заверши
 - Phase 13 завершена: PR #12/#13 зелёные; target capacity gate, verified backup/restore,
   migration, health и Telegram smoke прошли; release `902d613` работает на Raspberry Pi без
   рестартов, старый DIVA service не изменён.
+
+### 2026-09-25
+
+- Telegram UX переведён на button-first сценарий: обычная ссылка вызывает выбор видео/MP3,
+  постоянная клавиатура объясняет основные действия, а неизвестный текст получает понятную
+  подсказку вместо молчания.
+- Добавлена публикация команд в нативное меню Telegram и безопасное уведомление пользователя о
+  финальной ошибке durable-задачи.
+- Исправлен intake файлов через локальный Telegram Bot API: абсолютный container path безопасно
+  отображается в отдельный read-only host root, без HTTP URL с токеном.
+- Детали неожиданных исключений Telegram больше не попадают в production-журнал; старый проект
+  DIVA и его сервисы не изменяются.

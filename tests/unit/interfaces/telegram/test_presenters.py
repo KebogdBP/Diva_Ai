@@ -40,8 +40,10 @@ def test_presenter_renders_shell_views() -> None:
     )
 
     assert "Diva_Ai" in presenter.start()
-    assert "обработка файлов" in presenter.help(()).lower()
-    assert "video.trim" in presenter.help(("video.trim",))
+    assert "временно недоступна" in presenter.help(()).lower()
+    assert "Видео" in presenter.help(("video.trim",))
+    assert "Ссылка получена" in presenter.link_prompt()
+    assert "не общаюсь как чат-бот" in presenter.unknown_input()
     assert "нет операций" in presenter.status(None)
     assert "выполняется" in presenter.status(summary)
     assert "17 μ-credit" in presenter.status(summary)

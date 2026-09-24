@@ -16,6 +16,7 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.log_level == "INFO"
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
+    assert settings.telegram_local_files_root is None
     assert settings.openai_api_key is None
     assert settings.openai_proxy_url is None
     assert settings.groq_proxy_url is None
@@ -62,6 +63,7 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_LOG_LEVEL": "warning",
             "TELEGRAM_BOT_TOKEN": " secret-value ",
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
+            "TELEGRAM_LOCAL_FILES_ROOT": " /srv/telegram-files ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "OPENAI_API_KEY": " openai-secret ",
             "OPENAI_PROXY_URL": " http://127.0.0.1:10811/ ",
@@ -106,6 +108,8 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.log_level == "WARNING"
     assert settings.telegram_bot_token == "secret-value"  # noqa: S105 - inert test fixture
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
+    assert settings.telegram_local_files_root is not None
+    assert settings.telegram_local_files_root.as_posix() == "/srv/telegram-files"
     assert settings.telegram_request_timeout_seconds == 90
     assert settings.openai_api_key == "openai-secret"
     assert settings.openai_proxy_url == "http://127.0.0.1:10811"
@@ -165,6 +169,8 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_ADVANCED_IMAGE_AI_ENABLED", "sometimes", "must be a boolean"),
         ("TELEGRAM_API_BASE_URL", "localhost:8081", "absolute HTTP"),
         ("TELEGRAM_API_BASE_URL", "http://user:pass@localhost", "credentials"),
+        ("TELEGRAM_LOCAL_FILES_ROOT", "bad\x00path", "null byte"),
+        ("TELEGRAM_LOCAL_FILES_ROOT", "relative/path", "requires TELEGRAM_API_BASE_URL"),
         ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "http://u:p@localhost", "credentials"),
@@ -205,6 +211,18 @@ def test_load_settings_requires_telegram_token_only_when_requested() -> None:
 
     settings = load_settings({"TELEGRAM_BOT_TOKEN": "token"}, require_telegram=True)
     assert settings.telegram_bot_token == "token"  # noqa: S105 - inert test fixture
+
+
+def test_local_file_root_requires_local_api() -> None:
+    with pytest.raises(ConfigurationError, match="requires TELEGRAM_API_BASE_URL"):
+        load_settings({"TELEGRAM_LOCAL_FILES_ROOT": "/srv/telegram-files"})
+    with pytest.raises(ConfigurationError, match="absolute path"):
+        load_settings(
+            {
+                "TELEGRAM_API_BASE_URL": "http://127.0.0.1:8081",
+                "TELEGRAM_LOCAL_FILES_ROOT": "relative/path",
+            }
+        )
 
 
 def test_settings_repr_does_not_reveal_token() -> None:

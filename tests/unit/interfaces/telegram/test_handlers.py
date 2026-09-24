@@ -78,7 +78,7 @@ def test_command_handlers_only_map_transport_to_application_service() -> None:
     assert shell.started == [(user_id, chat_id)]
     assert shell.cancellations == [(user_id, None)]
     assert all(message.answer.await_count == 1 for message in messages)
-    assert "video.trim" in messages[1].answer.await_args.args[0]
+    assert "Видео" in messages[1].answer.await_args.args[0]
 
 
 def test_repeated_cancel_callback_does_not_request_a_second_transition() -> None:
@@ -113,5 +113,5 @@ def test_router_registers_four_commands_callback_and_middleware() -> None:
     router = build_common_router(FakeShell(), RussianPresenter())
 
     assert router.name == "common"
-    assert len(router.message.handlers) == 4
+    assert len(router.message.handlers) == 8
     assert len(router.callback_query.handlers) == 1

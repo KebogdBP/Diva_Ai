@@ -104,4 +104,5 @@ def test_error_boundary_maps_known_and_unknown_errors(monkeypatch: Any) -> None:
 
     assert "private detail" not in known_text
     assert str(CORRELATION_ID) in unknown_text
-    logger.exception.assert_called_once()
+    logger.error.assert_called_once()
+    assert "private failure" not in str(logger.error.call_args)

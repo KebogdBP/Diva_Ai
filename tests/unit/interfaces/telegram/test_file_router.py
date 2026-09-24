@@ -26,7 +26,11 @@ class Workflow:
 
     async def execute(self, source, **kwargs):
         self.calls.append((source, kwargs))
-        return FileIntakeResult(OPERATION_ID, SimpleNamespace(), self.duplicate)
+        return FileIntakeResult(
+            OPERATION_ID,
+            SimpleNamespace(filename="input.txt"),
+            self.duplicate,
+        )
 
 
 class Actions:

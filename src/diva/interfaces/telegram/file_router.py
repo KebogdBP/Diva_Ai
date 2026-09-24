@@ -52,13 +52,14 @@ async def handle_file_upload(
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:file",
         policy=policy,
     )
-    if result.duplicate:
-        text = f"Файл уже принят. ID операции: {result.operation_id}"
-    else:
-        text = f"Файл принят и проверен. ID операции: {result.operation_id}"
+    prefix = "Этот файл уже принят." if result.duplicate else "✅ Файл принят и проверен."
+    keyboard = media_actions_keyboard(result.artifact, actions, transcriptions)
+    text = f"{prefix}\n📎 {result.artifact.filename}\n\n" + (
+        "Что вы хотите сделать?" if keyboard is not None else "Для этого формата пока нет действий."
+    )
     await message.answer(
         text,
-        reply_markup=media_actions_keyboard(result.artifact, actions, transcriptions),
+        reply_markup=keyboard,
     )
 
 

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 
-from diva.application.durable_jobs import ClaimPolicy, DurableJobService
+from diva.application.durable_jobs import ClaimPolicy, DurableJobService, FailureDisposition
 from diva.application.ports.telemetry import JobTelemetry, NoOpJobTelemetry
 from diva.core.errors import ValidationError
 from diva.core.identifiers import JobId
 from diva.core.jobs import Job, JobLease
 
 type DurableJobHandler = Callable[[Job], Awaitable[None]]
+type FailureObserver = Callable[[Job, BaseException], Awaitable[None]]
 
 
 class DurableJobController:
@@ -52,6 +54,7 @@ class DurableJobWorker:
         recovery_batch_size: int = 100,
         controller: DurableJobController | None = None,
         telemetry: JobTelemetry | None = None,
+        failure_observer: FailureObserver | None = None,
     ) -> None:
         if not queue.strip() or not worker_id.strip():
             raise ValidationError("worker queue and ID must not be empty")
@@ -72,6 +75,7 @@ class DurableJobWorker:
         self._tasks: dict[JobId, asyncio.Task[None]] = {}
         self._controller = controller
         self._telemetry = telemetry or NoOpJobTelemetry()
+        self._failure_observer = failure_observer
 
     @property
     def active_count(self) -> int:
@@ -137,7 +141,10 @@ class DurableJobWorker:
             except BaseException as error:
                 processing.cancel()
                 await asyncio.gather(processing, return_exceptions=True)
-                await asyncio.to_thread(self._service.fail, lease, error)
+                disposition = await asyncio.to_thread(self._service.fail, lease, error)
+                if disposition is FailureDisposition.FAILED and self._failure_observer is not None:
+                    with suppress(Exception):
+                        await self._failure_observer(lease.job, error)
                 observation.finish("failed")
             else:
                 await asyncio.to_thread(self._service.succeed, lease)

@@ -69,29 +69,29 @@ _LABELS = {
     "document.sign_pdf": "визуальная подпись",
 }
 _ACTION_LABELS = {
-    MediaAction.VIDEO_CONVERT: "MP4",
-    MediaAction.VIDEO_TRIM: "Первые 10 сек",
-    MediaAction.VIDEO_GIF: "GIF 5 сек",
-    MediaAction.AUDIO_EXTRACT: "Извлечь MP3",
-    MediaAction.AUDIO_CONVERT: "Конвертировать MP3",
-    MediaAction.AUDIO_COMPRESS: "Сжать 128 kbps",
-    MediaAction.AUDIO_TRIM: "Первые 30 сек",
-    MediaAction.IMAGE_INSPECT: "Свойства",
-    MediaAction.IMAGE_RESIZE: "До 1280 px",
-    MediaAction.IMAGE_COMPRESS: "Сжать",
-    MediaAction.IMAGE_CONVERT: "WebP",
-    MediaAction.IMAGE_CROP: "Квадрат по центру",
-    MediaAction.IMAGE_ROTATE: "Повернуть 90°",
-    MediaAction.IMAGE_STRIP_METADATA: "Удалить метаданные",
-    MediaAction.IMAGE_TO_PDF: "В PDF",
-    MediaAction.DOCUMENT_INSPECT: "Свойства",
-    MediaAction.PDF_SPLIT: "Разделить страницы",
-    MediaAction.PDF_EXTRACT_FIRST: "Извлечь страницу 1",
-    MediaAction.PDF_REMOVE_LAST: "Удалить последнюю",
-    MediaAction.PDF_REORDER_REVERSE: "Обратный порядок",
-    MediaAction.PDF_TO_IMAGES: "Страницы в PNG",
-    MediaAction.DOCUMENT_TO_PDF: "В PDF",
-    MediaAction.PDF_SIGN: "Подпись Diva_Ai",
+    MediaAction.VIDEO_CONVERT: "🎬 Конвертировать в MP4",
+    MediaAction.VIDEO_TRIM: "✂️ Первые 10 секунд",
+    MediaAction.VIDEO_GIF: "🎞 Сделать GIF (5 секунд)",
+    MediaAction.AUDIO_EXTRACT: "🎧 Извлечь MP3",
+    MediaAction.AUDIO_CONVERT: "🎵 Конвертировать в MP3",
+    MediaAction.AUDIO_COMPRESS: "🗜 Сжать MP3",
+    MediaAction.AUDIO_TRIM: "✂️ Первые 30 секунд",
+    MediaAction.IMAGE_INSPECT: "ℹ️ Показать свойства",
+    MediaAction.IMAGE_RESIZE: "📐 Уменьшить до 1280 px",
+    MediaAction.IMAGE_COMPRESS: "🗜 Сжать изображение",
+    MediaAction.IMAGE_CONVERT: "🖼 Конвертировать в WebP",
+    MediaAction.IMAGE_CROP: "✂️ Квадрат по центру",
+    MediaAction.IMAGE_ROTATE: "↪️ Повернуть на 90°",
+    MediaAction.IMAGE_STRIP_METADATA: "🧹 Удалить метаданные",
+    MediaAction.IMAGE_TO_PDF: "📄 Превратить в PDF",
+    MediaAction.DOCUMENT_INSPECT: "ℹ️ Показать свойства",
+    MediaAction.PDF_SPLIT: "✂️ Разделить на страницы",
+    MediaAction.PDF_EXTRACT_FIRST: "1️⃣ Извлечь первую страницу",
+    MediaAction.PDF_REMOVE_LAST: "🗑 Удалить последнюю страницу",
+    MediaAction.PDF_REORDER_REVERSE: "🔄 Обратный порядок страниц",
+    MediaAction.PDF_TO_IMAGES: "🖼 Страницы в PNG",
+    MediaAction.DOCUMENT_TO_PDF: "📄 Конвертировать в PDF",
+    MediaAction.PDF_SIGN: "✍️ Добавить подпись Diva_Ai",
 }
 
 
@@ -204,21 +204,45 @@ async def handle_media_download(
     if not separator or not url.strip():
         command = "vdownload" if module == "video" else "adownload"
         raise ValidationError(f"Укажите ссылку: /{command} https://example.com/media")
-    progress_message = await message.answer("Загрузка: 0%")
+    await handle_media_download_url(
+        message,
+        downloads,
+        module,
+        url.strip(),
+        user_id,
+        chat_id,
+        source_message_id=message.message_id,
+    )
+
+
+async def handle_media_download_url(
+    message: Message,
+    downloads: MediaDownloadGateway,
+    module: str,
+    url: str,
+    user_id: UserId,
+    chat_id: ChatId,
+    *,
+    source_message_id: int,
+) -> None:
+    progress_message = await message.answer("⏳ Начинаю загрузку…")
     progress = TelegramProgressReporter(progress_message.edit_text)
     result = await downloads.execute(
         module,
-        url.strip(),
+        url,
         owner_user_id=user_id,
         chat_id=chat_id.value,
-        idempotency_key=f"telegram:{chat_id}:{message.message_id}:{module}.download",
+        idempotency_key=f"telegram:{chat_id}:{source_message_id}:{module}.download",
         progress=progress.report,
     )
     if result.queued:
-        text = f"Задача поставлена в очередь. ID операции: {result.operation_id}"
+        text = (
+            "✅ Задача принята. Я отправлю готовый файл сюда, когда загрузка завершится.\n"
+            f"ID: {result.operation_id}"
+        )
     else:
         status = "уже готов" if result.duplicate else "готов"
-        text = f"Результат {status}. ID операции: {result.operation_id}"
+        text = f"✅ Результат {status}.\nID: {result.operation_id}"
     await progress_message.edit_text(text)
 
 
