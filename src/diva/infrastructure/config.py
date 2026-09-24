@@ -28,6 +28,7 @@ class Settings:
     data_dir: Path
     log_level: LogLevel
     telegram_bot_token: str | None
+    backup_dir: Path = Path("backups")
     telegram_api_base_url: str | None = None
     openai_api_key: str | None = None
     openai_transcription_endpoint: str = "https://api.openai.com/v1/audio/transcriptions"
@@ -73,6 +74,7 @@ class Settings:
             f"data_dir={self.data_dir!r}, "
             f"log_level={self.log_level!r}, "
             f"telegram_bot_token=<{token_state}>, "
+            f"backup_dir={self.backup_dir!r}, "
             f"telegram_api_base_url=<{api_state}>, "
             f"openai_api_key=<{openai_state}>, "
             f"openai_transcription_endpoint={self.openai_transcription_endpoint!r}, "
@@ -146,6 +148,9 @@ def load_settings(
     raw_environment = source.get("DIVA_ENVIRONMENT", "development").strip().lower()
     raw_log_level = source.get("DIVA_LOG_LEVEL", "INFO").strip().upper()
     raw_data_dir = source.get("DIVA_DATA_DIR", "var").strip()
+    raw_backup_dir = source.get(
+        "DIVA_BACKUP_DIR", str(Path(raw_data_dir).parent / "backups")
+    ).strip()
     raw_token = source.get("TELEGRAM_BOT_TOKEN", "").strip()
     raw_api_base_url = source.get("TELEGRAM_API_BASE_URL", "").strip()
     raw_openai_api_key = source.get("OPENAI_API_KEY", "").strip()
@@ -188,6 +193,8 @@ def load_settings(
         raise ConfigurationError("DIVA_DATA_DIR must not be empty")
     if "\x00" in raw_data_dir:
         raise ConfigurationError("DIVA_DATA_DIR contains an invalid null byte")
+    if not raw_backup_dir or "\x00" in raw_backup_dir:
+        raise ConfigurationError("DIVA_BACKUP_DIR must be a valid non-empty path")
     if require_telegram and not raw_token:
         raise ConfigurationError("TELEGRAM_BOT_TOKEN is required for Telegram startup")
     if raw_api_base_url:
@@ -248,6 +255,7 @@ def load_settings(
         data_dir=Path(raw_data_dir),
         log_level=cast(LogLevel, raw_log_level),
         telegram_bot_token=raw_token or None,
+        backup_dir=Path(raw_backup_dir),
         telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
         openai_api_key=raw_openai_api_key or None,
         openai_transcription_endpoint=raw_openai_endpoint,

@@ -12,6 +12,7 @@ def test_load_settings_uses_safe_defaults() -> None:
 
     assert settings.environment == "development"
     assert settings.data_dir.as_posix() == "var"
+    assert settings.backup_dir.as_posix() == "backups"
     assert settings.log_level == "INFO"
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
@@ -54,6 +55,7 @@ def test_load_settings_normalizes_values() -> None:
         {
             "DIVA_ENVIRONMENT": " Production ",
             "DIVA_DATA_DIR": "/srv/apps/diva-ai/var",
+            "DIVA_BACKUP_DIR": "/srv/apps/diva-ai/backups",
             "DIVA_LOG_LEVEL": "warning",
             "TELEGRAM_BOT_TOKEN": " secret-value ",
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
@@ -94,6 +96,7 @@ def test_load_settings_normalizes_values() -> None:
 
     assert settings.environment == "production"
     assert settings.data_dir.as_posix() == "/srv/apps/diva-ai/var"
+    assert settings.backup_dir.as_posix() == "/srv/apps/diva-ai/backups"
     assert settings.log_level == "WARNING"
     assert settings.telegram_bot_token == "secret-value"  # noqa: S105 - inert test fixture
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
@@ -138,6 +141,7 @@ def test_load_settings_normalizes_values() -> None:
         ("DIVA_LOG_LEVEL", "TRACE", "DIVA_LOG_LEVEL"),
         ("DIVA_DATA_DIR", "  ", "DIVA_DATA_DIR"),
         ("DIVA_DATA_DIR", "bad\x00path", "null byte"),
+        ("DIVA_BACKUP_DIR", " ", "valid non-empty path"),
         ("DIVA_TELEGRAM_COMMON_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_TELEGRAM_FILE_INTAKE_ENABLED", "sometimes", "must be a boolean"),
         ("DIVA_BILLING_ENABLED", "sometimes", "must be a boolean"),

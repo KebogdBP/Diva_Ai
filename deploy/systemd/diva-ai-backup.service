@@ -8,7 +8,7 @@ User=kebogd
 Group=kebogd
 WorkingDirectory=/srv/apps/diva-ai/current
 EnvironmentFile=/srv/apps/diva-ai/shared/.env
-ExecStart=/srv/apps/diva-ai/current/.venv/bin/diva --backup-dir /srv/apps/diva-ai/backups
+ExecStart=/srv/apps/diva-ai/current/.venv/bin/diva --backup-now
 UMask=0077
 
 NoNewPrivileges=true

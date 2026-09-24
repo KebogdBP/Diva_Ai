@@ -46,14 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--prepare-database", action="store_true", help="apply database migrations")
     parser.add_argument("--health-check", action="store_true", help="run local readiness checks")
+    parser.add_argument("--backup-now", action="store_true", help="create a verified backup now")
     parser.add_argument(
-        "--backup", type=Path, metavar="PATH", help="create a verified database backup"
-    )
-    parser.add_argument(
-        "--backup-dir", type=Path, metavar="DIR", help="create a timestamped verified backup"
-    )
-    parser.add_argument(
-        "--verify-backup", type=Path, metavar="PATH", help="run an isolated restore drill"
+        "--verify-backups", action="store_true", help="verify configured backup snapshots"
     )
     parser.add_argument(
         "--require-telegram",
@@ -83,9 +78,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.run_telegram,
         args.prepare_database,
         args.health_check,
-        args.backup is not None,
-        args.backup_dir is not None,
-        args.verify_backup is not None,
+        args.backup_now,
+        args.verify_backups,
         args.telegram_smoke,
     )
     if not any(actions):
@@ -149,14 +143,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        if args.backup is not None:
-            manifest = create_verified_backup(database_path, args.backup)
-        elif args.backup_dir is not None:
+        if args.backup_now:
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            target = args.backup_dir / f"diva-{stamp}-{uuid4().hex[:8]}.sqlite3"
+            target = settings.backup_dir / f"diva-{stamp}-{uuid4().hex[:8]}.sqlite3"
             manifest = create_verified_backup(database_path, target)
-        elif args.verify_backup is not None:
-            manifest = verify_backup(args.verify_backup)
+        elif args.verify_backups:
+            backups = tuple(sorted(settings.backup_dir.glob("diva-*.sqlite3")))
+            if not backups:
+                raise BackupError("configured backup directory has no snapshots")
+            manifests = tuple(verify_backup(path) for path in backups)
+            print(json.dumps({"status": "ok", "verified_backups": len(manifests)}))
+            return 0
         else:
             raise AssertionError("unreachable CLI action")
     except BackupError as error:

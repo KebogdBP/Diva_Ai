@@ -37,11 +37,12 @@ Escalation thresholds:
 
 ## Backup and recovery
 
-`diva-ai-backup.timer` runs daily and invokes `diva --backup-dir /srv/apps/diva-ai/backups`. SQLite's
+`diva-ai-backup.timer` runs daily and invokes `diva --backup-now`; `DIVA_BACKUP_DIR` selects the
+operator-controlled destination. SQLite's
 online backup API creates a consistent snapshot; a sidecar manifest records SHA-256, byte size,
 schema version and time. The same invocation immediately copies the snapshot into an isolated
 temporary directory and runs `PRAGMA integrity_check` there. Operators can repeat it with
-`diva --verify-backup PATH`.
+`diva --verify-backups`.
 
 Backups contain user metadata and are mode `0600`. Retention and off-host encrypted replication are
 deployment policy; neither is silently destructive in application code.

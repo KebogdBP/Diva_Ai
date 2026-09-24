@@ -28,7 +28,7 @@ trap rollback ERR
 
 "${DIVA}" --check-config --require-telegram
 if [[ -f "${APP_ROOT}/var/diva.sqlite3" ]]; then
-    "${DIVA}" --backup-dir "${APP_ROOT}/backups"
+    "${DIVA}" --backup-now
 fi
 "${DIVA}" --prepare-database
 

@@ -19,7 +19,7 @@ def test_release_script_is_valid_bash_and_has_health_rollback_backup() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "rollback" in source
-    assert "--backup-dir" in source
+    assert "--backup-now" in source
     assert "--health-check" in source
     assert "--telegram-smoke" in source
     assert "TELEGRAM_BOT_TOKEN" not in source
@@ -32,7 +32,7 @@ def test_systemd_units_have_hardening_health_and_daily_restore_drill() -> None:
 
     assert "--health-check" in service
     assert "NoNewPrivileges=true" in service
-    assert "--backup-dir" in backup
+    assert "--backup-now" in backup
     assert "OnCalendar=daily" in timer
 
 
