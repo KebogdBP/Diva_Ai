@@ -38,13 +38,15 @@ def check_runtime_health(settings: Settings, *, expected_schema_version: int) ->
     checks.append(_disk_check(data_dir, settings.minimum_free_disk_bytes))
     checks.append(_database_check(data_dir / "diva.sqlite3", expected_schema_version))
 
-    required_binaries = {"ffmpeg", "ffprobe"}
+    required_binaries: set[str] = set()
+    if settings.video_enabled or settings.audio_enabled or settings.transcription_enabled:
+        required_binaries.update({"ffmpeg", "ffprobe"})
     if settings.video_enabled or settings.audio_enabled:
         required_binaries.add("yt-dlp")
     if settings.document_enabled:
-        required_binaries.add("pdftoppm")
+        required_binaries.update({"pdftoppm", "soffice"})
     if settings.ocr_enabled:
-        required_binaries.add("tesseract")
+        required_binaries.update({"pdftoppm", "tesseract"})
     checks.extend(_binary_check(name) for name in sorted(required_binaries))
     return HealthReport(
         status="ok" if all(check.healthy for check in checks) else "unhealthy",
