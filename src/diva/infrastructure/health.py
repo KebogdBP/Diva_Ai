@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -90,5 +91,6 @@ def _database_check(database_path: Path, expected_schema_version: int) -> Health
 
 
 def _binary_check(name: str) -> HealthCheck:
-    available = shutil.which(name) is not None
+    venv_binary = Path(sys.executable).parent / name
+    available = shutil.which(name) is not None or venv_binary.is_file()
     return HealthCheck(f"binary:{name}", available, "available" if available else "missing")
