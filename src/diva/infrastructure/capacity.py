@@ -104,7 +104,9 @@ def run_sqlite_capacity_benchmark(
                 payload={"handler": "noop"},
                 now=clock.now(),
             )
-            enqueue_latencies.append(_measure(lambda: service.enqueue_operation(operation, job)))
+            enqueue_started = perf_counter_ns()
+            service.enqueue_operation(operation, job)
+            enqueue_latencies.append(_elapsed_ms(enqueue_started))
         policy = ClaimPolicy(
             lease_for=timedelta(seconds=30),
             per_user_limit=1,
@@ -116,7 +118,9 @@ def run_sqlite_capacity_benchmark(
             claim_latencies.append(_elapsed_ms(claim_started))
             if lease is None:
                 raise RuntimeError(f"capacity benchmark exhausted after {index} jobs")
-            settle_latencies.append(_measure(lambda lease=lease: service.succeed(lease)))
+            settle_started = perf_counter_ns()
+            service.succeed(lease)
+            settle_latencies.append(_elapsed_ms(settle_started))
         elapsed_ms = _elapsed_ms(started)
     enqueue = _summarize(enqueue_latencies)
     claim = _summarize(claim_latencies)
@@ -134,14 +138,6 @@ def run_sqlite_capacity_benchmark(
             and settle.p95_ms <= thresholds.settle_p95_ms
         ),
     )
-
-
-def _measure(action: object) -> float:
-    if not callable(action):
-        raise TypeError("benchmark action must be callable")
-    started = perf_counter_ns()
-    action()
-    return _elapsed_ms(started)
 
 
 def _uuid4(value: int) -> UUID:

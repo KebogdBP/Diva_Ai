@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 set -eu
 
-uv run ruff format --check .
-uv run ruff check .
-uv run mypy
-uv run pytest
-uv run python -m build
+.venv/bin/ruff format --check .
+.venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/pytest
+.venv/bin/python -m build
