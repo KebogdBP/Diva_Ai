@@ -21,6 +21,7 @@ from diva.interfaces.telegram.middleware import (
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
+from diva.interfaces.telegram.persona import send_persona_sticker
 from diva.interfaces.telegram.presenters import RussianPresenter, accepted_message
 
 _COMMANDS = {
@@ -113,6 +114,7 @@ async def handle_advanced(
     chat_id: ChatId,
     command: str,
     prompt_sessions: ImagePromptSessions | None = None,
+    persona_sticker_id: str | None = None,
 ) -> None:
     try:
         task, artifact_count, argument_required = _COMMANDS[command]
@@ -121,6 +123,7 @@ async def handle_advanced(
     parts = (message.text or "").split(maxsplit=artifact_count + 1)
     if command == "aigenerate" and len(parts) == 1 and prompt_sessions is not None:
         prompt_sessions.begin(user_id, chat_id)
+        await send_persona_sticker(message, persona_sticker_id)
         await message.answer(
             "✨ Давайте создадим изображение! Опишите его следующим сообщением.\n\n"
             "Например: «Уютный домик у озера на закате, акварель» 🎨",
@@ -222,6 +225,8 @@ async def handle_advanced_callback(
 def build_advanced_router(
     advanced: AdvancedGateway,
     presenter: RussianPresenter,
+    *,
+    persona_sticker_id: str | None = None,
 ) -> Router:
     router = Router(name="advanced")
     prompt_sessions = ImagePromptSessions()
@@ -237,6 +242,7 @@ def build_advanced_router(
                 chat_id,
                 command,
                 prompt_sessions,
+                persona_sticker_id,
             )
 
         return execute

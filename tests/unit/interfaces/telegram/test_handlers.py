@@ -56,7 +56,11 @@ class FakeShell:
 
 
 def _message() -> Any:
-    return type("FakeMessage", (), {"answer": AsyncMock()})()
+    return type(
+        "FakeMessage",
+        (),
+        {"answer": AsyncMock(), "answer_sticker": AsyncMock()},
+    )()
 
 
 def _callback(data: str | None) -> Any:
@@ -95,6 +99,30 @@ def test_repeated_cancel_callback_does_not_request_a_second_transition() -> None
     assert shell.cancellations == [(user_id, OPERATION_ID), (user_id, OPERATION_ID)]
     assert "отменила" in first.answer.await_args.args[0]
     assert "уже завершена" in repeated.answer.await_args.args[0]
+
+
+def test_persona_sticker_accompanies_welcome_and_help() -> None:
+    shell = FakeShell()
+    presenter = RussianPresenter()
+    welcome = _message()
+    help_message = _message()
+
+    asyncio.run(
+        handle_start(
+            welcome,
+            shell,
+            presenter,
+            UserId(42),
+            ChatId(100),
+            "persona-file-id",
+        )
+    )
+    asyncio.run(handle_help(help_message, shell, presenter, "persona-file-id"))
+
+    welcome.answer_sticker.assert_awaited_once_with("persona-file-id")
+    help_message.answer_sticker.assert_awaited_once_with("persona-file-id")
+    welcome.answer.assert_awaited_once()
+    help_message.answer.assert_awaited_once()
 
 
 def test_callback_requires_data() -> None:

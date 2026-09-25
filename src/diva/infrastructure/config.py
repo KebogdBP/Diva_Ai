@@ -31,6 +31,7 @@ class Settings:
     backup_dir: Path = Path("backups")
     telegram_api_base_url: str | None = None
     telegram_local_files_root: Path | None = None
+    telegram_persona_sticker_id: str | None = None
     media_proxy_url: str | None = None
     openai_api_key: str | None = None
     groq_api_key: str | None = None
@@ -104,6 +105,8 @@ class Settings:
             f"telegram_api_base_url=<{api_state}>, "
             "telegram_local_files_root="
             f"<{('configured' if self.telegram_local_files_root else 'not configured')}>, "
+            "telegram_persona_sticker_id="
+            f"<{('configured' if self.telegram_persona_sticker_id else 'not configured')}>, "
             f"media_proxy_url=<{('configured' if self.media_proxy_url else 'not configured')}>, "
             f"openai_api_key=<{openai_state}>, "
             f"groq_api_key=<{groq_state}>, "
@@ -204,6 +207,7 @@ def load_settings(
     raw_token = source.get("TELEGRAM_BOT_TOKEN", "").strip()
     raw_api_base_url = source.get("TELEGRAM_API_BASE_URL", "").strip()
     raw_local_files_root = source.get("TELEGRAM_LOCAL_FILES_ROOT", "").strip()
+    raw_persona_sticker_id = source.get("DIVA_PERSONA_STICKER_ID", "").strip()
     media_proxy_url = _parse_optional_proxy_url(source, "MEDIA_PROXY_URL")
     raw_openai_api_key = source.get("OPENAI_API_KEY", "").strip()
     raw_groq_api_key = source.get("GROQ_API_KEY", "").strip()
@@ -297,6 +301,8 @@ def load_settings(
         raise ConfigurationError("TELEGRAM_LOCAL_FILES_ROOT requires TELEGRAM_API_BASE_URL")
     if raw_local_files_root and not Path(raw_local_files_root).is_absolute():
         raise ConfigurationError("TELEGRAM_LOCAL_FILES_ROOT must be an absolute path")
+    if any(character in raw_persona_sticker_id for character in ("\x00", "\r", "\n")):
+        raise ConfigurationError("DIVA_PERSONA_STICKER_ID contains invalid control characters")
     parsed_openai_url = urlsplit(raw_openai_endpoint)
     if parsed_openai_url.scheme not in {"http", "https"} or parsed_openai_url.hostname is None:
         raise ConfigurationError("OPENAI_TRANSCRIPTION_ENDPOINT must be an absolute HTTP(S) URL")
@@ -388,6 +394,7 @@ def load_settings(
         backup_dir=Path(raw_backup_dir),
         telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
         telegram_local_files_root=Path(raw_local_files_root) if raw_local_files_root else None,
+        telegram_persona_sticker_id=raw_persona_sticker_id or None,
         media_proxy_url=media_proxy_url,
         openai_api_key=raw_openai_api_key or None,
         groq_api_key=raw_groq_api_key or None,

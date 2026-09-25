@@ -17,6 +17,7 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_bot_token is None
     assert settings.telegram_api_base_url is None
     assert settings.telegram_local_files_root is None
+    assert settings.telegram_persona_sticker_id is None
     assert settings.media_proxy_url is None
     assert settings.openai_api_key is None
     assert settings.openai_proxy_url is None
@@ -65,6 +66,7 @@ def test_load_settings_normalizes_values() -> None:
             "TELEGRAM_BOT_TOKEN": " secret-value ",
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
             "TELEGRAM_LOCAL_FILES_ROOT": " /srv/telegram-files ",
+            "DIVA_PERSONA_STICKER_ID": " diva-sticker-file-id ",
             "MEDIA_PROXY_URL": " http://127.0.0.1:10811/ ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "OPENAI_API_KEY": " openai-secret ",
@@ -112,6 +114,7 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
     assert settings.telegram_local_files_root is not None
     assert settings.telegram_local_files_root.as_posix() == "/srv/telegram-files"
+    assert settings.telegram_persona_sticker_id == "diva-sticker-file-id"
     assert settings.media_proxy_url == "http://127.0.0.1:10811"
     assert settings.telegram_request_timeout_seconds == 90
     assert settings.openai_api_key == "openai-secret"
@@ -230,6 +233,11 @@ def test_local_file_root_requires_local_api() -> None:
         )
 
 
+def test_persona_sticker_id_rejects_control_characters() -> None:
+    with pytest.raises(ConfigurationError, match="DIVA_PERSONA_STICKER_ID"):
+        load_settings({"DIVA_PERSONA_STICKER_ID": "first\nsecond"})
+
+
 def test_settings_repr_does_not_reveal_token() -> None:
     settings = Settings(
         environment="test",
@@ -237,6 +245,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
         log_level="DEBUG",
         telegram_bot_token="very-secret-token",  # noqa: S106 - inert test fixture
         telegram_api_base_url="http://127.0.0.1:8081",
+        telegram_persona_sticker_id="persona-file-id",
         media_proxy_url="http://media-proxy.internal:1080",
         openai_api_key="openai-secret",
         openai_proxy_url="http://proxy.internal:1080",
@@ -255,6 +264,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
     assert "proxy.internal" not in rendered
     assert "media-proxy.internal" not in rendered
     assert "127.0.0.1" not in rendered
+    assert "persona-file-id" not in rendered
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered
     assert "telegram_file_intake_enabled=False" in rendered

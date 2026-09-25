@@ -218,7 +218,11 @@ def build_telegram_application(
     registry = RouterRegistry()
     registry.register(
         "common",
-        build_common_router(shell, presenter),
+        build_common_router(
+            shell,
+            presenter,
+            persona_sticker_id=settings.telegram_persona_sticker_id,
+        ),
         enabled=settings.telegram_common_enabled,
     )
     registry.register(
@@ -924,7 +928,11 @@ def build_telegram_application(
     if advanced_gateway is not None:
         registry.register(
             "advanced",
-            build_advanced_router(advanced_gateway, presenter),
+            build_advanced_router(
+                advanced_gateway,
+                presenter,
+                persona_sticker_id=settings.telegram_persona_sticker_id,
+            ),
             enabled=True,
         )
 
