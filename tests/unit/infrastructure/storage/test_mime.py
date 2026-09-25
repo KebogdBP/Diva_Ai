@@ -37,3 +37,11 @@ def test_detects_supported_magic_bytes(header: bytes, mime_type: str) -> None:
 def test_rejects_empty_header() -> None:
     with pytest.raises(ValidationError, match="empty"):
         MagicMimeDetector().detect(b"")
+
+
+def test_detects_utf8_subtitle_text_with_non_breaking_spaces() -> None:
+    subtitle = (
+        "1\n00:00:01,000 --> 00:00:02,000\nFirst subtitle line\u00a0with a non-breaking space\n"
+    ).encode()
+
+    assert MagicMimeDetector().detect(subtitle) == "text/plain"

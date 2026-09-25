@@ -53,4 +53,4 @@ def _looks_like_text(header: bytes) -> bool:
         text = header.decode("utf-8")
     except UnicodeDecodeError:
         return False
-    return all(character.isprintable() or character in "\r\n\t" for character in text)
+    return all(character.isprintable() or character.isspace() for character in text)
