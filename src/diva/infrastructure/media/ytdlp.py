@@ -205,7 +205,6 @@ class _YtDlpContentSource:
             "--no-config",
             "--no-update",
             "--no-warnings",
-            "--no-progress",
             "--newline",
             "--progress-template",
             "download:%(progress.downloaded_bytes)s/%(progress.total_bytes_estimate)s",

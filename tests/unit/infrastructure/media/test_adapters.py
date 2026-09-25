@@ -290,6 +290,7 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
     assert asyncio.run(consume(video)) == ("video/mp4", b"video")
     assert "--no-playlist" in video_runner.calls[0].argv
     assert "--max-downloads" not in video_runner.calls[0].argv
+    assert "--no-progress" not in video_runner.calls[0].argv
     assert (
         video_runner.calls[0].argv[video_runner.calls[0].argv.index("--js-runtimes") + 1] == "deno"
     )
