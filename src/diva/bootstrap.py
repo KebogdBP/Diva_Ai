@@ -1018,6 +1018,22 @@ def _language_model_routes(
     tasks: frozenset[str],
 ) -> tuple[LanguageModelRoute, ...]:
     routes: list[LanguageModelRoute] = []
+    if settings.openrouter_api_key is not None:
+        routes.append(
+            LanguageModelRoute(
+                "openrouter-deepseek-v1",
+                OpenAICompatibleStructuredLanguageModel(
+                    settings.openrouter_api_key,
+                    provider_id="openrouter-deepseek",
+                    endpoint=settings.openrouter_chat_endpoint,
+                    model=settings.openrouter_language_model,
+                    proxy_url=settings.openrouter_proxy_url,
+                    input_microunits_per_million_tokens=75_000,
+                    output_microunits_per_million_tokens=300_000,
+                ),
+                tasks,
+            )
+        )
     if settings.gemini_api_key is not None:
         routes.append(
             LanguageModelRoute(

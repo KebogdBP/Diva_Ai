@@ -424,3 +424,6 @@ backup timer active/enabled; немедленный restore drill заверши
   сводки, глав и вопроса, после комментариев — прямая кнопка анализа. Отклонение structured
   запроса одним внешним provider больше не блокирует весь сценарий: versioned router продолжает
   обработку через следующий настроенный маршрут.
+- Добавлен OpenRouter text route с `deepseek/deepseek-v4.1-flash` в качестве первого маршрута;
+  Gemini, Groq, Cloudflare и OpenAI сохраняются как автоматические fallback. OpenRouter credentials
+  и selective proxy задаются только через внешнее окружение и не хранятся в Git.

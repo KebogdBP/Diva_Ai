@@ -121,10 +121,11 @@ Phase 8 добавляет четыре стиля summary, главы с выч
 grounded Q&A. Команды `/summary <transcript_id> [short|detailed|study|meeting]`,
 `/chapters <transcript_id>` и `/ask <transcript_id> <вопрос>` ставят задачи в durable-очередь и
 возвращают текстовый artifact со ссылками на сегменты и таймкоды. Возможность выключена по
-умолчанию; для неё нужны `DIVA_KNOWLEDGE_ENABLED=true` и `OPENAI_API_KEY`. Контекст, число вызовов
-и стоимость ограничены, данные transcript передаются модели как недоверенный JSON, а Q&A получает
-только найденные сегменты. Gemini, Groq, Cloudflare Workers AI и OpenAI объединены versioned
-router с fallback при недоступности или отклонении запроса отдельным провайдером. После готовности
+умолчанию; для неё нужны `DIVA_KNOWLEDGE_ENABLED=true` и ключ хотя бы одного языкового AI.
+Контекст, число вызовов и стоимость ограничены, данные transcript передаются модели как
+недоверенный JSON, а Q&A получает только найденные сегменты. При наличии `OPENROUTER_API_KEY`
+основным текстовым маршрутом становится `deepseek/deepseek-v4.1-flash`; Gemini, Groq, Cloudflare
+Workers AI и OpenAI остаются fallback-маршрутами при недоступности или отклонении запроса. После готовности
 транскрипта бот показывает кнопки summary, глав и вопроса, поэтому копировать внутренний ID не
 требуется. Решение и обязательная
 evaluation suite описаны в ADR-0008.

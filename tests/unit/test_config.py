@@ -20,10 +20,14 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_persona_sticker_id is None
     assert settings.media_proxy_url is None
     assert settings.openai_api_key is None
+    assert settings.openrouter_api_key is None
     assert settings.openai_proxy_url is None
+    assert settings.openrouter_proxy_url is None
     assert settings.groq_proxy_url is None
     assert settings.gemini_proxy_url is None
     assert settings.openai_responses_endpoint == "https://api.openai.com/v1/responses"
+    assert settings.openrouter_chat_endpoint == "https://openrouter.ai/api/v1/chat/completions"
+    assert settings.openrouter_language_model == "deepseek/deepseek-v4.1-flash"
     assert settings.transcription_enabled is False
     assert settings.transcription_model == "whisper-1"
     assert settings.knowledge_enabled is False
@@ -70,11 +74,15 @@ def test_load_settings_normalizes_values() -> None:
             "MEDIA_PROXY_URL": " http://127.0.0.1:10811/ ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "OPENAI_API_KEY": " openai-secret ",
+            "OPENROUTER_API_KEY": " openrouter-secret ",
             "OPENAI_PROXY_URL": " http://127.0.0.1:10811/ ",
+            "OPENROUTER_PROXY_URL": " http://127.0.0.1:10812/ ",
             "GROQ_PROXY_URL": " http://127.0.0.1:10811/ ",
             "GEMINI_PROXY_URL": " http://127.0.0.1:10811/ ",
             "OPENAI_TRANSCRIPTION_ENDPOINT": " http://localhost:9000/transcribe ",
             "OPENAI_RESPONSES_ENDPOINT": " http://localhost:9001/responses ",
+            "OPENROUTER_CHAT_ENDPOINT": " http://localhost:9003/chat/completions ",
+            "DIVA_OPENROUTER_LANGUAGE_MODEL": " deepseek/test-model ",
             "DIVA_TRANSCRIPTION_ENABLED": "yes",
             "DIVA_KNOWLEDGE_ENABLED": "on",
             "DIVA_KNOWLEDGE_MODEL": " custom-model ",
@@ -118,11 +126,15 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.media_proxy_url == "http://127.0.0.1:10811"
     assert settings.telegram_request_timeout_seconds == 90
     assert settings.openai_api_key == "openai-secret"
+    assert settings.openrouter_api_key == "openrouter-secret"
     assert settings.openai_proxy_url == "http://127.0.0.1:10811"
+    assert settings.openrouter_proxy_url == "http://127.0.0.1:10812"
     assert settings.groq_proxy_url == "http://127.0.0.1:10811"
     assert settings.gemini_proxy_url == "http://127.0.0.1:10811"
     assert settings.openai_transcription_endpoint == "http://localhost:9000/transcribe"
     assert settings.openai_responses_endpoint == "http://localhost:9001/responses"
+    assert settings.openrouter_chat_endpoint == "http://localhost:9003/chat/completions"
+    assert settings.openrouter_language_model == "deepseek/test-model"
     assert settings.transcription_enabled is True
     assert settings.knowledge_enabled is True
     assert settings.knowledge_model == "custom-model"
@@ -184,14 +196,18 @@ def test_load_settings_normalizes_values() -> None:
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "http://u:p@localhost", "credentials"),
         ("OPENAI_RESPONSES_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_RESPONSES_ENDPOINT", "http://u:p@localhost", "credentials"),
+        ("OPENROUTER_CHAT_ENDPOINT", "localhost", "absolute HTTP"),
+        ("OPENROUTER_CHAT_ENDPOINT", "http://u:p@localhost", "credentials"),
         ("DIVA_TRANSCRIPTION_MODEL", " ", "must not be empty"),
         ("DIVA_KNOWLEDGE_MODEL", " ", "must not be empty"),
         ("DIVA_ADVANCED_ROUTING_VERSION", " ", "must not be empty"),
         ("DIVA_ADVANCED_DOCUMENT_MODEL", " ", "must not be empty"),
+        ("DIVA_OPENROUTER_LANGUAGE_MODEL", " ", "must not be empty"),
         ("DIVA_IMAGE_AI_MODEL", " ", "must not be empty"),
         ("OPENAI_IMAGES_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_IMAGES_ENDPOINT", "http://u:p@localhost", "credentials"),
         ("OPENAI_PROXY_URL", "localhost:10811", "absolute HTTP"),
+        ("OPENROUTER_PROXY_URL", "localhost:10811", "absolute HTTP"),
         ("GROQ_PROXY_URL", "http://u:p@localhost", "credentials"),
         ("GEMINI_PROXY_URL", "socks5://localhost:10811", "absolute HTTP"),
         ("DIVA_OTEL_ENABLED", "sometimes", "must be a boolean"),
@@ -248,7 +264,9 @@ def test_settings_repr_does_not_reveal_token() -> None:
         telegram_persona_sticker_id="persona-file-id",
         media_proxy_url="http://media-proxy.internal:1080",
         openai_api_key="openai-secret",
+        openrouter_api_key="openrouter-secret",
         openai_proxy_url="http://proxy.internal:1080",
+        openrouter_proxy_url="http://openrouter-proxy.internal:1080",
         groq_proxy_url="http://proxy.internal:1080",
         gemini_proxy_url="http://proxy.internal:1080",
         telegram_common_enabled=False,
@@ -261,6 +279,8 @@ def test_settings_repr_does_not_reveal_token() -> None:
 
     assert "very-secret-token" not in rendered
     assert "openai-secret" not in rendered
+    assert "openrouter-secret" not in rendered
+    assert "openrouter-proxy.internal" not in rendered
     assert "proxy.internal" not in rendered
     assert "media-proxy.internal" not in rendered
     assert "127.0.0.1" not in rendered
@@ -290,6 +310,19 @@ def test_enabled_knowledge_requires_a_language_provider() -> None:
         }
     )
     assert configured.knowledge_enabled is True
+
+
+def test_openrouter_becomes_default_text_model_when_configured() -> None:
+    configured = load_settings(
+        {
+            "DIVA_KNOWLEDGE_ENABLED": "true",
+            "DIVA_ADVANCED_DOCUMENT_AI_ENABLED": "true",
+            "OPENROUTER_API_KEY": "secret",
+        }
+    )
+
+    assert configured.knowledge_model == "deepseek/deepseek-v4.1-flash"
+    assert configured.advanced_document_model == "deepseek/deepseek-v4.1-flash"
 
 
 def test_enabled_telemetry_requires_endpoint() -> None:

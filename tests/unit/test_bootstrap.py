@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from diva.bootstrap import build_telegram_application
+from diva.bootstrap import _language_model_routes, build_telegram_application
 from diva.infrastructure.config import ConfigurationError, Settings
 
 PROJECT_ROOT = Path(__file__).parents[2]
@@ -18,6 +18,27 @@ def settings(
     token: str | None = "123456:TEST_TOKEN",  # noqa: S107 - inert fixture
 ) -> Settings:
     return Settings("test", tmp_path / "var", "INFO", token)
+
+
+def test_openrouter_deepseek_is_the_primary_language_route(tmp_path: Path) -> None:
+    configured = Settings(
+        environment="test",
+        data_dir=tmp_path / "var",
+        log_level="INFO",
+        telegram_bot_token=None,
+        openrouter_api_key="openrouter-test-key",
+        gemini_api_key="gemini-test-key",
+        groq_api_key="groq-test-key",
+    )
+
+    routes = _language_model_routes(configured, frozenset({"document.understand"}))
+
+    assert [route.id for route in routes[:3]] == [
+        "openrouter-deepseek-v1",
+        "gemini-v1",
+        "groq-v1",
+    ]
+    assert routes[0].provider.provider_id == "openrouter-deepseek"
 
 
 def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: Path) -> None:
