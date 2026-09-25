@@ -83,21 +83,28 @@ class TelegramUrlContentReadyNotifier:
     async def comments_ready(self, chat_id: int, artifact_id: ArtifactId) -> None:
         if not self._comments_analysis_enabled:
             return
+        actions = (
+            ("🧠 Анализ мнений", AdvancedTask.COMMENTS_ANALYZE),
+            ("📝 Суммировать обсуждение", AdvancedTask.COMMENTS_SUMMARIZE),
+            ("⭐ Популярные комментарии", AdvancedTask.COMMENTS_POPULAR),
+            ("❓ Задать свой вопрос", AdvancedTask.COMMENTS_ANSWER),
+        )
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
                 [
                     InlineKeyboardButton(
-                        text="🧠 Проанализировать комментарии",
-                        callback_data=encode_advanced_callback(
-                            AdvancedCallback(AdvancedTask.UNDERSTAND, artifact_id)
-                        ),
+                        text=label,
+                        callback_data=encode_advanced_callback(AdvancedCallback(task, artifact_id)),
                     )
                 ]
+                for label, task in actions
             ]
         )
         await self._bot.send_message(
             chat_id,
-            "✅ Комментарии собраны! Хотите, я выделю основные мнения, темы и замечания? 💬",
+            "✅ Комментарии собраны! Выберите, как я могу помочь с обсуждением 💬\n\n"
+            "Можно увидеть общую картину, кратко суммировать разговор, найти самые "
+            "популярные мнения или начать диалог со мной по этим комментариям 💜",
             reply_markup=keyboard,
         )
 

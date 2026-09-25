@@ -16,6 +16,10 @@ from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, UserId
 from diva.intelligence.durable_advanced import AdvancedGateway, AdvancedTask
 from diva.interfaces.telegram.callback_codec import decode_advanced_callback
+from diva.interfaces.telegram.conversation_sessions import (
+    AIConversationSessions,
+    ConversationKind,
+)
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
     ErrorBoundaryMiddleware,
@@ -34,6 +38,7 @@ _COMMANDS = {
     "aigenerate": (AdvancedTask.GENERATE, 0, True),
 }
 _GENERATE_CANCEL_CALLBACK = "a:generate:cancel"
+_COMMENTS_CANCEL_CALLBACK = "a:comments:cancel"
 
 
 class MonotonicClock(Protocol):
@@ -98,10 +103,37 @@ class PendingImagePromptFilter(BaseFilter):
         return bool(text) and not text.startswith("/") and self._sessions.pending(user_id, chat_id)
 
 
+class PendingCommentsQuestionFilter(BaseFilter):
+    def __init__(self, sessions: AIConversationSessions) -> None:
+        self._sessions = sessions
+
+    async def __call__(self, message: Message, user_id: UserId, chat_id: ChatId) -> bool:
+        text = (message.text or "").strip()
+        return (
+            bool(text)
+            and not text.startswith("/")
+            and not text.startswith(("http://", "https://"))
+            and self._sessions.get(user_id, chat_id, ConversationKind.COMMENTS) is not None
+        )
+
+
 def image_prompt_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="❌ Отмена", callback_data=_GENERATE_CANCEL_CALLBACK)]
+        ]
+    )
+
+
+def comments_conversation_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ Завершить разговор",
+                    callback_data=_COMMENTS_CANCEL_CALLBACK,
+                )
+            ]
         ]
     )
 
@@ -179,6 +211,7 @@ async def handle_advanced_callback(
     user_id: UserId,
     chat_id: ChatId,
     prompt_sessions: ImagePromptSessions | None = None,
+    conversation_sessions: AIConversationSessions | None = None,
 ) -> None:
     if callback.data is None:
         raise ValidationError("AI callback has no data")
@@ -192,13 +225,44 @@ async def handle_advanced_callback(
                 "/aigenerate 💜"
             )
         return
+    if callback.data == _COMMENTS_CANCEL_CALLBACK:
+        if conversation_sessions is not None:
+            conversation_sessions.clear(user_id, chat_id)
+        await callback.answer("Диалог завершён")
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                "✅ Я завершила разговор о комментариях. Чтобы вернуться к нему, снова "
+                "нажмите «Задать свой вопрос» 💜"
+            )
+        return
     payload = decode_advanced_callback(callback.data)
+    if payload.task is AdvancedTask.COMMENTS_ANSWER:
+        if conversation_sessions is None:
+            raise ValidationError("Режим вопросов сейчас недоступен")
+        conversation_sessions.begin(
+            user_id,
+            chat_id,
+            ConversationKind.COMMENTS,
+            payload.artifact_id.value,
+        )
+        await callback.answer("Можно спрашивать ✨")
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                "❓ Напишите любой вопрос об этих комментариях обычным сообщением.\n\n"
+                "Например: «Что людям понравилось больше всего?» или «Какие проблемы "
+                "упоминают чаще?». Я сохраняю контекст 15 минут 💜",
+                reply_markup=comments_conversation_keyboard(),
+            )
+        return
     if payload.task not in {
         AdvancedTask.OCR,
         AdvancedTask.UNDERSTAND,
         AdvancedTask.UPSCALE,
         AdvancedTask.REMOVE_BACKGROUND,
         AdvancedTask.STYLE,
+        AdvancedTask.COMMENTS_ANALYZE,
+        AdvancedTask.COMMENTS_SUMMARIZE,
+        AdvancedTask.COMMENTS_POPULAR,
     }:
         raise ValidationError("Эта AI-функция требует дополнительного описания")
     argument = (
@@ -219,12 +283,41 @@ async def handle_advanced_callback(
         await callback.message.answer(accepted_message(duplicate=result.duplicate))
 
 
+async def handle_pending_comments_question(
+    message: Message,
+    advanced: AdvancedGateway,
+    sessions: AIConversationSessions,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> None:
+    context = sessions.get(user_id, chat_id, ConversationKind.COMMENTS)
+    if context is None:
+        raise ValidationError("Я больше не сохраняю контекст этих комментариев")
+    question = (message.text or "").strip()
+    if not question:
+        raise ValidationError("Вопрос не может быть пустым")
+    result = await advanced.enqueue(
+        AdvancedTask.COMMENTS_ANSWER,
+        (ArtifactId(context.subject_id),),
+        question,
+        owner_user_id=user_id,
+        chat_id=chat_id.value,
+        idempotency_key=f"telegram:{chat_id}:{message.message_id}:advanced.comments_answer",
+    )
+    sessions.refresh(user_id, chat_id)
+    await message.answer(
+        "💭 Я изучаю мнения и готовлю ответ…\n" + accepted_message(duplicate=result.duplicate)
+    )
+
+
 def build_advanced_router(
     advanced: AdvancedGateway,
     presenter: RussianPresenter,
+    conversation_sessions: AIConversationSessions | None = None,
 ) -> Router:
     router = Router(name="advanced")
     prompt_sessions = ImagePromptSessions()
+    conversation_sessions = conversation_sessions or AIConversationSessions()
 
     def handler(
         command: str,
@@ -252,6 +345,7 @@ def build_advanced_router(
             user_id,
             chat_id,
             prompt_sessions,
+            conversation_sessions,
         )
 
     async def pending_prompt(message: Message, user_id: UserId, chat_id: ChatId) -> None:
@@ -263,12 +357,30 @@ def build_advanced_router(
             chat_id,
         )
 
+    async def pending_comments_question(
+        message: Message,
+        user_id: UserId,
+        chat_id: ChatId,
+    ) -> None:
+        await handle_pending_comments_question(
+            message,
+            advanced,
+            conversation_sessions,
+            user_id,
+            chat_id,
+        )
+
     for command in _COMMANDS:
         router.message.register(handler(command), Command(command))
     router.message.register(
         pending_prompt,
         F.text,
         PendingImagePromptFilter(prompt_sessions),
+    )
+    router.message.register(
+        pending_comments_question,
+        F.text,
+        PendingCommentsQuestionFilter(conversation_sessions),
     )
     router.callback_query.register(callback, F.data.startswith("a:"))
     for observer in (router.message, router.callback_query):

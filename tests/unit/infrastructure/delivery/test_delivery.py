@@ -18,7 +18,10 @@ from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.errors import ConflictError, TemporaryUnavailableError, ValidationError
 from diva.core.identifiers import ArtifactId, OperationId, UserId
 from diva.infrastructure.delivery.signed_links import SignedLinkPolicy, SignedTemporaryLinkProvider
-from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
+from diva.infrastructure.delivery.telegram import (
+    TelegramArtifactDelivery,
+    TelegramTextResultDelivery,
+)
 
 NOW = datetime(2026, 9, 23, 18, tzinfo=UTC)
 
@@ -66,6 +69,11 @@ class Store:
     @asynccontextmanager
     async def local_path(self, item: Artifact):
         yield self.path
+
+    async def read_chunks(self, item: Artifact, *, chunk_size: int = 64 * 1024):
+        content = self.path.read_bytes()
+        for offset in range(0, len(content), chunk_size):
+            yield content[offset : offset + chunk_size]
 
 
 class Links:
@@ -224,3 +232,45 @@ def test_telegram_delivery_rejects_corrupt_content_and_maps_link_failure(tmp_pat
     delivery = TelegramArtifactDelivery(bot, Store(path), Links(), max_upload_bytes=1)
     with pytest.raises(TemporaryUnavailableError, match="delivery"):
         asyncio.run(delivery.deliver(artifact(), DeliveryTarget(42)))
+
+
+def test_text_result_delivery_sends_readable_split_messages(tmp_path: Path) -> None:
+    path = tmp_path / "answer.txt"
+    path.write_text("Первый раздел\n" + "слово " * 800)
+    bot = SimpleNamespace(
+        send_message=AsyncMock(
+            side_effect=[SimpleNamespace(message_id=21), SimpleNamespace(message_id=22)]
+        )
+    )
+    delivery = TelegramTextResultDelivery(
+        bot,
+        Store(path),
+        max_message_characters=3_000,
+    )
+    item = artifact(size=path.stat().st_size, filename="answer.txt")
+
+    receipt = asyncio.run(delivery.deliver(item, DeliveryTarget(42)))
+
+    assert receipt.external_id == "21,22"
+    assert bot.send_message.await_count == 2
+    assert bot.send_message.await_args_list[0].args[0] == 42
+    assert "Первый раздел" in bot.send_message.await_args_list[0].args[1]
+
+
+def test_text_result_delivery_rejects_non_text_and_corrupt_content(tmp_path: Path) -> None:
+    path = tmp_path / "answer.txt"
+    path.write_text("answer")
+    bot = SimpleNamespace(send_message=AsyncMock())
+
+    with pytest.raises(ValidationError, match="plain-text"):
+        asyncio.run(
+            TelegramTextResultDelivery(bot, Store(path)).deliver(
+                artifact(mime_type="application/json"), DeliveryTarget(42)
+            )
+        )
+    with pytest.raises(ConflictError, match="integrity"):
+        asyncio.run(
+            TelegramTextResultDelivery(bot, Store(path, valid=False)).deliver(
+                artifact(), DeliveryTarget(42)
+            )
+        )

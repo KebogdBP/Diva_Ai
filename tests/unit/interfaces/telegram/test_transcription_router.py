@@ -112,8 +112,13 @@ def test_url_content_notifier_offers_transcript_and_comment_ai_actions() -> None
     transcript_keyboard = bot.send_message.await_args_list[0].kwargs["reply_markup"]
     comments_keyboard = bot.send_message.await_args_list[1].kwargs["reply_markup"]
     assert len(transcript_keyboard.inline_keyboard) == 3
-    assert comments_keyboard.inline_keyboard[0][0].text == "🧠 Проанализировать комментарии"
-    assert comments_keyboard.inline_keyboard[0][0].callback_data.startswith("a:1:understand:")
+    assert [row[0].text for row in comments_keyboard.inline_keyboard] == [
+        "🧠 Анализ мнений",
+        "📝 Суммировать обсуждение",
+        "⭐ Популярные комментарии",
+        "❓ Задать свой вопрос",
+    ]
+    assert comments_keyboard.inline_keyboard[0][0].callback_data.startswith("a:1:comments_analyze:")
 
 
 def test_url_content_notifier_hides_disabled_ai_actions() -> None:

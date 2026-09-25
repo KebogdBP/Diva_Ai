@@ -15,13 +15,19 @@ from diva.intelligence.durable_advanced import AdvancedActionResult, AdvancedTas
 from diva.interfaces.telegram import advanced_router
 from diva.interfaces.telegram.advanced_router import (
     ImagePromptSessions,
+    PendingCommentsQuestionFilter,
     PendingImagePromptFilter,
     build_advanced_router,
     handle_advanced,
     handle_advanced_callback,
+    handle_pending_comments_question,
     handle_pending_image_prompt,
 )
 from diva.interfaces.telegram.callback_codec import AdvancedCallback, encode_advanced_callback
+from diva.interfaces.telegram.conversation_sessions import (
+    AIConversationSessions,
+    ConversationKind,
+)
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 ARTIFACT_1 = ArtifactId(UUID("10000000-0000-4000-8000-000000000001"))
@@ -105,7 +111,7 @@ def test_advanced_command_rejects_missing_arguments() -> None:
 def test_advanced_router_registers_commands_and_pending_prompt() -> None:
     router = build_advanced_router(Gateway(), RussianPresenter())
     assert router.name == "advanced"
-    assert len(router.message.handlers) == 9
+    assert len(router.message.handlers) == 10
 
 
 def test_bare_aigenerate_starts_friendly_prompt_session() -> None:
@@ -265,3 +271,69 @@ def test_advanced_callback_rejects_missing_data_and_non_button_task() -> None:
                 ChatId(100),  # type: ignore[arg-type]
             )
         )
+
+
+def test_comments_question_button_starts_persistent_conversation(monkeypatch) -> None:
+    monkeypatch.setattr(advanced_router, "Message", type("TelegramMessage", (), {}))
+    gateway = Gateway()
+    sessions = AIConversationSessions()
+    telegram_message = advanced_router.Message()
+    telegram_message.answer = AsyncMock()
+    callback = type(
+        "Callback",
+        (),
+        {
+            "id": "callback-comments",
+            "data": encode_advanced_callback(
+                AdvancedCallback(AdvancedTask.COMMENTS_ANSWER, ARTIFACT_1)
+            ),
+            "answer": AsyncMock(),
+            "message": telegram_message,
+        },
+    )()
+
+    asyncio.run(
+        handle_advanced_callback(
+            callback,  # type: ignore[arg-type]
+            gateway,
+            UserId(42),
+            ChatId(100),
+            conversation_sessions=sessions,
+        )
+    )
+
+    context = sessions.get(UserId(42), ChatId(100), ConversationKind.COMMENTS)
+    assert context is not None and context.subject_id == ARTIFACT_1.value
+    assert gateway.calls == []
+    assert "15 минут" in telegram_message.answer.await_args.args[0]
+
+
+def test_comments_questions_keep_context_and_ignore_links() -> None:
+    sessions = AIConversationSessions()
+    sessions.begin(
+        UserId(42),
+        ChatId(100),
+        ConversationKind.COMMENTS,
+        ARTIFACT_1.value,
+    )
+    gateway = Gateway()
+    item = message("Что людям понравилось?")
+
+    asyncio.run(
+        handle_pending_comments_question(
+            item,
+            gateway,
+            sessions,
+            UserId(42),
+            ChatId(100),
+        )
+    )
+
+    assert gateway.calls == [
+        (AdvancedTask.COMMENTS_ANSWER, (ARTIFACT_1,), "Что людям понравилось?")
+    ]
+    assert sessions.get(UserId(42), ChatId(100), ConversationKind.COMMENTS) is not None
+    filter_ = PendingCommentsQuestionFilter(sessions)
+    assert not asyncio.run(
+        filter_(message("https://youtube.com/watch?v=x"), UserId(42), ChatId(100))
+    )

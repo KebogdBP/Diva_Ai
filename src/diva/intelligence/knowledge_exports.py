@@ -11,18 +11,18 @@ from diva.intelligence.language import ChapterResult, GroundedAnswer, SummaryRes
 
 def render_summary(result: SummaryResult, transcript: Transcript) -> bytes:
     references = _references(result.citations, transcript)
-    return (f"Summary ({result.style.value})\n\n{result.text}\n\nSources\n{references}\n").encode()
+    return (f"📝 Краткое содержание\n\n{result.text}\n\n⏱ Фрагменты\n{references}\n").encode()
 
 
 def render_chapters(result: ChapterResult, transcript: Transcript) -> bytes:
-    lines = ["Chapters", ""]
+    lines = ["🧭 Главы и таймкоды", ""]
     for index, chapter in enumerate(result.chapters, start=1):
         lines.extend(
             (
                 f"{index}. {_timecode(chapter.start_ms)}-{_timecode(chapter.end_ms)} "
                 f"{chapter.title}",
                 chapter.summary,
-                f"Sources: {_references(chapter.citations, transcript, separator=', ')}",
+                f"Фрагменты: {_references(chapter.citations, transcript, separator=', ')}",
                 "",
             )
         )
@@ -31,9 +31,12 @@ def render_chapters(result: ChapterResult, transcript: Transcript) -> bytes:
 
 def render_answer(result: GroundedAnswer, transcript: Transcript) -> bytes:
     sources = (
-        f"\n\nSources\n{_references(result.citations, transcript)}" if result.citations else ""
+        f"\n\n⏱ Фрагменты\n{_references(result.citations, transcript)}" if result.citations else ""
     )
-    return f"Question\n{result.question}\n\nAnswer\n{result.answer}{sources}\n".encode()
+    return (
+        f"❓ Ваш вопрос\n{result.question}\n\n💜 Мой ответ\n{result.answer}{sources}\n\n"
+        "Можете задать следующий вопрос — я сохраняю контекст этого материала 15 минут.\n"
+    ).encode()
 
 
 def _references(
@@ -45,9 +48,7 @@ def _references(
     segments: Mapping[SegmentId, TranscriptSegment] = {
         segment.id: segment for segment in transcript.segments
     }
-    return separator.join(
-        f"[{_timecode(segments[citation].start_ms)}] {citation}" for citation in citations
-    )
+    return separator.join(f"[{_timecode(segments[citation].start_ms)}]" for citation in citations)
 
 
 def _timecode(value_ms: int) -> str:

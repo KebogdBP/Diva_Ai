@@ -1,22 +1,27 @@
+# ruff: noqa: RUF001
 """Telegram commands for summaries, chapters and grounded transcript questions."""
 
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass
-from typing import Protocol
+from uuid import UUID
 
 from aiogram import F, Router
 from aiogram.filters import BaseFilter, Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, TranscriptId, UserId
 from diva.intelligence.durable_knowledge import KnowledgeActionResult, KnowledgeGateway
 from diva.intelligence.language import SummaryStyle
 from diva.interfaces.telegram.callback_codec import (
+    KnowledgeCallback,
     KnowledgeCallbackAction,
     decode_knowledge_callback,
+    encode_knowledge_callback,
+)
+from diva.interfaces.telegram.conversation_sessions import (
+    AIConversationSessions,
+    ConversationKind,
 )
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -26,57 +31,44 @@ from diva.interfaces.telegram.middleware import (
 from diva.interfaces.telegram.presenters import RussianPresenter, accepted_message
 
 
-class MonotonicClock(Protocol):
-    def __call__(self) -> float: ...
+class KnowledgeQuestionSessions(AIConversationSessions):
+    """Backward-compatible transcript-focused view of shared AI sessions."""
 
-
-@dataclass(frozen=True, slots=True)
-class PendingQuestion:
-    transcript_id: TranscriptId
-    expires_at: float
-
-
-class KnowledgeQuestionSessions:
-    def __init__(
+    def begin(
         self,
-        *,
-        ttl_seconds: float = 15 * 60,
-        monotonic: MonotonicClock = time.monotonic,
+        user_id: UserId,
+        chat_id: ChatId,
+        kind_or_transcript: ConversationKind | TranscriptId,
+        subject_id: UUID | None = None,
     ) -> None:
-        if ttl_seconds <= 0:
-            raise ValueError("question session TTL must be positive")
-        self._ttl_seconds = ttl_seconds
-        self._monotonic = monotonic
-        self._items: dict[tuple[int, int], PendingQuestion] = {}
-
-    def begin(self, user_id: UserId, chat_id: ChatId, transcript_id: TranscriptId) -> None:
-        self._items[(user_id.value, chat_id.value)] = PendingQuestion(
-            transcript_id,
-            self._monotonic() + self._ttl_seconds,
-        )
-
-    def pop(self, user_id: UserId, chat_id: ChatId) -> TranscriptId | None:
-        item = self._items.pop((user_id.value, chat_id.value), None)
-        if item is None or item.expires_at <= self._monotonic():
-            return None
-        return item.transcript_id
+        if isinstance(kind_or_transcript, TranscriptId):
+            super().begin(
+                user_id,
+                chat_id,
+                ConversationKind.TRANSCRIPT,
+                kind_or_transcript.value,
+            )
+            return
+        if subject_id is None:
+            raise ValueError("conversation subject ID is required")
+        super().begin(user_id, chat_id, kind_or_transcript, subject_id)
 
     def pending(self, user_id: UserId, chat_id: ChatId) -> bool:
-        item = self._items.get((user_id.value, chat_id.value))
-        if item is None:
-            return False
-        if item.expires_at <= self._monotonic():
-            self._items.pop((user_id.value, chat_id.value), None)
-            return False
-        return True
+        return self.get(user_id, chat_id, ConversationKind.TRANSCRIPT) is not None
 
 
 class PendingQuestionFilter(BaseFilter):
-    def __init__(self, sessions: KnowledgeQuestionSessions) -> None:
+    def __init__(self, sessions: AIConversationSessions) -> None:
         self._sessions = sessions
 
     async def __call__(self, message: Message, user_id: UserId, chat_id: ChatId) -> bool:
-        return bool(message.text) and self._sessions.pending(user_id, chat_id)
+        text = (message.text or "").strip()
+        return (
+            bool(text)
+            and not text.startswith("/")
+            and not text.startswith(("http://", "https://"))
+            and self._sessions.get(user_id, chat_id, ConversationKind.TRANSCRIPT) is not None
+        )
 
 
 async def handle_summary(
@@ -149,20 +141,36 @@ async def _answer_queued(message: Message, result: KnowledgeActionResult) -> Non
 async def handle_knowledge_callback(
     callback: CallbackQuery,
     knowledge: KnowledgeGateway,
-    sessions: KnowledgeQuestionSessions,
+    sessions: AIConversationSessions,
     user_id: UserId,
     chat_id: ChatId,
 ) -> None:
     if callback.data is None:
         raise ValidationError("knowledge callback has no data")
     payload = decode_knowledge_callback(callback.data)
+    if payload.action is KnowledgeCallbackAction.END:
+        sessions.clear(user_id, chat_id)
+        await callback.answer("Диалог завершён")
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                "✅ Я завершила разговор об этом материале. Когда захотите продолжить — "
+                "снова нажмите «Задать вопрос» 💜"
+            )
+        return
     if payload.action is KnowledgeCallbackAction.QUESTION:
-        sessions.begin(user_id, chat_id, payload.transcript_id)
+        sessions.begin(
+            user_id,
+            chat_id,
+            ConversationKind.TRANSCRIPT,
+            payload.transcript_id.value,
+        )
         await callback.answer()
         if isinstance(callback.message, Message):
             await callback.message.answer(
-                "❓ Напишите вопрос по транскрипту одним сообщением. "
-                "Я внимательно изучу текст и постараюсь ответить точно 💜"
+                "❓ Теперь можно спрашивать меня об этом материале обычными сообщениями.\n\n"
+                "Я отвечаю только по его содержанию и сохраняю этот контекст 15 минут. "
+                "Когда закончите, нажмите «Завершить разговор» 💜",
+                reply_markup=_end_conversation_keyboard(payload.transcript_id),
             )
         return
     if payload.action is KnowledgeCallbackAction.SUMMARY:
@@ -188,13 +196,14 @@ async def handle_knowledge_callback(
 async def handle_pending_question(
     message: Message,
     knowledge: KnowledgeGateway,
-    sessions: KnowledgeQuestionSessions,
+    sessions: AIConversationSessions,
     user_id: UserId,
     chat_id: ChatId,
 ) -> None:
-    transcript_id = sessions.pop(user_id, chat_id)
-    if transcript_id is None:
+    context = sessions.get(user_id, chat_id, ConversationKind.TRANSCRIPT)
+    if context is None:
         raise ValidationError("Я больше не жду вопрос. Нажмите кнопку ещё раз, пожалуйста.")
+    transcript_id = TranscriptId(context.subject_id)
     question = (message.text or "").strip()
     if not question:
         raise ValidationError("Вопрос не может быть пустым")
@@ -205,15 +214,17 @@ async def handle_pending_question(
         chat_id=chat_id.value,
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:knowledge.answer",
     )
+    sessions.refresh(user_id, chat_id)
     await _answer_queued(message, result)
 
 
 def build_knowledge_router(
     knowledge: KnowledgeGateway,
     presenter: RussianPresenter,
+    sessions: AIConversationSessions | None = None,
 ) -> Router:
     router = Router(name="knowledge")
-    sessions = KnowledgeQuestionSessions()
+    sessions = sessions or AIConversationSessions()
 
     async def summary(message: Message, user_id: UserId, chat_id: ChatId) -> None:
         await handle_summary(message, knowledge, user_id, chat_id)
@@ -248,3 +259,18 @@ def build_knowledge_router(
         observer.outer_middleware(CorrelationMiddleware())
         observer.outer_middleware(UserContextMiddleware())
     return router
+
+
+def _end_conversation_keyboard(transcript_id: TranscriptId) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ Завершить разговор",
+                    callback_data=encode_knowledge_callback(
+                        KnowledgeCallback(KnowledgeCallbackAction.END, transcript_id)
+                    ),
+                )
+            ]
+        ]
+    )

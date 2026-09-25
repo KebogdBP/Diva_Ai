@@ -1,9 +1,10 @@
+# ruff: noqa: RUF001
 """Durable Advanced AI workflows for OCR, documents and images."""
 
 from __future__ import annotations
 
 import asyncio
-import json
+import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -36,7 +37,16 @@ from diva.core.jobs import Job
 from diva.core.operations import Operation, OperationStatus
 from diva.core.time import Clock
 from diva.core.usage import OperationUsage
-from diva.intelligence.document_ai import DocumentIntelligenceService, OCRProvider, OCRResult
+from diva.intelligence.document_ai import (
+    CommentAnalysis,
+    CommentAnswer,
+    CommentSummary,
+    DocumentComparison,
+    DocumentIntelligenceService,
+    DocumentUnderstanding,
+    OCRProvider,
+    OCRResult,
+)
 from diva.intelligence.image_ai import ImageAIService, ImageAITask
 from diva.intelligence.language import ModelUsage
 
@@ -52,6 +62,10 @@ class AdvancedTask(StrEnum):
     REMOVE_BACKGROUND = "remove_background"
     STYLE = "style"
     GENERATE = "generate"
+    COMMENTS_ANALYZE = "comments_analyze"
+    COMMENTS_SUMMARIZE = "comments_summary"
+    COMMENTS_POPULAR = "comments_popular"
+    COMMENTS_ANSWER = "comments_answer"
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +110,7 @@ class DurableAdvancedService:
         *,
         max_image_input_bytes: int = 20 * 1024 * 1024,
         enforce_entitlement: bool = True,
+        text_delivery: ArtifactDelivery | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._jobs = jobs
@@ -113,11 +128,19 @@ class DurableAdvancedService:
         self._uuid_factory = uuid_factory
         self._max_image_input_bytes = max_image_input_bytes
         self._enforce_entitlement = enforce_entitlement
+        self._text_delivery = text_delivery or delivery
 
     def available_tasks(self, artifact: Artifact) -> tuple[AdvancedTask, ...]:
         available: list[AdvancedTask] = []
         for task in AdvancedTask:
-            if task in {AdvancedTask.COMPARE, AdvancedTask.GENERATE}:
+            if task in {
+                AdvancedTask.COMPARE,
+                AdvancedTask.GENERATE,
+                AdvancedTask.COMMENTS_ANALYZE,
+                AdvancedTask.COMMENTS_SUMMARIZE,
+                AdvancedTask.COMMENTS_POPULAR,
+                AdvancedTask.COMMENTS_ANSWER,
+            }:
                 continue
             capability = self._capabilities.get(f"advanced.{task.value}")
             if capability.enabled and artifact.kind in capability.input_kinds:
@@ -201,7 +224,8 @@ class DurableAdvancedService:
             operation = self._transition(operation, OperationStatus.DELIVERING)
         if operation.status is not OperationStatus.DELIVERING or result_artifact is None:
             raise ConflictError("advanced AI operation cannot be delivered")
-        await self._delivery.deliver(result_artifact, DeliveryTarget(chat_id))
+        result_delivery = self._text_delivery if task in _CHAT_TEXT_TASKS else self._delivery
+        await result_delivery.deliver(result_artifact, DeliveryTarget(chat_id))
         self._transition(operation, OperationStatus.SUCCEEDED)
 
     async def _generate(
@@ -215,20 +239,15 @@ class DurableAdvancedService:
             ocr_result = await self._ocr.recognize(inputs[0])
             self._record_ocr(operation, inputs[0], ocr_result)
             return "ocr.txt", "text/plain", _ocr_text(ocr_result).encode()
-        if task in {AdvancedTask.UNDERSTAND, AdvancedTask.COMPARE, AdvancedTask.EXTRACT}:
+        if task in _DOCUMENT_TASKS:
             if self._documents is None:
                 raise CapabilityDisabledError("document AI provider is disabled")
             ocr_results = tuple([await self._ocr.recognize(item) for item in inputs])
             for artifact, result in zip(inputs, ocr_results, strict=True):
                 self._record_ocr(operation, artifact, result)
-            data: Mapping[str, object]
             if task is AdvancedTask.UNDERSTAND:
                 understanding = await self._documents.understand(ocr_results[0])
-                data = {
-                    "overview": understanding.overview,
-                    "key_points": understanding.key_points,
-                    "warnings": understanding.warnings,
-                }
+                rendered_text = _render_understanding(understanding)
                 provider, model, model_usage = (
                     understanding.provider,
                     understanding.model,
@@ -236,26 +255,41 @@ class DurableAdvancedService:
                 )
             elif task is AdvancedTask.COMPARE:
                 comparison = await self._documents.compare(ocr_results[0], ocr_results[1])
-                data = {
-                    "similarities": comparison.similarities,
-                    "differences": comparison.differences,
-                }
+                rendered_text = _render_comparison(comparison)
                 provider, model, model_usage = (
                     comparison.provider,
                     comparison.model,
                     comparison.usage,
                 )
-            else:
+            elif task is AdvancedTask.EXTRACT:
                 fields = tuple(item.strip() for item in argument.split(","))
                 extraction = await self._documents.extract(ocr_results[0], fields)
-                data = dict(extraction.values)
+                rendered_text = _render_extraction(extraction.values)
                 provider, model, model_usage = (
                     extraction.provider,
                     extraction.model,
                     extraction.usage,
                 )
+            elif task is AdvancedTask.COMMENTS_ANALYZE:
+                analysis = await self._documents.analyze_comments(ocr_results[0])
+                rendered_text = _render_comment_analysis(analysis)
+                provider, model, model_usage = analysis.provider, analysis.model, analysis.usage
+            elif task is AdvancedTask.COMMENTS_SUMMARIZE:
+                summary = await self._documents.summarize_comments(ocr_results[0])
+                rendered_text = _render_comment_summary(summary)
+                provider, model, model_usage = summary.provider, summary.model, summary.usage
+            elif task is AdvancedTask.COMMENTS_ANSWER:
+                answer = await self._documents.answer_comments(ocr_results[0], argument)
+                rendered_text = _render_comment_answer(answer)
+                provider, model, model_usage = answer.provider, answer.model, answer.usage
+            else:
+                return (
+                    "popular-comments.txt",
+                    "text/plain",
+                    _render_popular_comments(ocr_results[0]).encode(),
+                )
             self._record_model(operation, provider, model, model_usage)
-            return f"{task.value}.json", "text/plain", _json_bytes(data)
+            return f"{task.value}.txt", "text/plain", rendered_text.encode()
         if self._images is None:
             raise CapabilityDisabledError("image AI provider is disabled")
         image_task = ImageAITask(task.value)
@@ -335,7 +369,13 @@ class DurableAdvancedService:
         if len(artifact_ids) != expected:
             raise ValidationError(f"advanced AI task requires {expected} input artifacts")
         if (
-            task in {AdvancedTask.EXTRACT, AdvancedTask.STYLE, AdvancedTask.GENERATE}
+            task
+            in {
+                AdvancedTask.EXTRACT,
+                AdvancedTask.STYLE,
+                AdvancedTask.GENERATE,
+                AdvancedTask.COMMENTS_ANSWER,
+            }
             and not argument.strip()
         ):
             raise ValidationError("advanced AI task requires an argument")
@@ -440,5 +480,107 @@ def _ocr_text(result: OCRResult) -> str:
     return "\n\n".join(f"--- Page {page.number} ---\n{page.text}" for page in result.pages)
 
 
-def _json_bytes(data: Mapping[str, object]) -> bytes:
-    return json.dumps(data, ensure_ascii=False, indent=2).encode()
+_DOCUMENT_TASKS = frozenset(
+    {
+        AdvancedTask.UNDERSTAND,
+        AdvancedTask.COMPARE,
+        AdvancedTask.EXTRACT,
+        AdvancedTask.COMMENTS_ANALYZE,
+        AdvancedTask.COMMENTS_SUMMARIZE,
+        AdvancedTask.COMMENTS_POPULAR,
+        AdvancedTask.COMMENTS_ANSWER,
+    }
+)
+_CHAT_TEXT_TASKS = _DOCUMENT_TASKS
+
+
+def _section(title: str, values: tuple[str, ...]) -> str:
+    if not values:
+        return f"{title}\n• Не обнаружено"
+    return f"{title}\n" + "\n".join(f"• {item}" for item in values)
+
+
+def _render_understanding(result: DocumentUnderstanding) -> str:
+    return "\n\n".join(
+        (
+            f"🧠 Что я поняла\n{result.overview}",
+            _section("✨ Главное", result.key_points),
+            _section("⚠️ На что обратить внимание", result.warnings),
+        )
+    )
+
+
+def _render_comparison(result: DocumentComparison) -> str:
+    return "\n\n".join(
+        (
+            _section("🤝 Что совпадает", result.similarities),
+            _section("🔎 Что отличается", result.differences),
+        )
+    )
+
+
+def _render_extraction(values: Mapping[str, str | None]) -> str:
+    lines = ["📋 Найденные данные"]
+    lines.extend(
+        f"• {field}: {value if value is not None else 'не найдено'}"
+        for field, value in values.items()
+    )
+    return "\n".join(lines)
+
+
+def _render_comment_analysis(result: CommentAnalysis) -> str:
+    return "\n\n".join(
+        (
+            f"🧠 Анализ мнений\n{result.overview}",
+            _section("💬 Главные темы", result.themes),
+            _section("👍 Что понравилось", result.positive_views),
+            _section("👎 Что не понравилось", result.negative_views),
+            _section("⚖️ Где мнения разошлись", result.disagreements),
+            _section("💡 Полезные сигналы от аудитории", result.audience_signals),
+        )
+    )
+
+
+def _render_comment_summary(result: CommentSummary) -> str:
+    return "\n\n".join(
+        (
+            f"📝 О чём весь разговор\n{result.summary}",
+            _section("🤝 В чём согласны", result.agreements),
+            _section("⚖️ О чём спорят", result.disagreements),
+            f"🎭 Общий настрой\n{result.mood}",
+        )
+    )
+
+
+def _render_comment_answer(result: CommentAnswer) -> str:
+    return "\n\n".join(
+        (
+            f"💜 Мой ответ по комментариям\n{result.answer}",
+            _section("🔎 На чём основан ответ", result.evidence),
+            "Продолжайте задавать вопросы — я сохраняю контекст этих комментариев 15 минут.",
+        )
+    )
+
+
+_COMMENT_HEADER = re.compile(r"^(?P<author>.+?)\s+·\s+👍\s+(?P<likes>\d+)\s*$")
+
+
+def _render_popular_comments(result: OCRResult, *, limit: int = 10) -> str:
+    text = "\n".join(page.text for page in result.pages)
+    ranked: list[tuple[int, str, str]] = []
+    for block in text.split("\n\n---\n\n"):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if len(lines) < 2:
+            continue
+        match = _COMMENT_HEADER.match(lines[0])
+        if match is None:
+            continue
+        ranked.append((int(match.group("likes")), match.group("author"), " ".join(lines[1:])))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    if not ranked:
+        return "⭐ Я не нашла отметки популярности в этих комментариях."
+    lines = ["⭐ Самые популярные комментарии"]
+    for index, (likes, author, comment) in enumerate(ranked[:limit], start=1):
+        excerpt = comment if len(comment) <= 500 else f"{comment[:497]}…"
+        lines.append(f"\n{index}. {author} · 👍 {likes}\n{excerpt}")
+    return "\n".join(lines)

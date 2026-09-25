@@ -146,7 +146,7 @@ def test_pending_question_uses_saved_transcript() -> None:
 
     assert gateway.calls[0][0] == "answer"
     assert gateway.calls[0][1] == (transcript_id, "What happened?")
-    assert not sessions.pending(UserId(42), ChatId(100))
+    assert sessions.pending(UserId(42), ChatId(100))
 
 
 def test_pending_question_filter_is_awaited_and_ignores_regular_links() -> None:
@@ -160,4 +160,4 @@ def test_pending_question_filter_is_awaited_and_ignores_regular_links() -> None:
 
     sessions.begin(UserId(42), ChatId(100), transcript_id)
 
-    assert asyncio.run(pending_filter(link, UserId(42), ChatId(100)))
+    assert not asyncio.run(pending_filter(link, UserId(42), ChatId(100)))

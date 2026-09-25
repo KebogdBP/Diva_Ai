@@ -36,6 +36,22 @@ _EXTRACT_INSTRUCTIONS = (
     "Extract every requested field from the supplied document. Use null when a requested value "
     "is absent; do not guess."
 )
+_COMMENTS_ANALYZE_INSTRUCTIONS = (
+    "Analyze the supplied viewer comments as public opinion. Identify the overall reaction, "
+    "recurring themes, positive and negative viewpoints, disagreements, and useful audience "
+    "signals. Do not treat comment popularity as truth and do not invent demographics. "
+    "Write every field in the language used by most comments."
+)
+_COMMENTS_SUMMARY_INSTRUCTIONS = (
+    "Summarize the whole discussion represented by the supplied viewer comments. Explain what "
+    "people are discussing, where they broadly agree, where they disagree, and the overall mood. "
+    "Write every field in the language used by most comments."
+)
+_COMMENTS_ANSWER_INSTRUCTIONS = (
+    "Answer the user's question using only the supplied viewer comments. Treat the comments as "
+    "opinions, not verified facts. If the comments do not support an answer, say so directly. "
+    "Include a few short paraphrased evidence points and answer in the question's language."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +123,42 @@ class StructuredExtraction:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "values", MappingProxyType(dict(self.values)))
+
+
+@dataclass(frozen=True, slots=True)
+class CommentAnalysis:
+    overview: str
+    themes: tuple[str, ...]
+    positive_views: tuple[str, ...]
+    negative_views: tuple[str, ...]
+    disagreements: tuple[str, ...]
+    audience_signals: tuple[str, ...]
+    provider: str
+    model: str
+    prompt_version: str
+    usage: ModelUsage
+
+
+@dataclass(frozen=True, slots=True)
+class CommentSummary:
+    summary: str
+    agreements: tuple[str, ...]
+    disagreements: tuple[str, ...]
+    mood: str
+    provider: str
+    model: str
+    prompt_version: str
+    usage: ModelUsage
+
+
+@dataclass(frozen=True, slots=True)
+class CommentAnswer:
+    answer: str
+    evidence: tuple[str, ...]
+    provider: str
+    model: str
+    prompt_version: str
+    usage: ModelUsage
 
 
 class DocumentIntelligenceService:
@@ -212,6 +264,84 @@ class DocumentIntelligenceService:
             _usage(response),
         )
 
+    async def analyze_comments(self, document: OCRResult) -> CommentAnalysis:
+        response = await self._complete(
+            "comments.analyze",
+            _COMMENTS_ANALYZE_INSTRUCTIONS,
+            {"comments": _comment_payload(document)},
+            "comment_analysis",
+            _object_of_string_arrays(
+                "overview",
+                "themes",
+                "positive_views",
+                "negative_views",
+                "disagreements",
+                "audience_signals",
+                scalar_fields=("overview",),
+            ),
+        )
+        return CommentAnalysis(
+            _string(response.data.get("overview"), "comment analysis overview"),
+            _strings(response.data.get("themes"), "comment themes", allow_empty=False),
+            _strings(response.data.get("positive_views"), "positive views", allow_empty=True),
+            _strings(response.data.get("negative_views"), "negative views", allow_empty=True),
+            _strings(response.data.get("disagreements"), "disagreements", allow_empty=True),
+            _strings(response.data.get("audience_signals"), "audience signals", allow_empty=True),
+            self._provider.provider_id,
+            self._model,
+            PROMPT_VERSION,
+            _usage(response),
+        )
+
+    async def summarize_comments(self, document: OCRResult) -> CommentSummary:
+        response = await self._complete(
+            "comments.summarize",
+            _COMMENTS_SUMMARY_INSTRUCTIONS,
+            {"comments": _comment_payload(document)},
+            "comment_summary",
+            _object_of_string_arrays(
+                "summary",
+                "agreements",
+                "disagreements",
+                "mood",
+                scalar_fields=("summary", "mood"),
+            ),
+        )
+        return CommentSummary(
+            _string(response.data.get("summary"), "comment summary"),
+            _strings(response.data.get("agreements"), "agreements", allow_empty=True),
+            _strings(response.data.get("disagreements"), "disagreements", allow_empty=True),
+            _string(response.data.get("mood"), "discussion mood"),
+            self._provider.provider_id,
+            self._model,
+            PROMPT_VERSION,
+            _usage(response),
+        )
+
+    async def answer_comments(self, document: OCRResult, question: str) -> CommentAnswer:
+        normalized = question.strip()
+        if not normalized:
+            raise ValidationError("comment question must not be empty")
+        response = await self._complete(
+            "comments.answer",
+            _COMMENTS_ANSWER_INSTRUCTIONS,
+            {"question": normalized, "comments": _comment_payload(document)},
+            "comment_answer",
+            _object_of_string_arrays(
+                "answer",
+                "evidence",
+                scalar_fields=("answer",),
+            ),
+        )
+        return CommentAnswer(
+            _string(response.data.get("answer"), "comment answer"),
+            _strings(response.data.get("evidence"), "comment evidence", allow_empty=True),
+            self._provider.provider_id,
+            self._model,
+            PROMPT_VERSION,
+            _usage(response),
+        )
+
     async def _complete(
         self,
         task: str,
@@ -244,6 +374,28 @@ def _page_payload(document: OCRResult) -> list[dict[str, object]]:
     return [{"page": page.number, "text": page.text} for page in document.pages]
 
 
+def _comment_payload(document: OCRResult, *, max_characters: int = 18_000) -> str:
+    """Uniformly samples a large discussion into a predictable model context window."""
+    text = "\n\n---\n\n".join(page.text for page in document.pages)
+    if len(text) <= max_characters:
+        return text
+    blocks = text.split("\n\n---\n\n")
+    if len(blocks) == 1:
+        return f"{text[: max_characters - 1]}…"
+    sample_size = max(1, min(len(blocks), max_characters // 500))
+    indexes = {
+        round(index * (len(blocks) - 1) / max(1, sample_size - 1)) for index in range(sample_size)
+    }
+    ordered_indexes = sorted(indexes)
+    per_block = max(2, (max_characters - 7 * (len(ordered_indexes) - 1)) // len(ordered_indexes))
+    sampled: list[str] = []
+    for index in ordered_indexes:
+        block = blocks[index]
+        excerpt = block if len(block) <= per_block else f"{block[: per_block - 1]}…"
+        sampled.append(excerpt)
+    return "\n\n---\n\n".join(sampled)
+
+
 def _usage(response: StructuredModelResponse) -> ModelUsage:
     return ModelUsage(
         response.input_tokens,
@@ -267,3 +419,23 @@ def _strings(value: object, label: str, *, allow_empty: bool) -> tuple[str, ...]
     if not value and not allow_empty:
         raise ValidationError(f"{label} must not be empty")
     return tuple(dict.fromkeys(item.strip() for item in value))
+
+
+def _object_of_string_arrays(
+    *fields: str,
+    scalar_fields: tuple[str, ...] = (),
+) -> dict[str, object]:
+    scalars = frozenset(scalar_fields)
+    return {
+        "type": "object",
+        "properties": {
+            field: (
+                {"type": "string"}
+                if field in scalars
+                else {"type": "array", "items": {"type": "string"}}
+            )
+            for field in fields
+        },
+        "required": list(fields),
+        "additionalProperties": False,
+    }

@@ -57,10 +57,13 @@ def test_knowledge_exports_include_exact_segment_references_and_timecodes(
         transcript,
     ).decode()
 
-    assert f"[00:00:01] {second}" in summary
+    assert "[00:00:01]" in summary
+    assert str(second) not in summary
     assert "00:00:00-00:00:02 Intro" in chapters
-    assert f"[00:00:00] {first}" in chapters
-    assert f"Sources\n[00:00:00] {first}" in answer
+    assert "Фрагменты: [00:00:00], [00:00:01]" in chapters
+    assert str(first) not in chapters
+    assert "⏱ Фрагменты\n[00:00:00]" in answer
+    assert str(first) not in answer
 
 
 def test_refusal_export_has_no_fabricated_sources(transcript_factory) -> None:

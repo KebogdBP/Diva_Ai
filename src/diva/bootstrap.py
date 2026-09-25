@@ -49,7 +49,10 @@ from diva.infrastructure.database.connection import connection_factory, open_con
 from diva.infrastructure.database.migrations import migrate
 from diva.infrastructure.database.unit_of_work import SQLiteUnitOfWork
 from diva.infrastructure.delivery.disabled_links import DisabledTemporaryLinkProvider
-from diva.infrastructure.delivery.telegram import TelegramArtifactDelivery
+from diva.infrastructure.delivery.telegram import (
+    TelegramArtifactDelivery,
+    TelegramTextResultDelivery,
+)
 from diva.infrastructure.documents.local import LocalDocumentProcessor
 from diva.infrastructure.images.pillow import PillowImageProcessor
 from diva.infrastructure.intake.telegram import TelegramContentSource
@@ -94,6 +97,7 @@ from diva.interfaces.telegram.advanced_router import build_advanced_router
 from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
 from diva.interfaces.telegram.billing_router import build_billing_router
 from diva.interfaces.telegram.common_router import build_common_router
+from diva.interfaces.telegram.conversation_sessions import AIConversationSessions
 from diva.interfaces.telegram.file_router import build_file_router
 from diva.interfaces.telegram.input_router import build_input_router
 from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
@@ -301,14 +305,17 @@ def build_telegram_application(
         DisabledTemporaryLinkProvider(),
         max_upload_bytes=settings.http_download_max_bytes,
     )
+    telegram_text_delivery = TelegramTextResultDelivery(bot, store)
+    delivery_ledger = DeliveryLedgerService(
+        lambda: SQLiteUnitOfWork(factory),
+        clock,
+        uuid4,
+    )
     delivery = LedgeredArtifactDelivery(
-        DeliveryLedgerService(
-            lambda: SQLiteUnitOfWork(factory),
-            clock,
-            uuid4,
-        ),
+        delivery_ledger,
         telegram_delivery,
     )
+    text_delivery = LedgeredArtifactDelivery(delivery_ledger, telegram_text_delivery)
     media_workflow = MediaWorkflow(
         lambda: SQLiteUnitOfWork(factory),
         intake,
@@ -763,6 +770,7 @@ def build_telegram_application(
             text_result_policy,
             clock,
             uuid4,
+            text_delivery=text_delivery,
         )
         knowledge_gateway = QueuedKnowledge(knowledge_service)
         external_ai_handlers["knowledge"] = knowledge_service.handle
@@ -779,7 +787,16 @@ def build_telegram_application(
                 settings.advanced_routing_version,
                 _language_model_routes(
                     settings,
-                    frozenset({"document.understand", "document.compare", "document.extract"}),
+                    frozenset(
+                        {
+                            "document.understand",
+                            "document.compare",
+                            "document.extract",
+                            "comments.analyze",
+                            "comments.summarize",
+                            "comments.answer",
+                        }
+                    ),
                 ),
             )
             document_intelligence = DocumentIntelligenceService(
@@ -854,6 +871,7 @@ def build_telegram_application(
             clock,
             uuid4,
             enforce_entitlement=settings.billing_enabled,
+            text_delivery=text_delivery,
         )
         advanced_gateway = QueuedAdvanced(advanced_service)
         external_ai_handlers["advanced"] = advanced_service.handle
@@ -925,16 +943,17 @@ def build_telegram_application(
             build_transcription_router(transcription_gateway, presenter),
             enabled=True,
         )
+    ai_conversation_sessions = AIConversationSessions()
     if knowledge_gateway is not None:
         registry.register(
             "knowledge",
-            build_knowledge_router(knowledge_gateway, presenter),
+            build_knowledge_router(knowledge_gateway, presenter, ai_conversation_sessions),
             enabled=True,
         )
     if advanced_gateway is not None:
         registry.register(
             "advanced",
-            build_advanced_router(advanced_gateway, presenter),
+            build_advanced_router(advanced_gateway, presenter, ai_conversation_sessions),
             enabled=True,
         )
 

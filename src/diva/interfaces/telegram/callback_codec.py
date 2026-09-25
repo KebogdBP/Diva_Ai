@@ -50,6 +50,7 @@ class KnowledgeCallbackAction(StrEnum):
     SUMMARY = "s"
     CHAPTERS = "c"
     QUESTION = "q"
+    END = "e"
 
 
 @dataclass(frozen=True, slots=True)

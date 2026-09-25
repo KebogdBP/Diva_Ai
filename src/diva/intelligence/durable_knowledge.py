@@ -89,16 +89,18 @@ class DurableKnowledgeService:
         result_policy: IntakePolicy,
         clock: Clock,
         uuid_factory: UuidFactory,
+        *,
+        text_delivery: ArtifactDelivery | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._jobs = jobs
         self._knowledge = knowledge
         self._intake = intake
-        self._delivery = delivery
         self._capabilities = capabilities
         self._result_policy = result_policy
         self._clock = clock
         self._uuid_factory = uuid_factory
+        self._text_delivery = text_delivery or delivery
 
     async def enqueue_summary(
         self,
@@ -225,7 +227,7 @@ class DurableKnowledgeService:
             operation = self._transition(operation, OperationStatus.DELIVERING)
         if operation.status is not OperationStatus.DELIVERING or result_artifact is None:
             raise ConflictError("knowledge operation cannot be delivered")
-        await self._delivery.deliver(result_artifact, DeliveryTarget(chat_id))
+        await self._text_delivery.deliver(result_artifact, DeliveryTarget(chat_id))
         self._transition(operation, OperationStatus.SUCCEEDED)
 
     async def _generate(

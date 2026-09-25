@@ -11,7 +11,7 @@ def test_advanced_manifest_has_independent_feature_flags_and_usage_units() -> No
     )
     by_id = {item.id: item for item in capabilities}
 
-    assert len(by_id) == 8
+    assert len(by_id) == 12
     assert by_id["advanced.ocr"].enabled
     assert not by_id["advanced.compare"].enabled
     assert by_id["advanced.generate"].enabled

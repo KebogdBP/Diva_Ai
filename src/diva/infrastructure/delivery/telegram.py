@@ -74,3 +74,63 @@ class TelegramArtifactDelivery:
         except TelegramAPIError as error:
             raise TemporaryUnavailableError("Telegram artifact delivery failed") from error
         return DeliveryReceipt(str(message.message_id), used_temporary_link=True)
+
+
+class TelegramTextResultDelivery:
+    """Delivers generated UTF-8 text as readable Telegram messages, not JSON/files."""
+
+    def __init__(
+        self,
+        bot: Bot,
+        store: ArtifactStore,
+        *,
+        max_result_bytes: int = 128 * 1024,
+        max_message_characters: int = 3_900,
+    ) -> None:
+        if max_result_bytes <= 0 or not 1_000 <= max_message_characters <= 4_096:
+            raise ValidationError("Telegram text delivery limits are invalid")
+        self._bot = bot
+        self._store = store
+        self._max_result_bytes = max_result_bytes
+        self._max_message_characters = max_message_characters
+
+    async def deliver(self, artifact: Artifact, target: DeliveryTarget) -> DeliveryReceipt:
+        if artifact.mime_type != "text/plain":
+            raise ValidationError("Telegram text delivery requires a plain-text artifact")
+        if not await self._store.verify(artifact):
+            raise ConflictError("artifact content failed integrity verification")
+        content = bytearray()
+        async for chunk in self._store.read_chunks(artifact):
+            content.extend(chunk)
+            if len(content) > self._max_result_bytes:
+                raise ValidationError("generated text is too large for chat delivery")
+        try:
+            text = bytes(content).decode("utf-8").strip()
+        except UnicodeDecodeError as error:
+            raise ValidationError("generated text is not valid UTF-8") from error
+        if not text:
+            raise ValidationError("generated text is empty")
+        message_ids: list[str] = []
+        try:
+            for part in _split_text(text, self._max_message_characters):
+                message = await self._bot.send_message(target.chat_id, part)
+                message_ids.append(str(message.message_id))
+        except TelegramAPIError as error:
+            raise TemporaryUnavailableError("Telegram text delivery failed") from error
+        return DeliveryReceipt(",".join(message_ids), used_temporary_link=False)
+
+
+def _split_text(text: str, limit: int) -> tuple[str, ...]:
+    parts: list[str] = []
+    remaining = text
+    while len(remaining) > limit:
+        split_at = remaining.rfind("\n", 0, limit + 1)
+        if split_at < limit // 2:
+            split_at = remaining.rfind(" ", 0, limit + 1)
+        if split_at <= 0:
+            split_at = limit
+        parts.append(remaining[:split_at].rstrip())
+        remaining = remaining[split_at:].lstrip()
+    if remaining:
+        parts.append(remaining)
+    return tuple(parts)

@@ -120,6 +120,79 @@ def test_document_ai_enforces_context_and_cost_budgets() -> None:
         asyncio.run(high_cost.understand(ocr()))
 
 
+def test_comment_analysis_summary_and_answer_have_dedicated_grounded_prompts() -> None:
+    provider = Provider(
+        [
+            response(
+                {
+                    "overview": "Viewers are satisfied",
+                    "themes": ["Quality"],
+                    "positive_views": ["Useful"],
+                    "negative_views": [],
+                    "disagreements": ["Price"],
+                    "audience_signals": ["A review is requested"],
+                }
+            ),
+            response(
+                {
+                    "summary": "They discuss quality and price",
+                    "agreements": ["Quality is high"],
+                    "disagreements": ["The price is disputed"],
+                    "mood": "Mostly positive",
+                }
+            ),
+            response(
+                {
+                    "answer": "Quality is praised most often",
+                    "evidence": ["Many positive comments mention quality"],
+                }
+            ),
+        ]
+    )
+    service = DocumentIntelligenceService(provider, model="model-v1")
+    comments = ocr("Alice · 👍 5\nVery useful")
+
+    analysis = asyncio.run(service.analyze_comments(comments))
+    summary = asyncio.run(service.summarize_comments(comments))
+    answer = asyncio.run(service.answer_comments(comments, "What do people praise?"))
+
+    assert analysis.themes == ("Quality",)
+    assert summary.mood == "Mostly positive"
+    assert answer.answer == "Quality is praised most often"
+    assert [request.task for request in provider.requests] == [
+        "comments.analyze",
+        "comments.summarize",
+        "comments.answer",
+    ]
+    assert json.loads(provider.requests[-1].input_json)["question"] == "What do people praise?"
+
+
+def test_large_comment_discussion_is_sampled_into_context_budget() -> None:
+    provider = Provider(
+        [
+            response(
+                {
+                    "summary": "Кратко",
+                    "agreements": [],
+                    "disagreements": [],
+                    "mood": "Нейтральный",
+                }
+            )
+        ]
+    )
+    service = DocumentIntelligenceService(provider, model="model-v1")
+    large_comments = "\n\n---\n\n".join(
+        f"Author {index} · 👍 {index}\n{'comment ' * 100}" for index in range(100)
+    )
+
+    asyncio.run(service.summarize_comments(ocr(large_comments)))
+
+    payload = json.loads(provider.requests[0].input_json)
+    assert len(payload["comments"]) <= 18_000
+    assert "Author 0" in payload["comments"]
+    assert "Author 99" in payload["comments"]
+
+
 @pytest.mark.parametrize(
     "build",
     [
