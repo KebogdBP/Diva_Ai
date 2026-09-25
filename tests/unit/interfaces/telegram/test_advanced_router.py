@@ -121,14 +121,13 @@ def test_bare_aigenerate_starts_friendly_prompt_session() -> None:
             ChatId(100),
             "aigenerate",
             sessions,
-            "persona-file-id",
         )
     )
 
     assert gateway.calls == []
     assert sessions.pending(UserId(42), ChatId(100))
     assert "Опишите его следующим сообщением" in item.answer.await_args.args[0]
-    item.answer_sticker.assert_awaited_once_with("persona-file-id")
+    item.answer_sticker.assert_not_awaited()
     assert item.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][0].text == "❌ Отмена"
 
 

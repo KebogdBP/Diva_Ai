@@ -60,10 +60,8 @@ async def handle_help(
     message: Message,
     shell: TelegramShell,
     presenter: RussianPresenter,
-    persona_sticker_id: str | None = None,
 ) -> None:
     capabilities = await shell.enabled_capabilities()
-    await send_persona_sticker(message, persona_sticker_id)
     await message.answer(presenter.help(capabilities), reply_markup=main_menu_keyboard())
 
 
@@ -121,7 +119,7 @@ def build_common_router(
         )
 
     async def help_command(message: Message) -> None:
-        await handle_help(message, shell, presenter, persona_sticker_id)
+        await handle_help(message, shell, presenter)
 
     async def status(message: Message, user_id: UserId) -> None:
         await handle_status(message, shell, presenter, user_id)

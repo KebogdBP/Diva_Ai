@@ -928,11 +928,7 @@ def build_telegram_application(
     if advanced_gateway is not None:
         registry.register(
             "advanced",
-            build_advanced_router(
-                advanced_gateway,
-                presenter,
-                persona_sticker_id=settings.telegram_persona_sticker_id,
-            ),
+            build_advanced_router(advanced_gateway, presenter),
             enabled=True,
         )
 

@@ -101,7 +101,7 @@ def test_repeated_cancel_callback_does_not_request_a_second_transition() -> None
     assert "уже завершена" in repeated.answer.await_args.args[0]
 
 
-def test_persona_sticker_accompanies_welcome_and_help() -> None:
+def test_persona_sticker_accompanies_only_welcome() -> None:
     shell = FakeShell()
     presenter = RussianPresenter()
     welcome = _message()
@@ -117,10 +117,10 @@ def test_persona_sticker_accompanies_welcome_and_help() -> None:
             "persona-file-id",
         )
     )
-    asyncio.run(handle_help(help_message, shell, presenter, "persona-file-id"))
+    asyncio.run(handle_help(help_message, shell, presenter))
 
     welcome.answer_sticker.assert_awaited_once_with("persona-file-id")
-    help_message.answer_sticker.assert_awaited_once_with("persona-file-id")
+    help_message.answer_sticker.assert_not_awaited()
     welcome.answer.assert_awaited_once()
     help_message.answer.assert_awaited_once()
 
