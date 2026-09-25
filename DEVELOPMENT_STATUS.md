@@ -238,6 +238,9 @@ sdist/wheel. Production invoice UI выключен до утверждения 
 
 Evidence локальной реализации Phase 12: `src/diva/intelligence/document_ai.py`, `image_ai.py`,
 `routing.py`, `durable_advanced.py`, local/OpenAI adapters, evaluation dataset v1 и ADR-0012.
+Telegram UX поддерживает как `/aigenerate <описание>`, так и двухшаговый сценарий
+`/aigenerate` → описание следующим сообщением с TTL и явной отменой. Production smoke подтвердил
+доступность Cloudflare FLUX route без раскрытия credentials.
 Локальные contract/deterministic gates проходят; Tesseract 5.5.2 и Poppler 4.06 обнаружены. Полный
 gate: 1,041 тест, 91.91% общей line/branch coverage, Ruff, strict mypy и сборка sdist/wheel.
 

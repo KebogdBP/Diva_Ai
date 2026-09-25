@@ -42,6 +42,7 @@ def test_presenter_renders_shell_views() -> None:
     assert "Diva_Ai" in presenter.start()
     assert "временно недоступна" in presenter.help(()).lower()
     assert "Видео" in presenter.help(("video.trim",))
+    assert "/aigenerate" in presenter.help(("advanced.generate",))
     assert "Ссылка получена" in presenter.link_prompt()
     assert "не общаюсь как обычный чат-бот" in presenter.unknown_input()
     assert "нет операций" in presenter.status(None)

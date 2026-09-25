@@ -6,6 +6,8 @@ All notable changes to Diva_Ai are documented here.
 
 ### Fixed
 
+- `/aigenerate` без аргумента теперь не завершается скрытой validation-ошибкой: Diva просит
+  описание следующим сообщением, принимает его как AI-промпт и предлагает кнопку отмены.
 - AI question filter is now awaited correctly and no longer intercepts regular links before the
   download menu.
 

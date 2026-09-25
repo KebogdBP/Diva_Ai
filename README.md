@@ -151,7 +151,9 @@ Poppler и Tesseract; document/image AI проходит versioned provider rout
 (Cloudflare FLUX/Replicate/OpenAI).
 При выключенном billing тестовый режим не требует Pro entitlement. После загрузки подходящего
 изображения или документа AI-действия доступны кнопками; `/aigenerate <описание>` создаёт новое
-изображение. Генерация сначала использует Cloudflare FLUX, а Replicate/OpenAI остаются маршрутами
+изображение сразу, а `/aigenerate` без текста запускает понятный диалог и просит описание следующим
+сообщением; ожидание можно отменить кнопкой. Генерация сначала использует Cloudflare FLUX, а
+Replicate/OpenAI остаются маршрутами
 для image edits и fallback. Фактические integer usage/cost rows сохраняются по operation и видны
 через `/status`.
 Evaluation budgets и thresholds описаны в

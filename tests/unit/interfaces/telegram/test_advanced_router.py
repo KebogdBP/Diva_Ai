@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 from __future__ import annotations
 
 import asyncio
@@ -13,9 +14,12 @@ from diva.core.identifiers import ArtifactId, ChatId, OperationId, UserId
 from diva.intelligence.durable_advanced import AdvancedActionResult, AdvancedTask
 from diva.interfaces.telegram import advanced_router
 from diva.interfaces.telegram.advanced_router import (
+    ImagePromptSessions,
+    PendingImagePromptFilter,
     build_advanced_router,
     handle_advanced,
     handle_advanced_callback,
+    handle_pending_image_prompt,
 )
 from diva.interfaces.telegram.callback_codec import AdvancedCallback, encode_advanced_callback
 from diva.interfaces.telegram.presenters import RussianPresenter
@@ -88,10 +92,106 @@ def test_advanced_command_rejects_missing_arguments() -> None:
         )
 
 
-def test_advanced_router_registers_eight_commands() -> None:
+def test_advanced_router_registers_commands_and_pending_prompt() -> None:
     router = build_advanced_router(Gateway(), RussianPresenter())
     assert router.name == "advanced"
-    assert len(router.message.handlers) == 8
+    assert len(router.message.handlers) == 9
+
+
+def test_bare_aigenerate_starts_friendly_prompt_session() -> None:
+    gateway = Gateway()
+    sessions = ImagePromptSessions()
+    item = message("/aigenerate")
+
+    asyncio.run(
+        handle_advanced(
+            item,
+            gateway,
+            UserId(42),
+            ChatId(100),
+            "aigenerate",
+            sessions,
+        )
+    )
+
+    assert gateway.calls == []
+    assert sessions.pending(UserId(42), ChatId(100))
+    assert "Опишите его следующим сообщением" in item.answer.await_args.args[0]
+    assert item.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][0].text == "❌ Отмена"
+
+
+def test_pending_prompt_enqueues_generation_and_is_consumed() -> None:
+    gateway = Gateway()
+    sessions = ImagePromptSessions()
+    sessions.begin(UserId(42), ChatId(100))
+    item = message("Уютный домик у озера")
+
+    asyncio.run(
+        handle_pending_image_prompt(
+            item,
+            gateway,
+            sessions,
+            UserId(42),
+            ChatId(100),
+        )
+    )
+
+    assert gateway.calls == [(AdvancedTask.GENERATE, (), "Уютный домик у озера")]
+    assert not sessions.pending(UserId(42), ChatId(100))
+    assert "приняла ваше описание" in item.answer.await_args.args[0]
+
+
+def test_pending_prompt_filter_awaits_session_and_ignores_commands() -> None:
+    sessions = ImagePromptSessions()
+    sessions.begin(UserId(42), ChatId(100))
+    filter_ = PendingImagePromptFilter(sessions)
+
+    accepted = asyncio.run(filter_(message("Нарисуй маяк"), UserId(42), ChatId(100)))
+    command = asyncio.run(filter_(message("/help"), UserId(42), ChatId(100)))
+
+    assert accepted is True
+    assert command is False
+
+
+def test_image_prompt_session_expires() -> None:
+    now = [10.0]
+    sessions = ImagePromptSessions(ttl_seconds=5, monotonic=lambda: now[0])
+    sessions.begin(UserId(42), ChatId(100))
+
+    now[0] = 15.0
+
+    assert not sessions.pending(UserId(42), ChatId(100))
+
+
+def test_generate_prompt_cancel_clears_session(monkeypatch) -> None:
+    monkeypatch.setattr(advanced_router, "Message", type("TelegramMessage", (), {}))
+    sessions = ImagePromptSessions()
+    sessions.begin(UserId(42), ChatId(100))
+    telegram_message = advanced_router.Message()
+    telegram_message.edit_text = AsyncMock()
+    callback = type(
+        "Callback",
+        (),
+        {
+            "data": "a:generate:cancel",
+            "answer": AsyncMock(),
+            "message": telegram_message,
+        },
+    )()
+
+    asyncio.run(
+        handle_advanced_callback(
+            callback,  # type: ignore[arg-type]
+            Gateway(),
+            UserId(42),
+            ChatId(100),
+            sessions,
+        )
+    )
+
+    assert not sessions.pending(UserId(42), ChatId(100))
+    callback.answer.assert_awaited_once()
+    telegram_message.edit_text.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

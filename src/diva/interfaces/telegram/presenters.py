@@ -70,13 +70,22 @@ class RussianPresenter:
             groups.append("📄 Документы: PDF, страницы, объединение и конвертация")
         if any(item.startswith("transcript.") for item in capabilities):
             groups.append("📝 Расшифровка видео и аудио")
+        image_generation_enabled = "advanced.generate" in capabilities
+        if image_generation_enabled:
+            groups.append("✨ AI-изображения: создание по вашему описанию")
         available = "\n".join(groups) or "Обработка медиа временно недоступна."
+        generation_hint = (
+            "\n🎨 Для новой AI-картинки отправьте /aigenerate — затем я попрошу описание."
+            if image_generation_enabled
+            else ""
+        )
         return (
             "💜 Я Diva. Вот как со мной работать:\n\n"
             "🔗 Пришлите ссылку — я предложу скачать видео или аудио.\n"
             "📎 Пришлите файл — я покажу подходящие действия.\n"
             "👆 Нажмите кнопку, а обо всём остальном позабочусь я.\n\n"
-            f"✨ Сейчас я умею:\n{available}\n\n"
+            f"✨ Сейчас я умею:\n{available}\n"
+            f"{generation_hint}\n\n"
             "Если задача выполняется долго, нажмите «📊 Статус» — я всё проверю."
         )
 
