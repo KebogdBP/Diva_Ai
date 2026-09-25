@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from aiogram import F, Router
-from aiogram.filters import Command
+from aiogram.filters import BaseFilter, Command
 from aiogram.types import CallbackQuery, Message
 
 from diva.core.errors import ValidationError
@@ -72,7 +72,7 @@ class KnowledgeQuestionSessions:
         return True
 
 
-class PendingQuestionFilter:
+class PendingQuestionFilter(BaseFilter):
     def __init__(self, sessions: KnowledgeQuestionSessions) -> None:
         self._sessions = sessions
 

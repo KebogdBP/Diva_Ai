@@ -4,6 +4,11 @@ All notable changes to Diva_Ai are documented here.
 
 ## Unreleased
 
+### Fixed
+
+- AI question filter is now awaited correctly and no longer intercepts regular links before the
+  download menu.
+
 ### Added
 
 - Единый доброжелательный голос Diva во всех Telegram-сценариях: ответы от женского лица,

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
+from aiogram.dispatcher.event.handler import FilterObject
 
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, OperationId, TranscriptId, UserId
@@ -18,6 +19,7 @@ from diva.interfaces.telegram.callback_codec import (
 )
 from diva.interfaces.telegram.knowledge_router import (
     KnowledgeQuestionSessions,
+    PendingQuestionFilter,
     build_knowledge_router,
     handle_answer,
     handle_chapters,
@@ -145,3 +147,17 @@ def test_pending_question_uses_saved_transcript() -> None:
     assert gateway.calls[0][0] == "answer"
     assert gateway.calls[0][1] == (transcript_id, "What happened?")
     assert not sessions.pending(UserId(42), ChatId(100))
+
+
+def test_pending_question_filter_is_awaited_and_ignores_regular_links() -> None:
+    transcript_id = TranscriptId(UUID("50000000-0000-4000-8000-000000000001"))
+    sessions = KnowledgeQuestionSessions()
+    pending_filter = PendingQuestionFilter(sessions)
+    link = _message("https://www.youtube.com/watch?v=example")
+
+    assert FilterObject(callback=pending_filter).awaitable
+    assert not asyncio.run(pending_filter(link, UserId(42), ChatId(100)))
+
+    sessions.begin(UserId(42), ChatId(100), transcript_id)
+
+    assert asyncio.run(pending_filter(link, UserId(42), ChatId(100)))
