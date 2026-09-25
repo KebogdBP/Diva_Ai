@@ -113,7 +113,7 @@ class _YtDlpContentSource:
 
     @asynccontextmanager
     async def _open(self) -> AsyncIterator[IncomingContent]:
-        await _validate_public_url(self._job.url, self._resolver)
+        await validate_public_media_url(self._job.url, self._resolver)
         with tempfile.TemporaryDirectory(prefix="diva-download-") as directory:
             root = Path(directory)
             template = root / f"{Path(self._job.output_filename).stem}.%(ext)s"
@@ -287,7 +287,7 @@ class _YtDlpContentSource:
         await self._progress(MediaProgress(completed_bytes, total_bytes, ProgressUnit.BYTES))
 
 
-async def _validate_public_url(url: str, resolver: AddressResolver) -> None:
+async def validate_public_media_url(url: str, resolver: AddressResolver) -> None:
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
         raise ValidationError("only absolute HTTP(S) download URLs are allowed")

@@ -16,6 +16,7 @@ from diva.application.media_actions import MediaDownloadGateway
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
 from diva.core.media import TimeRange
+from diva.intelligence.durable_url import UrlContentAction, UrlContentGateway
 from diva.interfaces.telegram.common_router import main_menu_keyboard
 from diva.interfaces.telegram.download_menus import (
     audio_quality_keyboard,
@@ -131,6 +132,7 @@ async def handle_link_callback(
     user_id: UserId,
     chat_id: ChatId,
     trim_sessions: VideoTrimSessions,
+    url_content: UrlContentGateway | None = None,
 ) -> None:
     allowed = {
         "l:v",
@@ -147,6 +149,8 @@ async def handle_link_callback(
         "l:a:128",
         "l:a:192",
         "l:a:320",
+        "l:s",
+        "l:m",
         "l:b",
         "l:c",
     }
@@ -187,6 +191,32 @@ async def handle_link_callback(
     url = extract_first_url(None if original is None else (original.text or original.caption))
     if url is None or original is None:
         raise ValidationError("source link is unavailable")
+    if callback.data in {"l:s", "l:m"}:
+        if url_content is None:
+            raise ValidationError("обработка текста по ссылке пока недоступна")
+        action = (
+            UrlContentAction.TRANSCRIPT if callback.data == "l:s" else UrlContentAction.COMMENTS
+        )
+        result = await url_content.execute(
+            action,
+            url,
+            owner_user_id=user_id,
+            chat_id=chat_id.value,
+            idempotency_key=(f"telegram:{chat_id}:{original.message_id}:source:{action.value}"),
+        )
+        await callback.answer("Я приняла задачу ✨")
+        await callback.message.edit_text(
+            (
+                "📝 Я сначала проверю готовые субтитры. Если их нет, распознаю аудиодорожку 💜"
+                if action is UrlContentAction.TRANSCRIPT
+                else (
+                    "💬 Я собираю доступные публичные комментарии. "
+                    "Скоро пришлю их отдельным файлом 💜"
+                )
+            )
+            + f"\nID операции: {result.operation_id}"
+        )
+        return
     parts = callback.data.split(":")
     _, module_code, raw_quality = parts[:3]
     module = "video" if module_code == "v" else "audio"
@@ -305,6 +335,7 @@ async def handle_trim_time(
 def build_input_router(
     downloads: MediaDownloadGateway,
     presenter: RussianPresenter,
+    url_content: UrlContentGateway | None = None,
 ) -> Router:
     router = Router(name="friendly_input")
     trim_sessions = VideoTrimSessions()
@@ -315,7 +346,14 @@ def build_input_router(
         await handle_friendly_text(message, presenter)
 
     async def link_action(callback: CallbackQuery, user_id: UserId, chat_id: ChatId) -> None:
-        await handle_link_callback(callback, downloads, user_id, chat_id, trim_sessions)
+        await handle_link_callback(
+            callback,
+            downloads,
+            user_id,
+            chat_id,
+            trim_sessions,
+            url_content,
+        )
 
     router.message.register(text, F.text)
     router.callback_query.register(link_action, F.data.startswith("l:"))

@@ -62,6 +62,7 @@ from diva.infrastructure.intelligence.openai_chat import (
 )
 from diva.infrastructure.intelligence.openai_images import OpenAIImageProvider
 from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLanguageModel
+from diva.infrastructure.intelligence.platform_content import YtDlpPlatformContentProvider
 from diva.infrastructure.intelligence.replicate import ReplicateImageProvider
 from diva.infrastructure.intelligence.subtitles import FFmpegSubtitleSource
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
@@ -77,6 +78,7 @@ from diva.intelligence.document_ai import DocumentIntelligenceService
 from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
 from diva.intelligence.durable_advanced import DurableAdvancedService, QueuedAdvanced
 from diva.intelligence.durable_knowledge import DurableKnowledgeService, QueuedKnowledge
+from diva.intelligence.durable_url import DurableUrlContentService, QueuedUrlContent
 from diva.intelligence.exports import TranscriptExporter
 from diva.intelligence.image_ai import (
     ImageAIService,
@@ -124,6 +126,7 @@ from diva.modules.images.service import (
     ImageService,
 )
 from diva.modules.knowledge.manifest import knowledge_capabilities
+from diva.modules.source.manifest import source_capabilities
 from diva.modules.transcript.manifest import transcript_capabilities
 from diva.modules.video.manifest import video_capabilities
 from diva.modules.video.service import (
@@ -173,6 +176,10 @@ def build_telegram_application(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)
         + transcript_capabilities(enabled=settings.transcription_enabled)
+        + source_capabilities(
+            transcription_enabled=settings.transcription_enabled,
+            comments_enabled=settings.video_enabled,
+        )
         + knowledge_capabilities(enabled=settings.knowledge_enabled)
         + image_capabilities(enabled=settings.image_enabled)
         + document_capabilities(enabled=settings.document_enabled)
@@ -641,8 +648,9 @@ def build_telegram_application(
     )
     external_ai_handlers: dict[str, DurableJobHandler] = {}
     transcription_gateway: QueuedTranscriptions | None = None
+    transcription: TranscriptionService | None = None
+    transcription_model = settings.transcription_model
     if settings.transcription_enabled:
-        transcription_model = settings.transcription_model
         if settings.groq_api_key is not None:
             transcription_provider = OpenAITranscriptionProvider(
                 settings.groq_api_key,
@@ -687,6 +695,39 @@ def build_telegram_application(
         )
         transcription_gateway = QueuedTranscriptions(transcription_service)
         external_ai_handlers["transcription"] = transcription_service.handle
+
+    def url_audio_source(url: str) -> ContentSource:
+        return audio_service.download(
+            AudioDownloadCommand(
+                url,
+                settings.http_download_max_bytes,
+                bitrate_kbps=128,
+            )
+        )
+
+    url_content_service = DurableUrlContentService(
+        lambda: SQLiteUnitOfWork(factory),
+        durable_jobs,
+        YtDlpPlatformContentProvider(
+            process_runner,
+            proxy_url=settings.media_proxy_url,
+        ),
+        workflow,
+        media_policy,
+        url_audio_source,
+        transcription,
+        TranscriptExporter(),
+        intake,
+        delivery,
+        capabilities,
+        text_result_policy,
+        clock,
+        uuid4,
+        model=transcription_model,
+    )
+    url_content_gateway = QueuedUrlContent(url_content_service)
+    if settings.transcription_enabled:
+        external_ai_handlers["url_content"] = url_content_service.handle
 
     knowledge_gateway: QueuedKnowledge | None = None
     if settings.knowledge_enabled:
@@ -863,7 +904,7 @@ def build_telegram_application(
     )
     registry.register(
         "zz_friendly_input",
-        build_input_router(media_downloads, presenter),
+        build_input_router(media_downloads, presenter, url_content_gateway),
         enabled=settings.telegram_common_enabled,
     )
     if transcription_gateway is not None:
@@ -922,7 +963,7 @@ def build_telegram_application(
         ),
         DurableJobWorker(
             durable_jobs,
-            {"media": durable_media.handle},
+            {"media": durable_media.handle, "url_content": url_content_service.handle},
             queue="network",
             worker_id=f"{worker_prefix}:network:1",
             claim_policy=claim_policy,
@@ -944,7 +985,7 @@ def build_telegram_application(
         ),
         DurableJobWorker(
             durable_jobs,
-            {"media": durable_media.handle},
+            {"media": durable_media.handle, "url_content": url_content_service.handle},
             queue="network",
             worker_id=f"{worker_prefix}:network:2",
             claim_policy=claim_policy,

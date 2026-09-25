@@ -155,6 +155,8 @@ Production evidence Phase 6: PR #11 и CodeQL/CI зелёные; merge `87fb5565
 - [x] Реализованы TXT, DOCX, PDF, SRT и VTT exporters; DOCX/PDF прошли render + visual QA.
 - [x] Реализованы production FFmpeg SubtitleSource, bounded AudioPreparer и OpenAI adapter.
 - [x] Подключён durable Telegram flow транскрибации и всех пяти экспортов.
+- [x] Для URL добавлен subtitles-first flow: ручные/автоматические субтитры платформы, STT fallback,
+  отдельная bounded-выгрузка публичных комментариев и понятная кнопка транскрипта для аудиофайла.
 - [ ] Провести provider evaluation на фиксированном русском/английском/mixed evaluation set.
 
 ## 11. Phase 8 checklist

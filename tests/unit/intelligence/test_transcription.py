@@ -127,8 +127,12 @@ def setup(tmp_path: Path, *, kind: ArtifactKind = ArtifactKind.VIDEO):
         kind,
         ArtifactRole.INPUT,
         f"workspaces/42/{source_operation.id}/artifacts/input.bin",
-        "input.bin",
-        "video/mp4" if kind is ArtifactKind.VIDEO else "audio/mpeg",
+        "subtitles.srt" if kind is ArtifactKind.TEXT else "input.bin",
+        {
+            ArtifactKind.VIDEO: "video/mp4",
+            ArtifactKind.AUDIO: "audio/mpeg",
+            ArtifactKind.TEXT: "text/plain",
+        }.get(kind, "application/octet-stream"),
         100,
         "a" * 64,
         NOW,
@@ -201,6 +205,41 @@ def test_provider_fallback_prepares_audio_and_video(tmp_path: Path, kind: Artifa
     assert result.transcript.billed_duration_ms == 2_000
     assert result.transcript.cost_microunits == 25
     assert preparer.calls == 1 and provider.calls == 1
+
+
+def test_extracted_platform_subtitles_skip_audio_provider(tmp_path: Path) -> None:
+    factory, operation, artifact = setup(tmp_path, kind=ArtifactKind.TEXT)
+    preparer = Preparer(prepared_audio())
+    provider = Provider((candidate(),))
+    service = TranscriptionService(
+        lambda: SQLiteUnitOfWork(factory), (), preparer, provider, Clock(), Ids()
+    )
+
+    first = asyncio.run(
+        service.create_from_subtitles(
+            artifact.id,
+            candidate("ru"),
+            source_id="yt-dlp-manual",
+            operation_id=operation.id,
+            owner_user_id=UserId(42),
+            preferred_languages=("ru", "en"),
+        )
+    )
+    second = asyncio.run(
+        service.create_from_subtitles(
+            artifact.id,
+            candidate("ru"),
+            source_id="yt-dlp-manual",
+            operation_id=operation.id,
+            owner_user_id=UserId(42),
+            preferred_languages=("ru", "en"),
+        )
+    )
+
+    assert first.transcript.source is TranscriptSource.SUBTITLES
+    assert first.transcript.provider == "yt-dlp-manual"
+    assert not first.cached and second.cached
+    assert preparer.calls == 0 and provider.calls == 0
 
 
 @pytest.mark.parametrize("case", ["missing-artifact", "missing-operation", "foreign", "kind"])

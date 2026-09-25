@@ -15,6 +15,7 @@ from diva.core.transcripts import Transcript, TranscriptSource
 from diva.intelligence.contracts import (
     AudioPreparer,
     SubtitleSource,
+    TranscriptChunk,
     TranscriptionProvider,
     TranscriptionRequest,
 )
@@ -118,11 +119,53 @@ class TranscriptionService:
         )
         return TranscriptionResult(await asyncio.to_thread(self._persist, transcript), False)
 
+    async def create_from_subtitles(
+        self,
+        input_artifact_id: ArtifactId,
+        subtitle: TranscriptChunk,
+        *,
+        source_id: str,
+        operation_id: OperationId,
+        owner_user_id: UserId,
+        preferred_languages: tuple[str, ...] = (),
+    ) -> TranscriptionResult:
+        """Persist an already extracted platform subtitle track without invoking STT."""
+        artifact = await asyncio.to_thread(
+            self._owned_input,
+            input_artifact_id,
+            operation_id,
+            owner_user_id,
+            True,
+        )
+        request = TranscriptionRequest(model="source")
+        cache_key = transcript_cache_key(
+            artifact.checksum,
+            provider_id=source_id,
+            request=request,
+            preferred_languages=preferred_languages,
+        )
+        cached = await asyncio.to_thread(self._cached, cache_key)
+        if cached is not None:
+            return TranscriptionResult(cached, True)
+        normalized = normalize_chunks((subtitle,), self._uuid_factory)
+        transcript = self._build(
+            artifact,
+            operation_id,
+            owner_user_id,
+            cache_key,
+            TranscriptSource.SUBTITLES,
+            source_id,
+            "source",
+            normalized,
+        )
+        return TranscriptionResult(await asyncio.to_thread(self._persist, transcript), False)
+
     def _owned_input(
         self,
         artifact_id: ArtifactId,
         operation_id: OperationId,
         owner_user_id: UserId,
+        allow_text_subtitles: bool = False,
     ) -> Artifact:
         with self._unit_of_work_factory() as unit_of_work:
             artifact = unit_of_work.artifacts.get(artifact_id)
@@ -133,7 +176,10 @@ class TranscriptionService:
             raise NotFoundError("transcription operation does not exist")
         if artifact.owner_user_id != owner_user_id or operation.owner_user_id != owner_user_id:
             raise ForbiddenError("transcription input belongs to another user")
-        if artifact.kind not in {ArtifactKind.AUDIO, ArtifactKind.VIDEO}:
+        allowed_kinds = {ArtifactKind.AUDIO, ArtifactKind.VIDEO}
+        if allow_text_subtitles:
+            allowed_kinds.add(ArtifactKind.TEXT)
+        if artifact.kind not in allowed_kinds:
             raise UnsupportedInputError("transcription requires audio or video")
         return artifact
 

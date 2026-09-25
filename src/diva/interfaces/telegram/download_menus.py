@@ -9,9 +9,13 @@ def link_actions_keyboard() -> InlineKeyboardMarkup:
             [
                 InlineKeyboardButton(text="🎬 Скачать видео", callback_data="l:v"),
                 InlineKeyboardButton(
-                    text="🎧 MP3 — выбрать качество",
+                    text="🎧 Скачать аудио",
                     callback_data="l:a",
                 ),
+            ],
+            [
+                InlineKeyboardButton(text="📝 Субтитры", callback_data="l:s"),
+                InlineKeyboardButton(text="💬 Комментарии", callback_data="l:m"),
             ],
             [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
         ]

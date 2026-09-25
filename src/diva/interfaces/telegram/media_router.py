@@ -18,7 +18,7 @@ from diva.application.media_actions import (
 )
 from diva.application.ports.media import ProgressCallback
 from diva.application.session_service import TelegramShell
-from diva.core.artifacts import Artifact
+from diva.core.artifacts import Artifact, ArtifactKind
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, UserId
 from diva.core.media import MediaProgress, TimeRange
@@ -168,16 +168,25 @@ def media_actions_keyboard(
         for action in available
     ]
     if transcription_available:
+        outputs = (
+            (TranscriptExportFormat.TXT,)
+            if artifact.kind is ArtifactKind.AUDIO
+            else tuple(TranscriptExportFormat)
+        )
         rows.extend(
             [
                 InlineKeyboardButton(
-                    text=f"Транскрипт {output.value.upper()}",
+                    text=(
+                        "📝 Сделать транскрипт"
+                        if artifact.kind is ArtifactKind.AUDIO
+                        else f"📝 Транскрипт {output.value.upper()}"
+                    ),
                     callback_data=encode_transcription_callback(
                         TranscriptionCallback(output, artifact.id)
                     ),
                 )
             ]
-            for output in TranscriptExportFormat
+            for output in outputs
         )
     rows.extend(
         [

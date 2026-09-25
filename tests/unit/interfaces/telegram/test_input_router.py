@@ -12,6 +12,10 @@ from aiogram.types import CallbackQuery, Chat, Message, User
 from diva.application.media_actions import MediaActionResult
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, OperationId, UserId
+from diva.intelligence.durable_url import (
+    UrlContentAction,
+    UrlContentActionResult,
+)
 from diva.interfaces.telegram.input_router import (
     VideoTrimSessions,
     audio_quality_keyboard,
@@ -41,6 +45,19 @@ class Downloads:
         )
 
 
+class UrlContent:
+    def __init__(self) -> None:
+        self.calls: list[tuple[UrlContentAction, str, dict[str, object]]] = []
+
+    async def execute(self, action: UrlContentAction, url: str, **kwargs):
+        self.calls.append((action, url, kwargs))
+        return UrlContentActionResult(
+            OperationId(UUID("00000000-0000-4000-8000-000000000006")),
+            False,
+            True,
+        )
+
+
 def test_plain_link_gets_large_action_buttons() -> None:
     message = SimpleNamespace(
         text="Посмотри https://example.com/watch?v=1.",
@@ -54,7 +71,11 @@ def test_plain_link_gets_large_action_buttons() -> None:
     keyboard = message.reply.await_args.kwargs["reply_markup"]
     assert [button.text for button in keyboard.inline_keyboard[0]] == [
         "🎬 Скачать видео",
-        "🎧 MP3 — выбрать качество",
+        "🎧 Скачать аудио",
+    ]
+    assert [button.text for button in keyboard.inline_keyboard[1]] == [
+        "📝 Субтитры",
+        "💬 Комментарии",
     ]
 
 
@@ -131,6 +152,61 @@ def test_quality_keyboards_offer_video_resolution_and_audio_bitrate() -> None:
     assert [button.text for row in audio_quality_keyboard().inline_keyboard for button in row][
         :3
     ] == ["🎵 MP3 128", "🎵 MP3 192", "💿 MP3 320"]
+
+
+@pytest.mark.parametrize(
+    ("callback_data", "action"),
+    [
+        ("l:s", UrlContentAction.TRANSCRIPT),
+        ("l:m", UrlContentAction.COMMENTS),
+    ],
+)
+def test_link_text_actions_enqueue_source_workflow(
+    monkeypatch,
+    callback_data: str,
+    action: UrlContentAction,
+) -> None:
+    original = Message(
+        message_id=10,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        text="https://example.com/video",
+    )
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Что сделать?",
+        reply_to_message=original,
+    )
+    callback = CallbackQuery(
+        id=f"callback-{action.value}",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data=callback_data,
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    edit_text = AsyncMock()
+    monkeypatch.setattr(Message, "edit_text", edit_text)
+    source = UrlContent()
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            Downloads(),  # type: ignore[arg-type]
+            UserId(42),
+            ChatId(100),
+            VideoTrimSessions(),
+            source,
+        )
+    )
+
+    assert source.calls[0][0:2] == (action, "https://example.com/video")
+    assert source.calls[0][2]["idempotency_key"] == (f"telegram:100:10:source:{action.value}")
+    assert "ID операции" in edit_text.await_args.args[0]
 
 
 def test_video_choice_opens_quality_menu_before_download(monkeypatch) -> None:

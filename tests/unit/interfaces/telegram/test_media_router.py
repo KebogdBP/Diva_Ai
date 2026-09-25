@@ -81,17 +81,17 @@ class Advanced:
         return (AdvancedTask.OCR, AdvancedTask.STYLE)
 
 
-def artifact() -> Artifact:
+def artifact(kind: ArtifactKind = ArtifactKind.VIDEO) -> Artifact:
     now = datetime(2026, 9, 24, tzinfo=UTC)
     return Artifact(
         ArtifactId(UUID("00000000-0000-4000-8000-000000000001")),
         OperationId(UUID("00000000-0000-4000-8000-000000000003")),
         UserId(42),
-        ArtifactKind.VIDEO,
+        kind,
         ArtifactRole.INPUT,
         "workspaces/42/op/artifacts/file",
-        "video.mp4",
-        "video/mp4",
+        "audio.mp3" if kind is ArtifactKind.AUDIO else "video.mp4",
+        "audio/mpeg" if kind is ArtifactKind.AUDIO else "video/mp4",
         10,
         "a" * 64,
         now,
@@ -141,6 +141,23 @@ def test_media_keyboard_adds_every_transcript_export() -> None:
     transcript_buttons = [row[0] for row in keyboard.inline_keyboard[1:]]
     assert len(transcript_buttons) == len(TranscriptExportFormat)
     assert all(button.callback_data.startswith("t:1:") for button in transcript_buttons)
+
+
+def test_audio_keyboard_offers_one_clear_transcript_action() -> None:
+    keyboard = media_actions_keyboard(
+        artifact(ArtifactKind.AUDIO),
+        Actions(),
+        Transcriptions(),
+    )
+    assert keyboard is not None
+    transcript_buttons = [
+        row[0]
+        for row in keyboard.inline_keyboard
+        if row[0].callback_data and row[0].callback_data.startswith("t:1:")
+    ]
+    assert len(transcript_buttons) == 1
+    assert transcript_buttons[0].text == "📝 Сделать транскрипт"
+    assert transcript_buttons[0].callback_data.startswith("t:1:txt:")
 
 
 def test_media_keyboard_adds_available_ai_actions() -> None:
