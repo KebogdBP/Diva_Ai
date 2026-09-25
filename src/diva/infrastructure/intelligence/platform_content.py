@@ -26,8 +26,9 @@ class YtDlpPlatformContentProvider:
         proxy_url: str | None = None,
         max_comments: int = 100,
         max_output_bytes: int = 8 * 1024 * 1024,
+        javascript_runtime: str = "deno",
     ) -> None:
-        if max_comments <= 0 or max_output_bytes <= 0:
+        if max_comments <= 0 or max_output_bytes <= 0 or not javascript_runtime.strip():
             raise ValueError("platform content limits must be positive")
         self._runner = runner
         self._resolver = resolver or SystemAddressResolver()
@@ -35,6 +36,7 @@ class YtDlpPlatformContentProvider:
         self._proxy_url = proxy_url
         self._max_comments = max_comments
         self._max_output_bytes = max_output_bytes
+        self._javascript_runtime = javascript_runtime.strip()
 
     async def find_subtitles(
         self,
@@ -158,6 +160,8 @@ class YtDlpPlatformContentProvider:
             "--no-config",
             "--no-update",
             "--no-warnings",
+            "--js-runtimes",
+            self._javascript_runtime,
         ]
         if self._proxy_url is not None:
             argv.extend(("--proxy", self._proxy_url))

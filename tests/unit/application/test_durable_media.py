@@ -77,6 +77,7 @@ def setup_service(
     download_enabled: bool = True,
     capabilities_enabled: bool = True,
     multi_enabled: bool = False,
+    progress_notifier=None,
 ):
     database = tmp_path / "durable-media.sqlite3"
     connection = open_connection(database)
@@ -118,6 +119,7 @@ def setup_service(
         multi_action_handlers=(
             {MediaAction.IMAGE_TO_PDF: multi_handler} if multi_enabled else None
         ),
+        progress_notifier=progress_notifier,
     )
     parent = Operation.create(
         operation_id=OperationId(UUID("20000000-0000-4000-8000-000000000001")),
@@ -146,6 +148,33 @@ def setup_service(
         unit_of_work.artifacts.add(item)
         unit_of_work.commit()
     return service, jobs, workflow, factory, item, source
+
+
+class ProgressSession:
+    def __init__(self) -> None:
+        self.outcomes = []
+
+    async def report(self, progress) -> None:
+        return None
+
+    async def succeeded(self) -> None:
+        self.outcomes.append("succeeded")
+
+    async def failed(self) -> None:
+        self.outcomes.append("failed")
+
+    async def cancelled(self) -> None:
+        self.outcomes.append("cancelled")
+
+
+class ProgressNotifier:
+    def __init__(self, session: ProgressSession) -> None:
+        self.session = session
+        self.jobs = []
+
+    async def begin(self, job):
+        self.jobs.append(job)
+        return self.session
 
 
 def claim(jobs: DurableJobService, queue: str):
@@ -233,6 +262,33 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
     assert lease_payload["video_height"] == "720"
     assert lease_payload["trim_start_ms"] == "5000"
     assert lease_payload["trim_end_ms"] == "15000"
+
+
+def test_handle_connects_background_progress_and_marks_success(tmp_path: Path) -> None:
+    progress = ProgressSession()
+    notifier = ProgressNotifier(progress)
+    service, jobs, workflow, _, item, _ = setup_service(
+        tmp_path,
+        progress_notifier=notifier,
+    )
+    result = asyncio.run(
+        service.enqueue_action(
+            MediaAction.VIDEO_CONVERT,
+            item.id,
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="progress:1",
+        )
+    )
+    lease = claim(jobs, "media_cpu")
+    assert lease is not None
+
+    asyncio.run(service.handle(lease.job))
+
+    assert notifier.jobs == [lease.job]
+    assert workflow.calls[0][1]["progress_callback"] == progress.report
+    assert progress.outcomes == ["succeeded"]
+    assert workflow.calls[0][1]["operation_id"] == result.operation_id
 
 
 def test_multi_artifact_action_is_enqueued_and_handled(tmp_path: Path) -> None:

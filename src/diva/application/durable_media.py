@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping
+from typing import Protocol
 
 from diva.application.durable_jobs import DurableJobService
 from diva.application.file_intake import IntakePolicy
@@ -30,11 +32,25 @@ from diva.core.errors import (
 )
 from diva.core.identifiers import ArtifactId, JobId, OperationId, UserId, UuidFactory
 from diva.core.jobs import Job
-from diva.core.media import TimeRange
+from diva.core.media import MediaProgress, TimeRange
 from diva.core.operations import Operation
 from diva.core.time import Clock
 
 type UnitOfWorkFactory = Callable[[], UnitOfWork]
+
+
+class MediaProgressSession(Protocol):
+    async def report(self, progress: MediaProgress) -> None: ...
+
+    async def succeeded(self) -> None: ...
+
+    async def failed(self) -> None: ...
+
+    async def cancelled(self) -> None: ...
+
+
+class MediaProgressNotifier(Protocol):
+    async def begin(self, job: Job) -> MediaProgressSession | None: ...
 
 
 class DurableMediaService:
@@ -50,6 +66,7 @@ class DurableMediaService:
         clock: Clock,
         uuid_factory: UuidFactory,
         multi_action_handlers: Mapping[MediaAction, MultiMediaActionHandler] | None = None,
+        progress_notifier: MediaProgressNotifier | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._jobs = jobs
@@ -61,6 +78,7 @@ class DurableMediaService:
         self._clock = clock
         self._uuid_factory = uuid_factory
         self._multi_action_handlers = dict(multi_action_handlers or {})
+        self._progress_notifier = progress_notifier
 
     def available_actions(self, artifact: Artifact) -> tuple[MediaAction, ...]:
         return tuple(
@@ -187,14 +205,33 @@ class DurableMediaService:
             source_factory = self._download_source(job)
         else:
             raise ValidationError("durable media kind is invalid")
-        await self._workflow.execute_existing(
-            source_factory,
-            operation_id=job.operation_id,
-            owner_user_id=owner_user_id,
-            target=DeliveryTarget(chat_id),
-            policy=self._policy,
-            defer_failure_terminal=True,
-        )
+        progress_session = await self._begin_progress(job)
+        try:
+            await self._workflow.execute_existing(
+                source_factory,
+                operation_id=job.operation_id,
+                owner_user_id=owner_user_id,
+                target=DeliveryTarget(chat_id),
+                policy=self._policy,
+                progress_callback=(None if progress_session is None else progress_session.report),
+                defer_failure_terminal=True,
+            )
+        except asyncio.CancelledError:
+            await _notify_progress(progress_session, "cancelled")
+            raise
+        except BaseException:
+            await _notify_progress(progress_session, "failed")
+            raise
+        else:
+            await _notify_progress(progress_session, "succeeded")
+
+    async def _begin_progress(self, job: Job) -> MediaProgressSession | None:
+        if self._progress_notifier is None:
+            return None
+        try:
+            return await self._progress_notifier.begin(job)
+        except Exception:
+            return None
 
     def _enqueue(
         self,
@@ -385,3 +422,16 @@ def _optional_time_range(payload: Mapping[str, str]) -> TimeRange | None:
     if raw_start is None or raw_end is None:
         raise ValidationError("durable media trim payload is incomplete")
     return TimeRange(int(raw_start), int(raw_end))
+
+
+async def _notify_progress(
+    session: MediaProgressSession | None,
+    method: str,
+) -> None:
+    if session is None:
+        return
+    try:
+        callback = getattr(session, method)
+        await callback()
+    except Exception:
+        return

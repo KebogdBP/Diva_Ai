@@ -70,6 +70,7 @@ def test_platform_subtitles_prefer_manual_track_and_preserve_timestamps() -> Non
     assert "--write-auto-subs" not in runner.calls[1].argv
     assert "--convert-subs" in runner.calls[1].argv
     assert "--proxy" in runner.calls[1].argv
+    assert runner.calls[1].argv[runner.calls[1].argv.index("--js-runtimes") + 1] == "deno"
 
 
 def test_platform_subtitles_use_automatic_track_only_when_manual_is_absent() -> None:
@@ -129,3 +130,5 @@ def test_subtitle_selection_rejects_invalid_track_maps_and_constructor_limits() 
     assert _select_subtitle({"subtitles": []}, ("ru",)) is None
     with pytest.raises(ValueError):
         YtDlpPlatformContentProvider(Runner({}), max_comments=0)
+    with pytest.raises(ValueError):
+        YtDlpPlatformContentProvider(Runner({}), javascript_runtime="")

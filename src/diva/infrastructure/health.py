@@ -43,7 +43,7 @@ def check_runtime_health(settings: Settings, *, expected_schema_version: int) ->
     if settings.video_enabled or settings.audio_enabled or settings.transcription_enabled:
         required_binaries.update({"ffmpeg", "ffprobe"})
     if settings.video_enabled or settings.audio_enabled:
-        required_binaries.add("yt-dlp")
+        required_binaries.update({"deno", "yt-dlp"})
     if settings.document_enabled:
         required_binaries.update({"pdftoppm", "soffice"})
     if settings.ocr_enabled:

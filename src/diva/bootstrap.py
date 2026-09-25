@@ -100,6 +100,7 @@ from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
 from diva.interfaces.telegram.knowledge_router import build_knowledge_router
 from diva.interfaces.telegram.media_router import build_media_router
 from diva.interfaces.telegram.presenters import RussianPresenter
+from diva.interfaces.telegram.progress_notifier import TelegramMediaProgressNotifier
 from diva.interfaces.telegram.router_registry import RouterRegistry
 from diva.interfaces.telegram.transcription_router import (
     TelegramTranscriptReadyNotifier,
@@ -635,6 +636,7 @@ def build_telegram_application(
         clock,
         uuid4,
         multi_action_handlers=multi_action_handlers,
+        progress_notifier=TelegramMediaProgressNotifier(bot),
     )
     media_actions = QueuedMediaActions(durable_media)
     media_downloads = QueuedMediaDownloads(durable_media)

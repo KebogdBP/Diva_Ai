@@ -6,10 +6,13 @@ import asyncio
 import ipaddress
 import json
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
+
+import aiohttp
 
 from diva.application.ports.files import IncomingContent
 from diva.application.ports.media import DownloadJob, ProgressCallback
@@ -21,7 +24,11 @@ from diva.core.errors import (
     ValidationError,
 )
 from diva.core.media import MediaKind, MediaProgress, ProgressUnit, TimeRange
-from diva.infrastructure.intake.http import AddressResolver, SystemAddressResolver
+from diva.infrastructure.intake.http import (
+    AddressResolver,
+    GuardedAiohttpResolver,
+    SystemAddressResolver,
+)
 
 _MIME_TYPES = {
     ".flac": "audio/flac",
@@ -33,6 +40,8 @@ _MIME_TYPES = {
     ".opus": "audio/ogg",
     ".webm": "video/webm",
 }
+_AUDIO_SUFFIXES = (".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav")
+type EmbeddedAudioResolver = Callable[[str], Awaitable[str | None]]
 
 
 class YtDlpAdapter:
@@ -48,8 +57,15 @@ class YtDlpAdapter:
         concurrent_fragments: int = 4,
         ffmpeg_executable: str = "ffmpeg",
         ffprobe_executable: str = "ffprobe",
+        javascript_runtime: str = "deno",
+        embedded_audio_resolver: EmbeddedAudioResolver | None = None,
     ) -> None:
-        if max_playlist_items <= 0 or chunk_size <= 0 or concurrent_fragments <= 0:
+        if (
+            max_playlist_items <= 0
+            or chunk_size <= 0
+            or concurrent_fragments <= 0
+            or not javascript_runtime.strip()
+        ):
             raise ValidationError("yt-dlp limits must be positive")
         self._runner = runner
         self._resolver = resolver or SystemAddressResolver()
@@ -60,6 +76,8 @@ class YtDlpAdapter:
         self._concurrent_fragments = concurrent_fragments
         self._ffmpeg_executable = ffmpeg_executable
         self._ffprobe_executable = ffprobe_executable
+        self._javascript_runtime = javascript_runtime.strip()
+        self._embedded_audio_resolver = embedded_audio_resolver
 
     def download(
         self,
@@ -80,6 +98,8 @@ class YtDlpAdapter:
             self._concurrent_fragments,
             self._ffmpeg_executable,
             self._ffprobe_executable,
+            self._javascript_runtime,
+            self._embedded_audio_resolver,
         )
 
 
@@ -96,6 +116,8 @@ class _YtDlpContentSource:
         concurrent_fragments: int,
         ffmpeg_executable: str,
         ffprobe_executable: str,
+        javascript_runtime: str,
+        embedded_audio_resolver: EmbeddedAudioResolver | None,
     ) -> None:
         self._runner = runner
         self._resolver = resolver
@@ -107,6 +129,8 @@ class _YtDlpContentSource:
         self._concurrent_fragments = concurrent_fragments
         self._ffmpeg_executable = ffmpeg_executable
         self._ffprobe_executable = ffprobe_executable
+        self._javascript_runtime = javascript_runtime
+        self._embedded_audio_resolver = embedded_audio_resolver or self._resolve_embedded_audio
 
     def open(self) -> AbstractAsyncContextManager[IncomingContent]:
         return self._open()
@@ -117,53 +141,7 @@ class _YtDlpContentSource:
         with tempfile.TemporaryDirectory(prefix="diva-download-") as directory:
             root = Path(directory)
             template = root / f"{Path(self._job.output_filename).stem}.%(ext)s"
-            argv = [
-                self._executable,
-                "--no-config",
-                "--no-update",
-                "--no-warnings",
-                "--no-progress",
-                "--newline",
-                "--progress-template",
-                "download:%(progress.downloaded_bytes)s/%(progress.total_bytes_estimate)s",
-                "--playlist-end",
-                str(self._job.max_items),
-                "--retries",
-                "5",
-                "--fragment-retries",
-                "5",
-                "--concurrent-fragments",
-                str(self._concurrent_fragments),
-                "--max-filesize",
-                str(self._job.max_bytes),
-                "--output",
-                str(template),
-            ]
-            if self._job.max_items == 1:
-                argv.append("--no-playlist")
-            if self._proxy_url is not None:
-                argv.extend(("--proxy", self._proxy_url))
-            if self._job.kind is MediaKind.AUDIO:
-                bitrate = self._job.audio_bitrate_kbps or 192
-                argv.extend(
-                    (
-                        "--extract-audio",
-                        "--audio-format",
-                        "mp3",
-                        "--audio-quality",
-                        f"{bitrate}K",
-                    )
-                )
-            else:
-                argv.extend(
-                    (
-                        "--format",
-                        _video_format(self._job.video_height),
-                        "--merge-output-format",
-                        "mp4",
-                    )
-                )
-            argv.append(self._job.url)
+            argv = self._download_argv(template, self._job.url)
             result = await self._runner.run(
                 ProcessRequest(
                     tuple(argv),
@@ -172,6 +150,24 @@ class _YtDlpContentSource:
                     stdout_line_handler=self._handle_progress,
                 )
             )
+            if result.returncode != 0 and self._job.kind is MediaKind.AUDIO:
+                embedded_url = await self._embedded_audio_resolver(self._job.url)
+                if embedded_url is not None:
+                    await validate_public_media_url(embedded_url, self._resolver)
+                    _discard_partial_outputs(root)
+                    argv = self._download_argv(
+                        template,
+                        embedded_url,
+                        referer=self._job.url,
+                    )
+                    result = await self._runner.run(
+                        ProcessRequest(
+                            tuple(argv),
+                            self._job.timeout,
+                            cwd=root,
+                            stdout_line_handler=self._handle_progress,
+                        )
+                    )
             if result.returncode != 0:
                 raise TemporaryUnavailableError("yt-dlp download failed")
             outputs = tuple(
@@ -196,6 +192,97 @@ class _YtDlpContentSource:
                 size,
                 _file_chunks(output, self._chunk_size),
             )
+
+    def _download_argv(
+        self,
+        template: Path,
+        url: str,
+        *,
+        referer: str | None = None,
+    ) -> list[str]:
+        argv = [
+            self._executable,
+            "--no-config",
+            "--no-update",
+            "--no-warnings",
+            "--no-progress",
+            "--newline",
+            "--progress-template",
+            "download:%(progress.downloaded_bytes)s/%(progress.total_bytes_estimate)s",
+            "--playlist-end",
+            str(self._job.max_items),
+            "--retries",
+            "5",
+            "--fragment-retries",
+            "5",
+            "--concurrent-fragments",
+            str(self._concurrent_fragments),
+            "--js-runtimes",
+            self._javascript_runtime,
+            "--max-filesize",
+            str(self._job.max_bytes),
+            "--output",
+            str(template),
+        ]
+        if self._job.max_items == 1:
+            argv.append("--no-playlist")
+        if self._proxy_url is not None:
+            argv.extend(("--proxy", self._proxy_url))
+        if referer is not None:
+            argv.extend(("--referer", referer))
+        if self._job.kind is MediaKind.AUDIO:
+            bitrate = self._job.audio_bitrate_kbps or 192
+            argv.extend(
+                (
+                    "--extract-audio",
+                    "--audio-format",
+                    "mp3",
+                    "--audio-quality",
+                    f"{bitrate}K",
+                )
+            )
+        else:
+            argv.extend(
+                (
+                    "--format",
+                    _video_format(self._job.video_height),
+                    "--merge-output-format",
+                    "mp4",
+                )
+            )
+        argv.append(url)
+        return argv
+
+    async def _resolve_embedded_audio(self, page_url: str) -> str | None:
+        guarded_resolver = GuardedAiohttpResolver(self._resolver, frozenset())
+        connector = aiohttp.TCPConnector(resolver=guarded_resolver, use_dns_cache=False)
+        timeout = aiohttp.ClientTimeout(total=min(self._job.timeout.total_seconds(), 30))
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=timeout, connector=connector) as session,
+                session.get(
+                    page_url,
+                    headers={"User-Agent": "Diva_Ai/1.0"},
+                    max_redirects=3,
+                ) as response,
+            ):
+                if response.status >= 500:
+                    raise TemporaryUnavailableError("audio page is temporarily unavailable")
+                if response.status != 200:
+                    return None
+                content = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    content.extend(chunk)
+                    if len(content) > 2 * 1024 * 1024:
+                        raise LimitExceededError("audio page exceeds HTML scan limit")
+        except (TimeoutError, aiohttp.ClientError) as error:
+            raise TemporaryUnavailableError("audio page lookup failed") from error
+        parser = _EmbeddedAudioParser(page_url)
+        parser.feed(content.decode(response.charset or "utf-8", errors="replace"))
+        for candidate in parser.candidates:
+            await validate_public_media_url(candidate, self._resolver)
+            return candidate
+        return None
 
     async def _trim_video(self, source: Path, time_range: TimeRange, root: Path) -> Path:
         duration_ms = await self._probe_duration_ms(source)
@@ -285,6 +372,47 @@ class _YtDlpContentSource:
         if total_bytes <= 0:
             return
         await self._progress(MediaProgress(completed_bytes, total_bytes, ProgressUnit.BYTES))
+
+
+class _EmbeddedAudioParser(HTMLParser):
+    def __init__(self, page_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self._page_url = page_url
+        self.candidates: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key.lower(): value for key, value in attrs if value}
+        raw_candidates: list[str] = []
+        for name in ("data-audio-file", "data-mp3"):
+            if value := values.get(name):
+                raw_candidates.append(value)
+        if tag in {"audio", "source"} and (value := values.get("src")):
+            raw_candidates.append(value)
+        if (
+            tag == "meta"
+            and values.get("property", "").lower()
+            in {"og:audio", "og:audio:url", "og:audio:secure_url"}
+            and (value := values.get("content"))
+        ):
+            raw_candidates.append(value)
+        for raw_candidate in raw_candidates:
+            candidate = urljoin(self._page_url, raw_candidate.strip())
+            parsed = urlsplit(candidate)
+            if (
+                parsed.scheme in {"http", "https"}
+                and parsed.hostname is not None
+                and parsed.username is None
+                and parsed.password is None
+                and parsed.path.lower().endswith(_AUDIO_SUFFIXES)
+                and candidate not in self.candidates
+            ):
+                self.candidates.append(candidate)
+
+
+def _discard_partial_outputs(root: Path) -> None:
+    for path in root.iterdir():
+        if path.is_file():
+            path.unlink(missing_ok=True)
 
 
 async def validate_public_media_url(url: str, resolver: AddressResolver) -> None:

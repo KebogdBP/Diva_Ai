@@ -64,6 +64,70 @@ def test_cloudflare_image_adapter_generates_bounded_jpeg() -> None:
     assert response.cost_microunits == 123
 
 
+def test_cloudflare_image_adapter_retries_unstable_moderation_response() -> None:
+    async def scenario() -> tuple[int, bytes]:
+        calls = 0
+        app = web.Application()
+
+        async def generate(request: web.Request) -> web.Response:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return web.json_response(
+                    {
+                        "success": False,
+                        "errors": [{"code": 8007, "message": "unstable moderation result"}],
+                    },
+                    status=400,
+                )
+            return web.json_response(
+                {"result": {"image": base64.b64encode(JPEG).decode()}, "success": True}
+            )
+
+        app.router.add_post("/{account}/ai/run/{model:.+}", generate)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        listener = site._server
+        assert listener is not None
+        port = listener.sockets[0].getsockname()[1]
+        try:
+            provider = CloudflareImageProvider(
+                "secret",
+                "account",
+                base_url=f"http://127.0.0.1:{port}",
+            )
+            response = await provider.process(
+                ImageAIRequest(ImageAITask.GENERATE, "route-model", "draw a circle")
+            )
+            return calls, response.content
+        finally:
+            await runner.cleanup()
+
+    assert asyncio.run(scenario()) == (2, JPEG)
+
+
+def test_cloudflare_image_adapter_exposes_repeated_unstable_moderation_as_transient() -> None:
+    async def scenario() -> None:
+        async with _server(
+            status=400,
+            payload={"success": False, "errors": [{"code": 8007}]},
+        ) as endpoint:
+            provider = CloudflareImageProvider(
+                "secret",
+                "account",
+                base_url=endpoint,
+                max_attempts=1,
+            )
+            with pytest.raises(ExternalServiceUnavailableError):
+                await provider.process(
+                    ImageAIRequest(ImageAITask.GENERATE, "model", "draw a circle")
+                )
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     ("status", "error"),
     [
@@ -134,6 +198,7 @@ def test_cloudflare_image_adapter_rejects_edit_and_large_response() -> None:
         {"api_token": "x", "account_id": "account", "timeout_seconds": 0},
         {"api_token": "x", "account_id": "account", "max_response_bytes": 0},
         {"api_token": "x", "account_id": "account", "cost_microunits_per_image": -1},
+        {"api_token": "x", "account_id": "account", "max_attempts": 0},
     ],
 )
 def test_cloudflare_image_adapter_rejects_invalid_configuration(kwargs: dict[str, object]) -> None:

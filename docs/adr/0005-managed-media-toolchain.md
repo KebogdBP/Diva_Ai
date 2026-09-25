@@ -26,6 +26,9 @@ Video и Audio используют одни и те же внешние инс�
   существующем непустом файле, затем потоково импортируется в ArtifactStore.
 - yt-dlp закреплён как Python dependency `2026.8.19`, получает playlist/byte limits и не читает
   пользовательский config. Initial URL и DNS запрещают credentials и non-public addresses.
+- YouTube JS challenges явно исполняются через Deno с matching `yt-dlp-ejs`; аудиостраницы без
+  extractor получают bounded HTML fallback только к явным `data-audio-file`, `<audio>/<source>`
+  или `og:audio` URL после повторной SSRF/DNS-проверки.
 - `MediaWorkflow` владеет lifecycle operation, resource admission, result artifact, delivery и
   cleanup. Модули не создают каталоги и не управляют доставкой.
 - На MVP concurrency ограничивается in-process semaphore по `ResourceClass`; durable distributed
@@ -39,6 +42,8 @@ Video и Audio используют одни и те же внешние инс�
 - Cooperative task cancellation действительно останавливает process tree.
 - FFmpeg и yt-dlp progress нормализуется в единый value object, сохраняется как throttled operation
   events и обновляет отдельное Telegram-сообщение с дополнительным rate limit.
+- Durable media worker переиспользует одно progress-сообщение на operation при retry и переводит
+  его в succeeded/failed/cancelled; ошибка Telegram edit не влияет на выполнение job.
 - Telegram callbacks передают короткий artifact token в typed application action; `/vdownload` и
   `/adownload` используют тот же persisted workflow и delivery boundary.
 - Initial DNS guard yt-dlp не защищает от всех redirect/DNS-rebinding сценариев внутри самого

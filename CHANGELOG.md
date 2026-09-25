@@ -6,6 +6,10 @@ All notable changes to Diva_Ai are documented here.
 
 ### Fixed
 
+- Audio download теперь поддерживает страницы с явным встроенным MP3/audio URL, даже если сама
+  страница не имеет extractor в yt-dlp; YouTube фиксированно использует Deno + `yt-dlp-ejs`.
+- Cloudflare FLUX повторяет нестабильный moderation response вместо немедленного окончательного
+  отказа и сохраняет multi-provider fallback для повторяющихся временных ошибок.
 - `/aigenerate` без аргумента теперь не завершается скрытой validation-ошибкой: Diva просит
   описание следующим сообщением, принимает его как AI-промпт и предлагает кнопку отмены.
 - AI question filter is now awaited correctly and no longer intercepts regular links before the
@@ -13,6 +17,8 @@ All notable changes to Diva_Ai are documented here.
 
 ### Added
 
+- Живое Telegram-сообщение для durable media jobs: прогресс-бар, проценты, загруженные мегабайты,
+  состояние обработки, автоматические повторы, успешное завершение и отмена.
 - URL flow с четырьмя действиями: скачать видео, скачать аудио, получить субтитры/транскрипт и
   выгрузить доступные публичные комментарии; субтитры платформы используются раньше STT fallback.
 - Одна понятная кнопка `📝 Сделать транскрипт` для загруженных аудиофайлов.

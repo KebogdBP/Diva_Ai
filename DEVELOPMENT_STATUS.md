@@ -125,6 +125,9 @@ Evidence завершения Phase 4: 439 тестов, 97.79% общей line/
 - [x] Добавлены независимые `/video` и `/audio` menus и runtime flags `DIVA_VIDEO_ENABLED` / `DIVA_AUDIO_ENABLED`.
 - [x] Реализован идемпотентный media processing → result artifact → delivery workflow с cleanup при ошибке и отмене.
 - [x] Подключено чтение FFmpeg/yt-dlp progress к нормализованным throttled operation events и отдельно ограниченным Telegram message updates.
+- [x] Durable worker показывает живой Telegram progress bar и повторные попытки; HTML audio pages
+  получают bounded fallback к явному embedded MP3/audio URL; YouTube запускает JS challenges через
+  Deno и pinned `yt-dlp-ejs`.
 - [x] Telegram callbacks связаны с typed media commands; `/vdownload` и `/adownload` проводят URL через тот же workflow; E2E покрывает upload → real FFmpeg → stub delivery и local link → real yt-dlp → stub delivery без публичной сети.
 
 Evidence завершения Phase 5: 600 тестов, 96.98% общей line/branch coverage, 100% `diva.core` и `diva.application`; golden FFmpeg/FFprobe integration и два E2E smoke на динамическом 1-second fixture, subprocess cancellation/timeout, command construction, output failure, progress throttling, callback codec, playlist/quality/bitrate/time boundaries и architecture isolation tests. Локально доступны FFmpeg/FFprobe 8.1.2 и pinned yt-dlp 2026.8.19; Raspberry Pi имеет FFmpeg/FFprobe 7.1.5, Python 3.13.5 и принимает dry-run установки yt-dlp 2026.8.19. Evidence: `src/diva/{modules,application/media_actions.py,application/media_workflow.py,application/progress.py,infrastructure/media,interfaces/telegram/media_router.py}`, `tests/e2e/test_media_mvp.py`, ADR-0005.
@@ -409,3 +412,6 @@ backup timer active/enabled; немедленный restore drill заверши
   проверенными format fallback из старого DIVA. Старый проект остаётся read-only.
 - Выбор качества сделан обязательным и для `/vdownload URL`/`/adownload URL`; первая MP3-кнопка
   явно сообщает, что следующим шагом будет выбор 128/192/320 kbps.
+- Production-разбор последних сбоев выявил unsupported HTML audio page и нестабильный Cloudflare
+  moderation response. Добавлены embedded-audio fallback, явный Deno + `yt-dlp-ejs`, повтор FLUX,
+  живой durable progress UI; полный gate: 1,200 тестов, 90.05% coverage, Ruff и strict mypy.

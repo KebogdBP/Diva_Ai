@@ -30,11 +30,17 @@ class CloudflareImageProvider:
         max_response_bytes: int = 30 * 1024 * 1024,
         cost_microunits_per_image: int = 652,
         proxy_url: str | None = None,
+        max_attempts: int = 2,
     ) -> None:
         values = (api_token.strip(), account_id.strip(), model.strip(), base_url.strip())
         if any(not value for value in values):
             raise ValueError("Cloudflare image configuration must not be empty")
-        if timeout_seconds <= 0 or max_response_bytes <= 0 or cost_microunits_per_image < 0:
+        if (
+            timeout_seconds <= 0
+            or max_response_bytes <= 0
+            or cost_microunits_per_image < 0
+            or max_attempts <= 0
+        ):
             raise ValueError("Cloudflare image limits and cost must be valid")
         self._api_token, self._account_id, self._model, base_url = values
         self._base_url = base_url.rstrip("/")
@@ -42,6 +48,7 @@ class CloudflareImageProvider:
         self._max_response_bytes = max_response_bytes
         self._cost = cost_microunits_per_image
         self._proxy_url = proxy_url
+        self._max_attempts = max_attempts
 
     def __repr__(self) -> str:
         return (
@@ -54,22 +61,32 @@ class CloudflareImageProvider:
             raise ValidationError("Cloudflare FLUX route supports image generation only")
         endpoint = f"{self._base_url}/{self._account_id}/ai/run/{self._model}"
         try:
-            async with (
-                aiohttp.ClientSession(timeout=self._timeout) as session,
-                session.post(
-                    endpoint,
-                    json={"prompt": request.prompt, "steps": 4},
-                    headers={"Authorization": f"Bearer {self._api_token}"},
-                    proxy=self._proxy_url,
-                ) as response,
-            ):
-                payload = await _read_bounded(response, self._max_response_bytes)
-                if response.status == 429 or response.status >= 500:
+            async with aiohttp.ClientSession(timeout=self._timeout) as session:
+                for attempt in range(self._max_attempts):
+                    async with session.post(
+                        endpoint,
+                        json={"prompt": request.prompt, "steps": 4},
+                        headers={"Authorization": f"Bearer {self._api_token}"},
+                        proxy=self._proxy_url,
+                    ) as response:
+                        payload = await _read_bounded(response, self._max_response_bytes)
+                        if response.status == 400 and _has_retryable_ai_error(payload):
+                            if attempt + 1 < self._max_attempts:
+                                continue
+                            raise ExternalServiceUnavailableError(
+                                "Cloudflare image moderation produced an unstable result"
+                            )
+                        if response.status == 429 or response.status >= 500:
+                            raise ExternalServiceUnavailableError(
+                                "Cloudflare image generation is temporarily unavailable"
+                            )
+                        if response.status >= 400:
+                            raise ValidationError("Cloudflare rejected the image request")
+                        break
+                else:
                     raise ExternalServiceUnavailableError(
-                        "Cloudflare image generation is temporarily unavailable"
+                        "Cloudflare image generation attempts were exhausted"
                     )
-                if response.status >= 400:
-                    raise ValidationError("Cloudflare rejected the image request")
         except (TimeoutError, aiohttp.ClientError) as error:
             raise ExternalServiceUnavailableError(
                 "Cloudflare image generation request failed"
@@ -95,6 +112,17 @@ class CloudflareImageProvider:
             1,
             self._cost,
         )
+
+
+def _has_retryable_ai_error(payload: bytes) -> bool:
+    try:
+        root = json.loads(payload)
+    except json.JSONDecodeError:
+        return False
+    errors = root.get("errors") if isinstance(root, dict) else None
+    if not isinstance(errors, list):
+        return False
+    return any(isinstance(error, dict) and error.get("code") == 8007 for error in errors)
 
 
 async def _read_bounded(response: aiohttp.ClientResponse, limit: int) -> bytes:

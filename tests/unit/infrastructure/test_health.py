@@ -69,3 +69,29 @@ def test_health_finds_console_script_next_to_runtime(tmp_path: Path, monkeypatch
     from diva.infrastructure.health import _binary_check
 
     assert _binary_check("yt-dlp").healthy
+
+
+def test_media_health_requires_deno_runtime(tmp_path: Path, monkeypatch: object) -> None:
+    settings = load_settings(
+        {
+            "DIVA_DATA_DIR": str(tmp_path),
+            "DIVA_MINIMUM_FREE_DISK_BYTES": "1",
+            "DIVA_DOCUMENT_ENABLED": "false",
+        }
+    )
+    connection = open_connection(tmp_path / "diva.sqlite3")
+    migrate(connection, MIGRATIONS_DIR, applied_at=datetime.now(UTC))
+    connection.close()
+
+    from pytest import MonkeyPatch
+
+    assert isinstance(monkeypatch, MonkeyPatch)
+    monkeypatch.setattr(
+        "diva.infrastructure.health.shutil.which",
+        lambda name: None if name == "deno" else f"/usr/bin/{name}",
+    )
+
+    report = check_runtime_health(settings, expected_schema_version=6)
+
+    assert not report.healthy
+    assert any(check.name == "binary:deno" and not check.healthy for check in report.checks)

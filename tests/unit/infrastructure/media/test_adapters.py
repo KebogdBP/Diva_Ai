@@ -21,7 +21,7 @@ from diva.core.errors import (
 from diva.core.identifiers import ArtifactId, OperationId, UserId
 from diva.core.media import MediaKind, TimeRange
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
-from diva.infrastructure.media.ytdlp import YtDlpAdapter
+from diva.infrastructure.media.ytdlp import YtDlpAdapter, _EmbeddedAudioParser
 
 
 def artifact(path: Path, kind: ArtifactKind = ArtifactKind.VIDEO) -> Artifact:
@@ -218,6 +218,19 @@ class DownloadRunner(Runner):
         return ProcessResult(request.argv, self.returncode, b"", b"")
 
 
+class EmbeddedAudioDownloadRunner:
+    def __init__(self) -> None:
+        self.calls = []
+
+    async def run(self, request):
+        self.calls.append(request)
+        if len(self.calls) == 1:
+            return ProcessResult(request.argv, 1, b"", b"Unsupported URL")
+        template = Path(request.argv[request.argv.index("--output") + 1])
+        template.with_name(template.name.replace("%(ext)s", "mp3")).write_bytes(b"audio")
+        return ProcessResult(request.argv, 0, b"", b"")
+
+
 class TrimDownloadRunner:
     def __init__(
         self,
@@ -277,6 +290,9 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
     assert asyncio.run(consume(video)) == ("video/mp4", b"video")
     assert "--no-playlist" in video_runner.calls[0].argv
     assert "--max-downloads" not in video_runner.calls[0].argv
+    assert (
+        video_runner.calls[0].argv[video_runner.calls[0].argv.index("--js-runtimes") + 1] == "deno"
+    )
 
     audio_runner = DownloadRunner((("mp3", b"audio"),))
     audio = YtDlpAdapter(audio_runner, resolver=Resolver()).download(job(kind=MediaKind.AUDIO))
@@ -312,6 +328,49 @@ def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
     asyncio.run(consume(audio))
     audio_argv = audio_runner.calls[0].argv
     assert audio_argv[audio_argv.index("--audio-quality") + 1] == "320K"
+
+
+def test_ytdlp_falls_back_to_embedded_page_audio() -> None:
+    runner = EmbeddedAudioDownloadRunner()
+
+    async def resolve(url: str) -> str:
+        assert url == "https://example.com/watch"
+        return "https://cdn.example.com/media/song.mp3"
+
+    source = YtDlpAdapter(
+        runner,  # type: ignore[arg-type]
+        resolver=Resolver(),
+        embedded_audio_resolver=resolve,
+    ).download(job(kind=MediaKind.AUDIO, output_filename="audio.mp3"))
+
+    async def consume() -> bytes:
+        async with source.open() as incoming:
+            return b"".join([part async for part in incoming.chunks])
+
+    assert asyncio.run(consume()) == b"audio"
+    assert len(runner.calls) == 2
+    fallback_argv = runner.calls[1].argv
+    assert fallback_argv[-1] == "https://cdn.example.com/media/song.mp3"
+    assert fallback_argv[fallback_argv.index("--referer") + 1] == "https://example.com/watch"
+
+
+def test_embedded_audio_parser_prioritizes_explicit_audio_attributes() -> None:
+    parser = _EmbeddedAudioParser("https://music.example.com/tracks/42")
+    parser.feed(
+        """
+        <div data-audio-file="/media/main.mp3"></div>
+        <audio src="https://cdn.example.com/preview.ogg"></audio>
+        <meta property="og:audio" content="//cdn.example.com/social.m4a">
+        <img data-audio-file="javascript:alert(1)">
+        <div data-audio-file="https://user:password@example.com/private.mp3"></div>
+        """
+    )
+
+    assert parser.candidates == [
+        "https://music.example.com/media/main.mp3",
+        "https://cdn.example.com/preview.ogg",
+        "https://cdn.example.com/social.m4a",
+    ]
 
 
 def test_ytdlp_normalizes_byte_progress() -> None:
@@ -410,6 +469,8 @@ def test_ytdlp_enforces_playlist_and_output_limits() -> None:
         YtDlpAdapter(DownloadRunner(()), chunk_size=0)
     with pytest.raises(ValidationError):
         YtDlpAdapter(DownloadRunner(()), concurrent_fragments=0)
+    with pytest.raises(ValidationError):
+        YtDlpAdapter(DownloadRunner(()), javascript_runtime="")
 
 
 @pytest.mark.parametrize(
