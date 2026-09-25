@@ -207,7 +207,10 @@ class _YtDlpContentSource:
             "--no-warnings",
             "--newline",
             "--progress-template",
-            "download:%(progress.downloaded_bytes)s/%(progress.total_bytes_estimate)s",
+            (
+                "download:download:%(progress.downloaded_bytes)s/"
+                "%(progress.total_bytes,progress.total_bytes_estimate)s"
+            ),
             "--playlist-end",
             str(self._job.max_items),
             "--retries",

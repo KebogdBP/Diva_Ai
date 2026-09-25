@@ -292,6 +292,11 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
     assert "--max-downloads" not in video_runner.calls[0].argv
     assert "--no-progress" not in video_runner.calls[0].argv
     assert (
+        video_runner.calls[0].argv[video_runner.calls[0].argv.index("--progress-template") + 1]
+        == "download:download:%(progress.downloaded_bytes)s/"
+        "%(progress.total_bytes,progress.total_bytes_estimate)s"
+    )
+    assert (
         video_runner.calls[0].argv[video_runner.calls[0].argv.index("--js-runtimes") + 1] == "deno"
     )
 
