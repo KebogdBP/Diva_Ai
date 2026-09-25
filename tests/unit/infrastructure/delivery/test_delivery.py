@@ -31,16 +31,22 @@ class Clock:
         return self.value
 
 
-def artifact(*, size: int = 10) -> Artifact:
+def artifact(
+    *,
+    size: int = 10,
+    kind: ArtifactKind = ArtifactKind.TEXT,
+    filename: str = "result.txt",
+    mime_type: str = "text/plain",
+) -> Artifact:
     return Artifact(
         ArtifactId(UUID("30000000-0000-4000-8000-000000000001")),
         OperationId(UUID("00000000-0000-4000-8000-000000000001")),
         UserId(42),
-        ArtifactKind.TEXT,
+        kind,
         ArtifactRole.RESULT,
         "workspaces/42/00000000-0000-4000-8000-000000000001/artifacts/item",
-        "result.txt",
-        "text/plain",
+        filename,
+        mime_type,
         size,
         "a" * 64,
         NOW,
@@ -123,6 +129,59 @@ def test_telegram_delivery_sends_small_file_directly(tmp_path: Path) -> None:
     assert not receipt.used_temporary_link
     bot.send_document.assert_awaited_once()
     bot.send_message.assert_not_awaited()
+
+
+def test_telegram_delivery_sends_mp4_as_streamable_video(tmp_path: Path) -> None:
+    path = tmp_path / "download.mp4"
+    path.write_bytes(b"video")
+    bot = SimpleNamespace(
+        send_video=AsyncMock(return_value=SimpleNamespace(message_id=12)),
+        send_audio=AsyncMock(),
+        send_document=AsyncMock(),
+        send_message=AsyncMock(),
+    )
+    delivery = TelegramArtifactDelivery(bot, Store(path), Links(), max_upload_bytes=100)
+    item = artifact(
+        kind=ArtifactKind.VIDEO,
+        filename="Original title [source].mp4",
+        mime_type="video/mp4",
+    )
+
+    receipt = asyncio.run(delivery.deliver(item, DeliveryTarget(42)))
+
+    assert receipt.external_id == "12"
+    bot.send_video.assert_awaited_once()
+    args, kwargs = bot.send_video.await_args
+    assert args[0] == 42
+    assert args[1].filename == "Original title [source].mp4"
+    assert kwargs["supports_streaming"] is True
+    bot.send_document.assert_not_awaited()
+
+
+def test_telegram_delivery_sends_mp3_with_audio_player_and_title(tmp_path: Path) -> None:
+    path = tmp_path / "download.mp3"
+    path.write_bytes(b"audio")
+    bot = SimpleNamespace(
+        send_video=AsyncMock(),
+        send_audio=AsyncMock(return_value=SimpleNamespace(message_id=13)),
+        send_document=AsyncMock(),
+        send_message=AsyncMock(),
+    )
+    delivery = TelegramArtifactDelivery(bot, Store(path), Links(), max_upload_bytes=100)
+    item = artifact(
+        kind=ArtifactKind.AUDIO,
+        filename="Original song.mp3",
+        mime_type="audio/mpeg",
+    )
+
+    receipt = asyncio.run(delivery.deliver(item, DeliveryTarget(42)))
+
+    assert receipt.external_id == "13"
+    args, kwargs = bot.send_audio.await_args
+    assert args[0] == 42
+    assert args[1].filename == "Original song.mp3"
+    assert kwargs["title"] == "Original song"
+    bot.send_document.assert_not_awaited()
 
 
 def test_telegram_delivery_uses_link_for_large_file_or_upload_failure(tmp_path: Path) -> None:

@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import re
 import tempfile
+import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -41,7 +44,15 @@ _MIME_TYPES = {
     ".webm": "video/webm",
 }
 _AUDIO_SUFFIXES = (".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav")
-type EmbeddedAudioResolver = Callable[[str], Awaitable[str | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddedAudio:
+    url: str
+    title: str | None = None
+
+
+type EmbeddedAudioResolver = Callable[[str], Awaitable[EmbeddedAudio | str | None]]
 
 
 class YtDlpAdapter:
@@ -140,7 +151,8 @@ class _YtDlpContentSource:
         await validate_public_media_url(self._job.url, self._resolver)
         with tempfile.TemporaryDirectory(prefix="diva-download-") as directory:
             root = Path(directory)
-            template = root / f"{Path(self._job.output_filename).stem}.%(ext)s"
+            template = root / "%(title,fulltitle,id|media).180B [%(id|source).40B].%(ext)s"
+            embedded_title: str | None = None
             argv = self._download_argv(template, self._job.url)
             result = await self._runner.run(
                 ProcessRequest(
@@ -151,8 +163,13 @@ class _YtDlpContentSource:
                 )
             )
             if result.returncode != 0 and self._job.kind is MediaKind.AUDIO:
-                embedded_url = await self._embedded_audio_resolver(self._job.url)
-                if embedded_url is not None:
+                embedded_audio = await self._embedded_audio_resolver(self._job.url)
+                if embedded_audio is not None:
+                    if isinstance(embedded_audio, str):
+                        embedded_url = embedded_audio
+                    else:
+                        embedded_url = embedded_audio.url
+                        embedded_title = embedded_audio.title
                     await validate_public_media_url(embedded_url, self._resolver)
                     _discard_partial_outputs(root)
                     argv = self._download_argv(
@@ -178,6 +195,8 @@ class _YtDlpContentSource:
             if len(outputs) != 1:
                 raise LimitExceededError("download must produce exactly one media file")
             output = outputs[0]
+            if embedded_title is not None:
+                output = _rename_with_title(output, embedded_title)
             if self._job.time_range is not None:
                 output = await self._trim_video(output, self._job.time_range, root)
             size = output.stat().st_size
@@ -223,6 +242,7 @@ class _YtDlpContentSource:
             self._javascript_runtime,
             "--max-filesize",
             str(self._job.max_bytes),
+            "--windows-filenames",
             "--output",
             str(template),
         ]
@@ -255,7 +275,7 @@ class _YtDlpContentSource:
         argv.append(url)
         return argv
 
-    async def _resolve_embedded_audio(self, page_url: str) -> str | None:
+    async def _resolve_embedded_audio(self, page_url: str) -> EmbeddedAudio | None:
         guarded_resolver = GuardedAiohttpResolver(self._resolver, frozenset())
         connector = aiohttp.TCPConnector(resolver=guarded_resolver, use_dns_cache=False)
         timeout = aiohttp.ClientTimeout(total=min(self._job.timeout.total_seconds(), 30))
@@ -283,7 +303,7 @@ class _YtDlpContentSource:
         parser.feed(content.decode(response.charset or "utf-8", errors="replace"))
         for candidate in parser.candidates:
             await validate_public_media_url(candidate, self._resolver)
-            return candidate
+            return EmbeddedAudio(candidate, parser.title)
         return None
 
     async def _trim_video(self, source: Path, time_range: TimeRange, root: Path) -> Path:
@@ -381,9 +401,25 @@ class _EmbeddedAudioParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._page_url = page_url
         self.candidates: list[str] = []
+        self._in_title = False
+        self._document_title: list[str] = []
+        self._social_title: str | None = None
+
+    @property
+    def title(self) -> str | None:
+        return self._social_title or _clean_title("".join(self._document_title))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {key.lower(): value for key, value in attrs if value}
+        if tag == "title":
+            self._in_title = True
+        if (
+            tag == "meta"
+            and values.get("property", values.get("name", "")).lower()
+            in {"og:title", "twitter:title"}
+            and (value := values.get("content"))
+        ):
+            self._social_title = _clean_title(value)
         raw_candidates: list[str] = []
         for name in ("data-audio-file", "data-mp3"):
             if value := values.get(name):
@@ -409,6 +445,36 @@ class _EmbeddedAudioParser(HTMLParser):
                 and candidate not in self.candidates
             ):
                 self.candidates.append(candidate)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self._document_title.append(data)
+
+
+def _clean_title(value: str) -> str | None:
+    normalized = unicodedata.normalize("NFKC", value)
+    normalized = re.sub(r"[\x00-\x1f\x7f/\\:*?\"<>|]+", " ", normalized)
+    normalized = " ".join(normalized.split()).strip(" .")
+    return normalized or None
+
+
+def _rename_with_title(source: Path, title: str) -> Path:
+    cleaned = _clean_title(title)
+    if cleaned is None:
+        return source
+    encoded = cleaned.encode("utf-8")
+    if len(encoded) > 180:
+        encoded = encoded[:180]
+        cleaned = encoded.decode("utf-8", errors="ignore").rstrip(" .")
+    if not cleaned:
+        return source
+    destination = source.with_name(f"{cleaned}{source.suffix.lower()}")
+    source.replace(destination)
+    return destination
 
 
 def _discard_partial_outputs(root: Path) -> None:

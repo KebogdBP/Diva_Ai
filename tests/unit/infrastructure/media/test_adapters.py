@@ -21,7 +21,7 @@ from diva.core.errors import (
 from diva.core.identifiers import ArtifactId, OperationId, UserId
 from diva.core.media import MediaKind, TimeRange
 from diva.infrastructure.media.ffmpeg import FFmpegAdapter, FFprobeAdapter
-from diva.infrastructure.media.ytdlp import YtDlpAdapter, _EmbeddedAudioParser
+from diva.infrastructure.media.ytdlp import EmbeddedAudio, YtDlpAdapter, _EmbeddedAudioParser
 
 
 def artifact(path: Path, kind: ArtifactKind = ArtifactKind.VIDEO) -> Artifact:
@@ -211,7 +211,7 @@ class DownloadRunner(Runner):
         self.calls.append(request)
         template = Path(request.argv[request.argv.index("--output") + 1])
         for suffix, content in self.outputs:
-            template.with_name(template.name.replace("%(ext)s", suffix)).write_bytes(content)
+            template.with_name(f"Original title [source].{suffix}").write_bytes(content)
         if request.stdout_line_handler is not None:
             for line in self.lines:
                 await request.stdout_line_handler(line)
@@ -227,7 +227,7 @@ class EmbeddedAudioDownloadRunner:
         if len(self.calls) == 1:
             return ProcessResult(request.argv, 1, b"", b"Unsupported URL")
         template = Path(request.argv[request.argv.index("--output") + 1])
-        template.with_name(template.name.replace("%(ext)s", "mp3")).write_bytes(b"audio")
+        template.with_name("song [source].mp3").write_bytes(b"audio")
         return ProcessResult(request.argv, 0, b"", b"")
 
 
@@ -251,7 +251,7 @@ class TrimDownloadRunner:
         executable = request.argv[0]
         if executable == "yt-dlp":
             template = Path(request.argv[request.argv.index("--output") + 1])
-            template.with_name(template.name.replace("%(ext)s", "mp4")).write_bytes(b"source")
+            template.with_name("Original title [source].mp4").write_bytes(b"source")
             return ProcessResult(request.argv, 0, b"", b"")
         if executable == "ffprobe":
             return ProcessResult(
@@ -279,15 +279,21 @@ def job(**overrides) -> DownloadJob:
 
 
 def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
-    async def consume(source) -> tuple[str, bytes]:
+    async def consume(source) -> tuple[str, str, bytes]:
         async with source.open() as incoming:
-            return incoming.declared_mime_type or "", b"".join(
-                [part async for part in incoming.chunks]
+            return (
+                incoming.filename,
+                incoming.declared_mime_type or "",
+                b"".join([part async for part in incoming.chunks]),
             )
 
     video_runner = DownloadRunner((("mp4", b"video"),))
     video = YtDlpAdapter(video_runner, resolver=Resolver()).download(job())
-    assert asyncio.run(consume(video)) == ("video/mp4", b"video")
+    assert asyncio.run(consume(video)) == (
+        "Original title [source].mp4",
+        "video/mp4",
+        b"video",
+    )
     assert "--no-playlist" in video_runner.calls[0].argv
     assert "--max-downloads" not in video_runner.calls[0].argv
     assert "--no-progress" not in video_runner.calls[0].argv
@@ -299,10 +305,19 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
     assert (
         video_runner.calls[0].argv[video_runner.calls[0].argv.index("--js-runtimes") + 1] == "deno"
     )
+    assert (
+        "%(title,fulltitle,id|media)"
+        in video_runner.calls[0].argv[video_runner.calls[0].argv.index("--output") + 1]
+    )
+    assert "--windows-filenames" in video_runner.calls[0].argv
 
     audio_runner = DownloadRunner((("mp3", b"audio"),))
     audio = YtDlpAdapter(audio_runner, resolver=Resolver()).download(job(kind=MediaKind.AUDIO))
-    assert asyncio.run(consume(audio)) == ("audio/mpeg", b"audio")
+    assert asyncio.run(consume(audio)) == (
+        "Original title [source].mp3",
+        "audio/mpeg",
+        b"audio",
+    )
     assert "--extract-audio" in audio_runner.calls[0].argv
 
 
@@ -339,9 +354,12 @@ def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
 def test_ytdlp_falls_back_to_embedded_page_audio() -> None:
     runner = EmbeddedAudioDownloadRunner()
 
-    async def resolve(url: str) -> str:
+    async def resolve(url: str) -> EmbeddedAudio:
         assert url == "https://example.com/watch"
-        return "https://cdn.example.com/media/song.mp3"
+        return EmbeddedAudio(
+            "https://cdn.example.com/media/song.mp3",
+            '  Original / Song: "Live"  ',
+        )
 
     source = YtDlpAdapter(
         runner,  # type: ignore[arg-type]
@@ -349,11 +367,11 @@ def test_ytdlp_falls_back_to_embedded_page_audio() -> None:
         embedded_audio_resolver=resolve,
     ).download(job(kind=MediaKind.AUDIO, output_filename="audio.mp3"))
 
-    async def consume() -> bytes:
+    async def consume() -> tuple[str, bytes]:
         async with source.open() as incoming:
-            return b"".join([part async for part in incoming.chunks])
+            return incoming.filename, b"".join([part async for part in incoming.chunks])
 
-    assert asyncio.run(consume()) == b"audio"
+    assert asyncio.run(consume()) == ("Original Song Live.mp3", b"audio")
     assert len(runner.calls) == 2
     fallback_argv = runner.calls[1].argv
     assert fallback_argv[-1] == "https://cdn.example.com/media/song.mp3"
@@ -367,6 +385,8 @@ def test_embedded_audio_parser_prioritizes_explicit_audio_attributes() -> None:
         <div data-audio-file="/media/main.mp3"></div>
         <audio src="https://cdn.example.com/preview.ogg"></audio>
         <meta property="og:audio" content="//cdn.example.com/social.m4a">
+        <title>Fallback song title</title>
+        <meta property="og:title" content="Original song title">
         <img data-audio-file="javascript:alert(1)">
         <div data-audio-file="https://user:password@example.com/private.mp3"></div>
         """
@@ -377,6 +397,7 @@ def test_embedded_audio_parser_prioritizes_explicit_audio_attributes() -> None:
         "https://cdn.example.com/preview.ogg",
         "https://cdn.example.com/social.m4a",
     ]
+    assert parser.title == "Original song title"
 
 
 def test_ytdlp_normalizes_byte_progress() -> None:
@@ -421,7 +442,11 @@ def test_ytdlp_trims_downloaded_video_with_bounded_ffmpeg_command() -> None:
                 b"".join([part async for part in incoming.chunks]),
             )
 
-    assert asyncio.run(consume()) == ("video-trimmed.mp4", "video/mp4", b"trimmed")
+    assert asyncio.run(consume()) == (
+        "Original title [source]-trimmed.mp4",
+        "video/mp4",
+        b"trimmed",
+    )
     assert [call.argv[0] for call in runner.calls] == ["yt-dlp", "ffprobe", "ffmpeg"]
     ffmpeg = runner.calls[2].argv
     assert ffmpeg[ffmpeg.index("-ss") + 1] == "5.000"

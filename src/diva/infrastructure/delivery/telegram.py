@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import FSInputFile
@@ -38,10 +40,21 @@ class TelegramArtifactDelivery:
         if artifact.size_bytes <= self._max_upload_bytes:
             try:
                 async with self._store.local_path(artifact) as path:
-                    message = await self._bot.send_document(
-                        target.chat_id,
-                        FSInputFile(path, filename=artifact.filename),
-                    )
+                    upload = FSInputFile(path, filename=artifact.filename)
+                    if artifact.mime_type == "video/mp4":
+                        message = await self._bot.send_video(
+                            target.chat_id,
+                            upload,
+                            supports_streaming=True,
+                        )
+                    elif artifact.mime_type in {"audio/mpeg", "audio/mp4"}:
+                        message = await self._bot.send_audio(
+                            target.chat_id,
+                            upload,
+                            title=Path(artifact.filename).stem,
+                        )
+                    else:
+                        message = await self._bot.send_document(target.chat_id, upload)
                 return DeliveryReceipt(str(message.message_id), used_temporary_link=False)
             except TelegramAPIError:
                 pass

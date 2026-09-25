@@ -415,3 +415,8 @@ backup timer active/enabled; немедленный restore drill заверши
 - Production-разбор последних сбоев выявил unsupported HTML audio page и нестабильный Cloudflare
   moderation response. Добавлены embedded-audio fallback, явный Deno + `yt-dlp-ejs`, повтор FLUX,
   живой durable progress UI; полный gate: 1,200 тестов, 90.05% coverage, Ruff и strict mypy.
+- Результаты загрузки больше не получают безымянные `video.mp4`/`audio.mp3`: `yt-dlp` сохраняет
+  безопасное оригинальное название и идентификатор материала, а fallback MP3-страниц использует
+  `og:title` или HTML title. MP4 отправляется через Telegram как потоковое видео с плеером и
+  автоматически создаваемым превью, MP3/M4A — как аудиотрек с названием. Полный gate: 1,207
+  тестов, 90.07% coverage, Ruff, strict mypy и package build.
