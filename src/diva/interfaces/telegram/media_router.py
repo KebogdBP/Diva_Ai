@@ -43,7 +43,7 @@ from diva.interfaces.telegram.middleware import (
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
-from diva.interfaces.telegram.presenters import RussianPresenter
+from diva.interfaces.telegram.presenters import RussianPresenter, accepted_message
 
 _LABELS = {
     "video.inspect": "анализ",
@@ -225,10 +225,13 @@ async def handle_media_callback(
     )
     if progress_message is not None:
         if result.queued:
-            text = f"✅ Я поставила задачу в очередь.\nID операции: {result.operation_id}"
+            text = accepted_message(duplicate=result.duplicate)
         else:
-            status = "уже готов" if result.duplicate else "готов"
-            text = f"💜 Результат {status}.\nID операции: {result.operation_id}"
+            text = (
+                "🌷 Этот результат уже был подготовлен — я отправила его ещё раз 💜"
+                if result.duplicate
+                else "✅ Готово! Я отправила результат выше 💜"
+            )
         await progress_message.edit_text(text)
 
 
@@ -291,13 +294,13 @@ async def handle_media_download_url(
         progress=progress.report,
     )
     if result.queued:
-        text = (
-            "✅ Я приняла задачу и пришлю готовый файл сюда, когда всё завершу 💜\n"
-            f"ID: {result.operation_id}"
-        )
+        text = accepted_message(duplicate=result.duplicate)
     else:
-        status = "уже готов" if result.duplicate else "готов"
-        text = f"✅ Готово! Результат {status} 💜\nID: {result.operation_id}"
+        text = (
+            "🌷 Этот файл уже был готов — я отправила его ещё раз 💜"
+            if result.duplicate
+            else "✅ Готово! Я отправила файл выше 💜"
+        )
     await progress_message.edit_text(text)
 
 
@@ -312,11 +315,15 @@ async def handle_multi_media_action(
     minimum = 2 if action is MediaAction.PDF_MERGE else 1
     if len(parts) < minimum + 1:
         command = "pdfmerge" if action is MediaAction.PDF_MERGE else "imagespdf"
-        raise ValidationError(f"Используйте: /{command} <artifact_id> ...")
+        raise ValidationError(
+            f"📎 Сначала отправьте нужные файлы, затем выберите действие «/{command}»."
+        )
     try:
         artifact_ids = tuple(ArtifactId.parse(value) for value in parts[1:])
     except ValueError as error:
-        raise ValidationError("Некорректный artifact_id") from error
+        raise ValidationError(
+            "🌷 Не удалось выбрать файлы. Отправьте их ещё раз, пожалуйста."
+        ) from error
     result = await actions.execute_many(
         action,
         artifact_ids,
@@ -324,8 +331,7 @@ async def handle_multi_media_action(
         chat_id=chat_id.value,
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:{action.value}",
     )
-    status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-    await message.answer(f"✨ Я приняла задачу: {status}.\nID операции: {result.operation_id}")
+    await message.answer(accepted_message(duplicate=result.duplicate))
 
 
 def build_media_router(

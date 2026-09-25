@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001
 """Telegram commands for summaries, chapters and grounded transcript questions."""
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from diva.interfaces.telegram.middleware import (
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
-from diva.interfaces.telegram.presenters import RussianPresenter
+from diva.interfaces.telegram.presenters import RussianPresenter, accepted_message
 
 
 class MonotonicClock(Protocol):
@@ -88,8 +87,9 @@ async def handle_summary(
 ) -> None:
     parts = (message.text or "").split()
     if len(parts) not in {2, 3}:
-        usage = "Используйте: /summary <transcript_id> [short|detailed|study|meeting]"
-        raise ValidationError(usage)
+        raise ValidationError(
+            "📝 Откройте готовый транскрипт и нажмите кнопку «Краткое содержание»."
+        )
     try:
         transcript_id = TranscriptId.parse(parts[1])
         style = SummaryStyle(parts[2]) if len(parts) == 3 else SummaryStyle.SHORT
@@ -113,7 +113,7 @@ async def handle_chapters(
 ) -> None:
     parts = (message.text or "").split()
     if len(parts) != 2:
-        raise ValidationError("Используйте: /chapters <transcript_id>")
+        raise ValidationError("🧭 Откройте готовый транскрипт и нажмите «Главы и таймкоды».")
     result = await knowledge.chapters(
         TranscriptId.parse(parts[1]),
         owner_user_id=user_id,
@@ -131,7 +131,7 @@ async def handle_answer(
 ) -> None:
     parts = (message.text or "").split(maxsplit=2)
     if len(parts) != 3 or not parts[2].strip():
-        raise ValidationError("Используйте: /ask <transcript_id> <вопрос>")
+        raise ValidationError("❓ Откройте готовый транскрипт и нажмите «Задать вопрос».")
     result = await knowledge.answer(
         TranscriptId.parse(parts[1]),
         parts[2],
@@ -143,11 +143,7 @@ async def handle_answer(
 
 
 async def _answer_queued(message: Message, result: KnowledgeActionResult) -> None:
-    status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-    await message.answer(
-        f"🧠 Я приняла AI-задачу: {status}. Скоро вернусь с результатом 💜\n"
-        f"ID операции: {result.operation_id}"
-    )
+    await message.answer(accepted_message(duplicate=result.duplicate))
 
 
 async def handle_knowledge_callback(

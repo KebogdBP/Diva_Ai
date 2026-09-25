@@ -108,7 +108,7 @@ async def handle_successful_payment(
 
 async def handle_payment_support(message: Message) -> None:
     await message.answer(
-        "🛟 Если нужна помощь с оплатой, отправьте ID платежа администратору бота. "
+        "🛟 Если нужна помощь с оплатой, просто напишите администратору бота. "
         "Пожалуйста, не отправляйте содержимое файлов или токены 🔐"
     )
 

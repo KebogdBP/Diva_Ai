@@ -114,7 +114,8 @@ def test_plans_buy_and_support_handlers() -> None:
     assert "Я проверила ваш план: free" in plans_message.answer.await_args.args[0]
     assert invoices.sent[0].amount_stars == 50
     assert invoices.sent[0].payload == "diva:v1:42:starter"
-    assert "ID платежа" in support_message.answer.await_args.args[0]
+    assert "ID" not in support_message.answer.await_args.args[0]
+    assert "администратору" in support_message.answer.await_args.args[0]
 
 
 def test_pre_checkout_accepts_exact_offer_and_rejects_tampering() -> None:

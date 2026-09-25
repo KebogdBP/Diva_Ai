@@ -31,7 +31,7 @@ from diva.interfaces.telegram.middleware import (
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
-from diva.interfaces.telegram.presenters import RussianPresenter
+from diva.interfaces.telegram.presenters import RussianPresenter, accepted_message
 
 _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _VIDEO_HEIGHTS = frozenset({480, 720, 1080})
@@ -205,16 +205,14 @@ async def handle_link_callback(
             idempotency_key=(f"telegram:{chat_id}:{original.message_id}:source:{action.value}"),
         )
         await callback.answer("Я приняла задачу ✨")
+        text = (
+            "📝 Сначала проверю готовые субтитры. Если их нет, аккуратно распознаю "
+            "аудиодорожку. Результат пришлю сюда 💜"
+            if action is UrlContentAction.TRANSCRIPT
+            else ("💬 Собираю доступные публичные комментарии. Скоро пришлю их отдельным файлом 💜")
+        )
         await callback.message.edit_text(
-            (
-                "📝 Я сначала проверю готовые субтитры. Если их нет, распознаю аудиодорожку 💜"
-                if action is UrlContentAction.TRANSCRIPT
-                else (
-                    "💬 Я собираю доступные публичные комментарии. "
-                    "Скоро пришлю их отдельным файлом 💜"
-                )
-            )
-            + f"\nID операции: {result.operation_id}"
+            accepted_message(duplicate=True) if result.duplicate else text
         )
         return
     parts = callback.data.split(":")

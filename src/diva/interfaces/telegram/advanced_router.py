@@ -21,7 +21,7 @@ from diva.interfaces.telegram.middleware import (
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
-from diva.interfaces.telegram.presenters import RussianPresenter
+from diva.interfaces.telegram.presenters import RussianPresenter, accepted_message
 
 _COMMANDS = {
     "ocr": (AdvancedTask.OCR, 1, False),
@@ -145,11 +145,7 @@ async def handle_advanced(
         chat_id=chat_id.value,
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:advanced.{task.value}",
     )
-    status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-    await message.answer(
-        f"✨ Я приняла AI-задачу: {status}.\n"
-        f"Когда закончу, сразу пришлю результат 💜\nID операции: {result.operation_id}"
-    )
+    await message.answer(accepted_message(duplicate=result.duplicate))
 
 
 async def handle_pending_image_prompt(
@@ -172,10 +168,8 @@ async def handle_pending_image_prompt(
         chat_id=chat_id.value,
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:advanced.generate",
     )
-    status = "уже в очереди" if result.duplicate else "поставлена в очередь"
     await message.answer(
-        f"🎨 Я приняла ваше описание — изображение {status}.\n"
-        f"Когда закончу, сразу пришлю результат 💜\nID операции: {result.operation_id}"
+        "🎨 Спасибо, описание получила!\n" + accepted_message(duplicate=result.duplicate)
     )
 
 
@@ -222,11 +216,7 @@ async def handle_advanced_callback(
     )
     await callback.answer("Я приняла AI-задачу ✨")
     if isinstance(callback.message, Message):
-        status = "уже выполняется" if result.duplicate else "принята"
-        await callback.message.answer(
-            f"✨ AI-задача {status}. Я всё обработаю и отправлю результат сюда 💜\n"
-            f"ID: {result.operation_id}"
-        )
+        await callback.message.answer(accepted_message(duplicate=result.duplicate))
 
 
 def build_advanced_router(
@@ -290,12 +280,12 @@ def build_advanced_router(
 
 def _usage(command: str) -> str:
     return {
-        "ocr": "Используйте: /ocr <artifact_id>",
-        "docunderstand": "Используйте: /docunderstand <artifact_id>",
-        "doccompare": "Используйте: /doccompare <artifact_id_1> <artifact_id_2>",
-        "docextract": "Используйте: /docextract <artifact_id> поле1,поле2",
-        "aiupscale": "Используйте: /aiupscale <artifact_id>",
-        "aibackground": "Используйте: /aibackground <artifact_id>",
-        "aistyle": "Используйте: /aistyle <artifact_id> <описание стиля>",
-        "aigenerate": "Используйте: /aigenerate <описание изображения>",
+        "ocr": "📎 Сначала отправьте файл, затем нажмите «Распознать текст (OCR)».",
+        "docunderstand": "📎 Сначала отправьте документ, затем выберите «Понять документ».",
+        "doccompare": "📎 Отправьте документы, которые хотите сравнить, пожалуйста.",
+        "docextract": "📎 Сначала отправьте документ — я покажу доступные действия.",
+        "aiupscale": "🖼 Сначала отправьте изображение, затем нажмите «Улучшить качество AI».",
+        "aibackground": "🖼 Сначала отправьте изображение, затем нажмите «Удалить фон AI».",
+        "aistyle": "🖼 Сначала отправьте изображение, затем нажмите «Стилизовать AI».",
+        "aigenerate": "🎨 Отправьте /aigenerate, а затем опишите желаемое изображение.",
     }[command]

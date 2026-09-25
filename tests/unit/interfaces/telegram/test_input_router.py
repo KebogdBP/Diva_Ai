@@ -206,7 +206,9 @@ def test_link_text_actions_enqueue_source_workflow(
 
     assert source.calls[0][0:2] == (action, "https://example.com/video")
     assert source.calls[0][2]["idempotency_key"] == (f"telegram:100:10:source:{action.value}")
-    assert "ID операции" in edit_text.await_args.args[0]
+    rendered = edit_text.await_args.args[0]
+    assert "ID" not in rendered
+    assert "пришлю" in rendered.lower()
 
 
 def test_video_choice_opens_quality_menu_before_download(monkeypatch) -> None:

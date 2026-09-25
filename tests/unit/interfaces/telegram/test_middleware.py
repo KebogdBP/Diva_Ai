@@ -103,6 +103,7 @@ def test_error_boundary_maps_known_and_unknown_errors(monkeypatch: Any) -> None:
     unknown_text = answer.await_args.args[0]
 
     assert "private detail" not in known_text
-    assert str(CORRELATION_ID) in unknown_text
+    assert str(CORRELATION_ID) not in unknown_text
+    assert "диагностики" in unknown_text
     logger.error.assert_called_once()
     assert "private failure" not in str(logger.error.call_args)

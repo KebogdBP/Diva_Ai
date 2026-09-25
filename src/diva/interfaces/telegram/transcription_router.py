@@ -20,7 +20,7 @@ from diva.interfaces.telegram.middleware import (
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
-from diva.interfaces.telegram.presenters import RussianPresenter
+from diva.interfaces.telegram.presenters import RussianPresenter, accepted_message
 
 
 def knowledge_actions_keyboard(transcript_id: TranscriptId) -> InlineKeyboardMarkup:
@@ -74,10 +74,7 @@ async def handle_transcription_callback(
         idempotency_key=(f"telegram:{chat_id}:{callback.id}:transcript:{payload.output.value}"),
     )
     if isinstance(callback.message, Message):
-        status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-        await callback.message.answer(
-            f"🎙 Я приняла транскрибацию: {status}.\nID операции: {result.operation_id}"
-        )
+        await callback.message.answer(accepted_message(duplicate=result.duplicate))
 
 
 def build_transcription_router(

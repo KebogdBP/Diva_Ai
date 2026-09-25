@@ -11,15 +11,31 @@ from diva.application.session_service import CancelOutcome, OperationSummary
 from diva.core.errors import DivaError, ErrorCode
 from diva.core.operations import OperationStatus
 
-_STATUS_LABELS: Mapping[OperationStatus, str] = MappingProxyType(
+_STATUS_MESSAGES: Mapping[OperationStatus, str] = MappingProxyType(
     {
-        OperationStatus.PENDING: "ожидает запуска",
-        OperationStatus.QUEUED: "в очереди",
-        OperationStatus.RUNNING: "выполняется",
-        OperationStatus.DELIVERING: "отправляется",
-        OperationStatus.SUCCEEDED: "завершена",
-        OperationStatus.FAILED: "завершилась с ошибкой",
-        OperationStatus.CANCELLED: "отменена",
+        OperationStatus.PENDING: "🌷 Запрос принят и скоро начнёт выполняться.",
+        OperationStatus.QUEUED: "🌷 Запрос ждёт своей очереди. Я начну автоматически.",
+        OperationStatus.RUNNING: "⚙️ Я уже работаю над вашим запросом.",
+        OperationStatus.DELIVERING: "📨 Всё готово — отправляю результат.",
+        OperationStatus.SUCCEEDED: "✅ Готово! Я завершила работу.",
+        OperationStatus.FAILED: "😔 В этот раз завершить работу не получилось.",
+        OperationStatus.CANCELLED: "❌ Этот запрос был отменён.",
+    }
+)
+
+_TASK_LABELS: Mapping[str, str] = MappingProxyType(
+    {
+        "video.download": "скачать видео",
+        "video.convert": "подготовить видео",
+        "video.trim": "обрезать видео",
+        "video.gif": "создать GIF",
+        "audio.download": "подготовить аудио",
+        "audio.extract_from_video": "извлечь аудио из видео",
+        "audio.convert": "конвертировать аудио",
+        "audio.compress": "сжать аудио",
+        "audio.trim": "обрезать аудио",
+        "transcript.create": "подготовить транскрипт",
+        "advanced.generate": "создать изображение",
     }
 )
 
@@ -100,13 +116,13 @@ class RussianPresenter:
 
     def status(self, summary: OperationSummary | None) -> str:
         if summary is None:
-            return "🌸 У вас пока нет операций. Пришлите ссылку или файл — и я начну."
+            return "🌸 Сейчас у меня нет активных задач. Пришлите ссылку или файл — и начнём."
+        task = _TASK_LABELS.get(summary.capability_id, "обработать ваш материал")
         return (
-            f"📊 Я проверила последнюю операцию:\n"
-            f"• Задача: {summary.capability_id}\n"
-            f"• Статус: {_STATUS_LABELS[summary.status]}\n"
-            f"• Стоимость: {summary.cost_microunits} μ-credit\n"
-            f"• ID: {summary.operation_id}"
+            "📊 Вот что происходит с последним запросом:\n"
+            f"🎯 Задача: {task}.\n"
+            f"{_STATUS_MESSAGES[summary.status]}\n\n"
+            "Ничего дополнительно делать не нужно — результат появится прямо здесь 💜"
         )
 
     def cancel(self, outcome: CancelOutcome) -> str:
@@ -122,8 +138,19 @@ class RussianPresenter:
     def error(self, error: DivaError) -> str:
         return _ERROR_MESSAGES[error.code]
 
-    def unexpected_error(self, correlation_id: str) -> str:
+    def unexpected_error(self, _correlation_id: str) -> str:
         return (
-            "😔 У меня произошла внутренняя ошибка. Я сохранила код для диагностики: "
-            f"{correlation_id}"
+            "😔 Что-то пошло не так. Я уже сохранила детали ошибки для диагностики. "
+            "Попробуйте ещё раз чуть позже, пожалуйста 💜"
         )
+
+
+def accepted_message(*, duplicate: bool = False) -> str:
+    if duplicate:
+        return (
+            "🌷 Я уже занимаюсь этим запросом.\n"
+            "Повторно запускать ничего не нужно — результат появится здесь 💜"
+        )
+    return (
+        "✨ Всё принято! Я уже начала работу.\nКак только закончу, сразу пришлю результат сюда 💜"
+    )

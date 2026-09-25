@@ -6,6 +6,8 @@ All notable changes to Diva_Ai are documented here.
 
 ### Fixed
 
+- Telegram-ответы больше не показывают UUID операций, внутренние capability names,
+  diagnostic reference и `μ-credit`; статусы и подтверждения переписаны понятным языком Diva.
 - Audio download теперь поддерживает страницы с явным встроенным MP3/audio URL, даже если сама
   страница не имеет extractor в yt-dlp; YouTube фиксированно использует Deno + `yt-dlp-ejs`.
 - Cloudflare FLUX повторяет нестабильный moderation response вместо немедленного окончательного

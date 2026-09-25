@@ -76,11 +76,12 @@ def test_advanced_commands_map_to_gateway(command, text, task, ids, argument) ->
     asyncio.run(handle_advanced(item, gateway, UserId(42), ChatId(100), command))
 
     assert gateway.calls == [(task, ids, argument)]
-    assert "поставлена в очередь" in item.answer.await_args.args[0]
+    assert "начала работу" in item.answer.await_args.args[0]
+    assert "ID" not in item.answer.await_args.args[0]
 
 
 def test_advanced_command_rejects_missing_arguments() -> None:
-    with pytest.raises(ValidationError, match="Используйте"):
+    with pytest.raises(ValidationError, match="Сначала"):
         asyncio.run(
             handle_advanced(
                 message("/docextract"),
@@ -138,7 +139,8 @@ def test_pending_prompt_enqueues_generation_and_is_consumed() -> None:
 
     assert gateway.calls == [(AdvancedTask.GENERATE, (), "Уютный домик у озера")]
     assert not sessions.pending(UserId(42), ChatId(100))
-    assert "приняла ваше описание" in item.answer.await_args.args[0]
+    assert "описание получила" in item.answer.await_args.args[0]
+    assert "ID" not in item.answer.await_args.args[0]
 
 
 def test_pending_prompt_filter_awaits_session_and_ignores_commands() -> None:
