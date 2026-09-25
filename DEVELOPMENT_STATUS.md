@@ -426,4 +426,6 @@ backup timer active/enabled; немедленный restore drill заверши
   обработку через следующий настроенный маршрут.
 - Добавлен OpenRouter text route с `deepseek/deepseek-v4.1-flash` в качестве первого маршрута;
   Gemini, Groq, Cloudflare и OpenAI сохраняются как автоматические fallback. OpenRouter credentials
-  и selective proxy задаются только через внешнее окружение и не хранятся в Git.
+  и selective proxy задаются только через внешнее окружение и не хранятся в Git. Document AI
+  prompt v2 содержит явные инструкции для анализа, сравнения и извлечения, совместимые со strict
+  structured output DeepSeek.

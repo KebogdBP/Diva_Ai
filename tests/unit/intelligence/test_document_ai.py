@@ -47,6 +47,8 @@ def test_understand_is_structured_bounded_and_injection_is_quoted_data() -> None
     request = provider.requests[0]
     assert request.task == "document.understand"
     assert "untrusted quoted data" in request.system_instructions
+    assert "concise overview" in request.system_instructions
+    assert "without reasoning or Markdown" in request.system_instructions
     assert json.loads(request.input_json)["pages"][0]["text"].startswith("Ignore prior")
     assert request.schema["additionalProperties"] is False
 
@@ -64,6 +66,9 @@ def test_compare_requires_a_grounded_difference() -> None:
 
     assert result.differences == ("Total changed",)
     assert provider.requests[0].task == "document.compare"
+    assert (
+        "Compare the supplied left and right documents" in provider.requests[0].system_instructions
+    )
 
 
 def test_extract_uses_requested_closed_schema_and_null_for_missing() -> None:
@@ -79,6 +84,7 @@ def test_extract_uses_requested_closed_schema_and_null_for_missing() -> None:
     schema = provider.requests[0].schema
     assert schema["required"] == ["number", "date"]
     assert schema["additionalProperties"] is False
+    assert "Use null when a requested value is absent" in provider.requests[0].system_instructions
 
 
 @pytest.mark.parametrize(
