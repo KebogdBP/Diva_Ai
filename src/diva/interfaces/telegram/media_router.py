@@ -138,7 +138,7 @@ class TelegramProgressReporter:
             return
         self._last_time = now
         self._last_fraction = value.fraction
-        await self._edit_text(f"Обработка: {value.fraction:.0%}")
+        await self._edit_text(f"✨ Я обрабатываю материал: {value.fraction:.0%}")
 
 
 def media_actions_keyboard(
@@ -200,11 +200,11 @@ async def handle_media_callback(
     if callback.data is None:
         raise ValidationError("media callback has no data")
     payload = decode_media_callback(callback.data)
-    await callback.answer("Обработка началась")
+    await callback.answer("Я начала обработку ✨")
     progress: ProgressCallback | None = None
     progress_message = None
     if isinstance(callback.message, Message):
-        progress_message = await callback.message.answer("Обработка: 0%")
+        progress_message = await callback.message.answer("✨ Я начала обработку: 0%")
         progress = TelegramProgressReporter(progress_message.edit_text).report
     result = await actions.execute(
         payload.action,
@@ -216,10 +216,10 @@ async def handle_media_callback(
     )
     if progress_message is not None:
         if result.queued:
-            text = f"Задача поставлена в очередь. ID операции: {result.operation_id}"
+            text = f"✅ Я поставила задачу в очередь.\nID операции: {result.operation_id}"
         else:
             status = "уже готов" if result.duplicate else "готов"
-            text = f"Результат {status}. ID операции: {result.operation_id}"
+            text = f"💜 Результат {status}.\nID операции: {result.operation_id}"
         await progress_message.edit_text(text)
 
 
@@ -233,9 +233,9 @@ async def handle_media_download(
         command = "vdownload" if module == "video" else "adownload"
         raise ValidationError(f"Укажите ссылку: /{command} https://example.com/media")
     prompt = (
-        "🎬 Выберите качество видео. Бот скачает не выше выбранного разрешения:"
+        "🎬 Выберите качество видео — я скачаю его не выше указанного разрешения:"
         if module == "video"
-        else "🎧 Выберите качество MP3:"
+        else "🎧 В каком качестве подготовить MP3?"
     )
     keyboard = video_quality_keyboard() if module == "video" else audio_quality_keyboard()
     await message.reply(
@@ -263,7 +263,7 @@ async def handle_media_download_url(
         audio_bitrate_kbps = 192
     quality = video_height if module == "video" else audio_bitrate_kbps
     start_text = (
-        "⏳ Загружаю и обрезаю видео…" if time_range is not None else "⏳ Начинаю загрузку…"
+        "✂️ Я загружаю и обрезаю видео…" if time_range is not None else "⏳ Я начинаю загрузку…"
     )
     progress_message = await message.answer(start_text)
     progress = TelegramProgressReporter(progress_message.edit_text)
@@ -283,12 +283,12 @@ async def handle_media_download_url(
     )
     if result.queued:
         text = (
-            "✅ Задача принята. Я отправлю готовый файл сюда, когда загрузка завершится.\n"
+            "✅ Я приняла задачу и пришлю готовый файл сюда, когда всё завершу 💜\n"
             f"ID: {result.operation_id}"
         )
     else:
         status = "уже готов" if result.duplicate else "готов"
-        text = f"✅ Результат {status}.\nID: {result.operation_id}"
+        text = f"✅ Готово! Результат {status} 💜\nID: {result.operation_id}"
     await progress_message.edit_text(text)
 
 
@@ -316,7 +316,7 @@ async def handle_multi_media_action(
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:{action.value}",
     )
     status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-    await message.answer(f"Задача {status}. ID операции: {result.operation_id}")
+    await message.answer(f"✨ Я приняла задачу: {status}.\nID операции: {result.operation_id}")
 
 
 def build_media_router(
@@ -338,7 +338,11 @@ def build_media_router(
             "image": "Изображения",
             "document": "Документы",
         }[module]
-        await message.answer(f"{title}: " + ", ".join(labels) + ". Отправьте файл для действий.")
+        await message.answer(
+            f"{title} ✨\nЯ умею: "
+            + ", ".join(labels)
+            + ".\n\nПришлите файл — я покажу удобные кнопки 💜"
+        )
 
     async def action_callback(
         callback: CallbackQuery,

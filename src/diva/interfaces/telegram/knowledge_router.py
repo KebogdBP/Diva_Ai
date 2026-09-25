@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """Telegram commands for summaries, chapters and grounded transcript questions."""
 
 from __future__ import annotations
@@ -143,7 +144,10 @@ async def handle_answer(
 
 async def _answer_queued(message: Message, result: KnowledgeActionResult) -> None:
     status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-    await message.answer(f"AI-задача {status}. ID операции: {result.operation_id}")
+    await message.answer(
+        f"🧠 Я приняла AI-задачу: {status}. Скоро вернусь с результатом 💜\n"
+        f"ID операции: {result.operation_id}"
+    )
 
 
 async def handle_knowledge_callback(
@@ -161,7 +165,8 @@ async def handle_knowledge_callback(
         await callback.answer()
         if isinstance(callback.message, Message):
             await callback.message.answer(
-                "❓ Напишите вопрос по содержанию транскрипта одним сообщением."
+                "❓ Напишите вопрос по транскрипту одним сообщением. "
+                "Я внимательно изучу текст и постараюсь ответить точно 💜"
             )
         return
     if payload.action is KnowledgeCallbackAction.SUMMARY:
@@ -179,7 +184,7 @@ async def handle_knowledge_callback(
             chat_id=chat_id.value,
             idempotency_key=f"telegram:{chat_id}:{callback.id}:knowledge.chapters",
         )
-    await callback.answer("AI-задача поставлена в очередь")
+    await callback.answer("Я приняла AI-задачу ✨")
     if isinstance(callback.message, Message):
         await _answer_queued(callback.message, result)
 
@@ -193,7 +198,7 @@ async def handle_pending_question(
 ) -> None:
     transcript_id = sessions.pop(user_id, chat_id)
     if transcript_id is None:
-        raise ValidationError("Время ожидания вопроса истекло. Нажмите кнопку ещё раз.")
+        raise ValidationError("Я больше не жду вопрос. Нажмите кнопку ещё раз, пожалуйста.")
     question = (message.text or "").strip()
     if not question:
         raise ValidationError("Вопрос не может быть пустым")

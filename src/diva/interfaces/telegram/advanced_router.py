@@ -63,7 +63,10 @@ async def handle_advanced(
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:advanced.{task.value}",
     )
     status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-    await message.answer(f"Advanced AI задача {status}. ID операции: {result.operation_id}")
+    await message.answer(
+        f"✨ Я приняла AI-задачу: {status}.\n"
+        f"Когда закончу, сразу пришлю результат 💜\nID операции: {result.operation_id}"
+    )
 
 
 async def handle_advanced_callback(
@@ -96,11 +99,12 @@ async def handle_advanced_callback(
         chat_id=chat_id.value,
         idempotency_key=f"telegram:{chat_id}:{callback.id}:advanced.{payload.task.value}",
     )
-    await callback.answer("AI-задача поставлена в очередь")
+    await callback.answer("Я приняла AI-задачу ✨")
     if isinstance(callback.message, Message):
         status = "уже выполняется" if result.duplicate else "принята"
         await callback.message.answer(
-            f"✨ AI-задача {status}. Я отправлю результат сюда.\nID: {result.operation_id}"
+            f"✨ AI-задача {status}. Я всё обработаю и отправлю результат сюда 💜\n"
+            f"ID: {result.operation_id}"
         )
 
 

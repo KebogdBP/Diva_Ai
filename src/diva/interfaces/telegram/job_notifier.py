@@ -28,15 +28,16 @@ class TelegramJobFailureNotifier:
         if chat_id == 0:
             return
         if isinstance(error, LimitExceededError):
-            reason = "Файл оказался больше допустимого размера."
+            reason = "Файл оказался больше допустимого размера 📦"
         elif isinstance(error, (UnsupportedInputError, ValidationError)):
-            reason = "Эта ссылка или формат пока не поддерживается."
+            reason = "Эту ссылку или формат я пока не умею обрабатывать 🙈"
         else:
-            reason = "Не удалось обработать материал после нескольких попыток."
+            reason = "Мне не удалось обработать материал после нескольких попыток 😔"
         try:
             await self._bot.send_message(
                 chat_id,
-                f"⚠️ {reason}\nПопробуйте другую ссылку или файл. Проверить задачу: /status",
+                f"⚠️ {reason}\nПопробуйте другую ссылку или файл, пожалуйста. "
+                "Я буду готова попробовать снова 💜\nПроверить задачу: /status",
             )
         except TelegramAPIError:
             return

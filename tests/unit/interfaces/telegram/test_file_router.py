@@ -50,7 +50,7 @@ def message(uploaded=None):
 
 
 def test_upload_handler_maps_file_and_idempotency_to_workflow() -> None:
-    for duplicate, expected in ((False, "принят и проверен"), (True, "уже принят")):
+    for duplicate, expected in ((False, "получила и проверила"), (True, "уже получила")):
         uploaded = SimpleNamespace(file_id="id", file_name="input.txt", mime_type="text/plain")
         current_message = message(uploaded)
         workflow = Workflow(duplicate=duplicate)

@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """Telegram process lifecycle."""
 
 from __future__ import annotations
@@ -10,15 +11,15 @@ from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
 
 _BOT_COMMANDS = [
-    BotCommand(command="start", description="Открыть главное меню"),
-    BotCommand(command="help", description="Как пользоваться ботом"),
-    BotCommand(command="status", description="Проверить текущую задачу"),
-    BotCommand(command="cancel", description="Отменить текущую задачу"),
-    BotCommand(command="video", description="Возможности для видео"),
-    BotCommand(command="audio", description="Возможности для аудио"),
-    BotCommand(command="image", description="Возможности для изображений"),
-    BotCommand(command="document", description="Возможности для документов"),
-    BotCommand(command="aigenerate", description="Генерация AI-изображения"),
+    BotCommand(command="start", description="💜 Познакомиться с Diva"),
+    BotCommand(command="help", description="ℹ️ Узнать, что умеет Diva"),
+    BotCommand(command="status", description="📊 Проверить текущую задачу"),
+    BotCommand(command="cancel", description="❌ Отменить текущую задачу"),
+    BotCommand(command="video", description="🎬 Возможности для видео"),
+    BotCommand(command="audio", description="🎧 Возможности для аудио"),
+    BotCommand(command="image", description="🖼 Возможности для изображений"),
+    BotCommand(command="document", description="📄 Возможности для документов"),
+    BotCommand(command="aigenerate", description="✨ Создать AI-изображение"),
 ]
 
 

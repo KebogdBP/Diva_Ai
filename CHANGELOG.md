@@ -6,6 +6,8 @@ All notable changes to Diva_Ai are documented here.
 
 ### Added
 
+- Единый доброжелательный голос Diva во всех Telegram-сценариях: ответы от женского лица,
+  понятные подсказки и уместные emoji в меню, статусах, результатах и сообщениях об ошибках.
 - Кнопочный AI flow для OCR, анализа документов, обработки изображений и действий над готовым
   транскриптом без ручного ввода artifact/transcript ID.
 - Multi-provider routing: Gemini, Groq, Cloudflare Workers AI и OpenAI для structured language

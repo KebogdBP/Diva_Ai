@@ -31,10 +31,10 @@ async def handle_plans(message: Message, billing: BillingService, user_id: UserI
         for offer in billing.offers
     )
     await message.answer(
-        f"Ваш план: {account.plan_id}\n"
+        f"💎 Я проверила ваш план: {account.plan_id}\n"
         f"Кредиты: {account.credits_available} доступно, "
         f"{account.credits_reserved} зарезервировано\n\n"
-        f"Планы:\n{plans}\n\nПакеты кредитов:\n{offers}"
+        f"✨ Планы:\n{plans}\n\n⭐ Пакеты кредитов:\n{offers}"
     )
 
 
@@ -57,7 +57,9 @@ async def handle_buy(
             offer.stars,
         )
     )
-    await message.answer("Счёт создан. Telegram начислит кредиты только после успешной оплаты.")
+    await message.answer(
+        "⭐ Я подготовила счёт. Telegram начислит кредиты только после успешной оплаты."
+    )
 
 
 async def handle_pre_checkout(
@@ -73,7 +75,7 @@ async def handle_pre_checkout(
             query.total_amount,
         )
     except DivaError:
-        await query.answer(ok=False, error_message="Счёт устарел или изменён. Создайте новый.")
+        await query.answer(ok=False, error_message="Счёт устарел. Попросите меня создать новый 💜")
         return
     await query.answer(ok=True)
 
@@ -97,17 +99,17 @@ async def handle_successful_payment(
     )
     if receipt.credited:
         await message.answer(
-            f"Оплата подтверждена: начислено {receipt.event.credits_granted} кредитов."
+            f"🎉 Оплата подтверждена! Я начислила {receipt.event.credits_granted} кредитов."
         )
     else:
-        await message.answer("Эта оплата уже была учтена ранее.")
+        await message.answer("💜 Я уже учла эту оплату ранее.")
     return receipt
 
 
 async def handle_payment_support(message: Message) -> None:
     await message.answer(
-        "По вопросам оплаты отправьте ID платежа администратору бота. "
-        "Не отправляйте содержимое файлов или токены."
+        "🛟 Если нужна помощь с оплатой, отправьте ID платежа администратору бота. "
+        "Пожалуйста, не отправляйте содержимое файлов или токены 🔐"
     )
 
 
@@ -128,7 +130,7 @@ def build_billing_router(
     ) -> None:
         parts = (message.text or "").split(maxsplit=1)
         if len(parts) != 2:
-            await message.answer("Использование: /buy starter или /buy value")
+            await message.answer("💎 Выберите пакет: /buy starter или /buy value")
             return
         await handle_buy(message, billing, invoices, user_id, chat_id, parts[1])
 

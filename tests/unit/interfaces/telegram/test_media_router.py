@@ -166,7 +166,7 @@ def test_media_callback_starts_typed_action() -> None:
     asyncio.run(
         handle_media_callback(callback, actions, UserId(42), ChatId(100))  # type: ignore[arg-type]
     )
-    callback.answer.assert_awaited_once_with("Обработка началась")
+    callback.answer.assert_awaited_once_with("Я начала обработку ✨")
     assert actions.calls[0][0] is MediaAction.VIDEO_CONVERT
     assert actions.calls[0][2]["idempotency_key"] == "telegram:100:callback-1:vc"
 
@@ -275,7 +275,10 @@ def test_telegram_progress_reporter_throttles_and_always_finishes() -> None:
     asyncio.run(reporter.report(MediaProgress(20, 100)))
     asyncio.run(reporter.report(MediaProgress(100, 100)))
 
-    assert [call.args[0] for call in edits.await_args_list] == ["Обработка: 20%", "Обработка: 100%"]
+    assert [call.args[0] for call in edits.await_args_list] == [
+        "✨ Я обрабатываю материал: 20%",
+        "✨ Я обрабатываю материал: 100%",
+    ]
 
 
 @pytest.mark.parametrize(

@@ -43,12 +43,12 @@ def test_presenter_renders_shell_views() -> None:
     assert "временно недоступна" in presenter.help(()).lower()
     assert "Видео" in presenter.help(("video.trim",))
     assert "Ссылка получена" in presenter.link_prompt()
-    assert "не общаюсь как чат-бот" in presenter.unknown_input()
+    assert "не общаюсь как обычный чат-бот" in presenter.unknown_input()
     assert "нет операций" in presenter.status(None)
     assert "выполняется" in presenter.status(summary)
     assert "17 μ-credit" in presenter.status(summary)
-    assert "отменена" in presenter.cancel(CancelOutcome.CANCELLED)
-    assert "Нет активной" in presenter.cancel(CancelOutcome.NOTHING_TO_CANCEL)
+    assert "отменила" in presenter.cancel(CancelOutcome.CANCELLED)
+    assert "нет активной" in presenter.cancel(CancelOutcome.NOTHING_TO_CANCEL)
     assert "уже завершена" in presenter.cancel(CancelOutcome.ALREADY_FINISHED)
 
 

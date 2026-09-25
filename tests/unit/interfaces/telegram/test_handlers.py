@@ -93,7 +93,7 @@ def test_repeated_cancel_callback_does_not_request_a_second_transition() -> None
     asyncio.run(handle_operation_callback(repeated, shell, presenter, user_id))
 
     assert shell.cancellations == [(user_id, OPERATION_ID), (user_id, OPERATION_ID)]
-    assert "отменена" in first.answer.await_args.args[0]
+    assert "отменила" in first.answer.await_args.args[0]
     assert "уже завершена" in repeated.answer.await_args.args[0]
 
 

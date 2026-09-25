@@ -25,22 +25,24 @@ _STATUS_LABELS: Mapping[OperationStatus, str] = MappingProxyType(
 
 _ERROR_MESSAGES: Mapping[ErrorCode, str] = MappingProxyType(
     {
-        ErrorCode.INTERNAL: "Не удалось выполнить запрос.",
-        ErrorCode.VALIDATION: "Проверьте данные запроса и попробуйте снова.",
-        ErrorCode.NOT_FOUND: "Запрошенный объект не найден.",
-        ErrorCode.CONFLICT: "Запрос уже обработан или состояние успело измениться.",
-        ErrorCode.FORBIDDEN: "У вас нет доступа к этой операции.",
-        ErrorCode.INVALID_OPERATION_TRANSITION: "Операция уже находится в другом состоянии.",
-        ErrorCode.CAPABILITY_NOT_FOUND: "Эта возможность пока недоступна.",
-        ErrorCode.DUPLICATE_CAPABILITY: "Возможность уже зарегистрирована.",
-        ErrorCode.TEMPORARY_UNAVAILABLE: "Сервис временно недоступен. Попробуйте позже.",
-        ErrorCode.UNSUPPORTED_INPUT: "Этот формат или тип файла пока не поддерживается.",
-        ErrorCode.LIMIT_EXCEEDED: "Запрос превышает допустимый лимит.",
-        ErrorCode.CAPABILITY_DISABLED: "Эта возможность временно отключена.",
-        ErrorCode.OPERATION_CANCELLED: "Операция отменена.",
-        ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE: "Внешний сервис временно недоступен.",
-        ErrorCode.OPERATION_TIMEOUT: "Операция заняла слишком много времени и остановлена.",
-        ErrorCode.DELIVERY: "Не удалось отправить результат. Попробуйте позже.",
+        ErrorCode.INTERNAL: "😔 Ой, у меня не получилось выполнить запрос.",
+        ErrorCode.VALIDATION: "🌷 Проверьте данные, пожалуйста, и попробуйте ещё раз.",
+        ErrorCode.NOT_FOUND: "🔎 Я не смогла найти запрошенный материал.",
+        ErrorCode.CONFLICT: "🔄 Похоже, этот запрос уже обработан или успел измениться.",
+        ErrorCode.FORBIDDEN: "🔐 У меня нет разрешения открыть для вас эту операцию.",
+        ErrorCode.INVALID_OPERATION_TRANSITION: "🔄 Эта операция уже перешла на другой этап.",
+        ErrorCode.CAPABILITY_NOT_FOUND: "🧩 Эта возможность у меня пока недоступна.",
+        ErrorCode.DUPLICATE_CAPABILITY: "✨ Эта возможность у меня уже подключена.",
+        ErrorCode.TEMPORARY_UNAVAILABLE: (
+            "⏳ Сервис сейчас занят. Попробуйте чуть позже, пожалуйста."
+        ),
+        ErrorCode.UNSUPPORTED_INPUT: "🙈 Такой формат или ссылку я пока не умею обрабатывать.",
+        ErrorCode.LIMIT_EXCEEDED: "📦 Материал превышает допустимый лимит.",
+        ErrorCode.CAPABILITY_DISABLED: "🛠 Эта возможность у меня временно отключена.",
+        ErrorCode.OPERATION_CANCELLED: "✅ Я отменила операцию.",
+        ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE: "☁️ Внешний сервис пока не отвечает.",
+        ErrorCode.OPERATION_TIMEOUT: "⏱ Я остановила операцию: она выполнялась слишком долго.",
+        ErrorCode.DELIVERY: "📨 Я не смогла отправить результат. Попробуйте чуть позже.",
     }
 )
 
@@ -48,12 +50,12 @@ _ERROR_MESSAGES: Mapping[ErrorCode, str] = MappingProxyType(
 class RussianPresenter:
     def start(self) -> str:
         return (
-            "👋 Здравствуйте! Я Diva_Ai.\n\n"
-            "Здесь всё просто:\n"
-            "1. Отправьте мне ссылку или файл.\n"
-            "2. Выберите нужное действие кнопкой.\n"
-            "3. Дождитесь готового результата.\n\n"
-            "Можно начать прямо сейчас — просто пришлите ссылку на видео."
+            "👋 Привет! Меня зовут Diva — я ваша умная помощница в Diva_Ai 💜\n\n"
+            "Я готова помочь с видео, аудио, изображениями, документами и AI. Всё просто:\n"
+            "1️⃣ Пришлите мне ссылку или файл.\n"
+            "2️⃣ Выберите нужное действие кнопкой.\n"
+            "3️⃣ Я всё обработаю и пришлю результат сюда.\n\n"
+            "✨ Давайте начнём — отправьте ссылку или файл."
         )
 
     def help(self, capabilities: Sequence[str]) -> str:
@@ -70,39 +72,40 @@ class RussianPresenter:
             groups.append("📝 Расшифровка видео и аудио")
         available = "\n".join(groups) or "Обработка медиа временно недоступна."
         return (
-            "ℹ️ Как пользоваться Diva_Ai\n\n"
-            "• Пришлите ссылку — я предложу скачать видео или аудио.\n"
-            "• Пришлите файл — я покажу подходящие действия.\n"
-            "• Нажмите кнопку и дождитесь результата.\n\n"
-            f"Сейчас доступно:\n{available}\n\n"
-            "Если задача выполняется долго, нажмите «📊 Статус»."
+            "💜 Я Diva. Вот как со мной работать:\n\n"
+            "🔗 Пришлите ссылку — я предложу скачать видео или аудио.\n"
+            "📎 Пришлите файл — я покажу подходящие действия.\n"
+            "👆 Нажмите кнопку, а обо всём остальном позабочусь я.\n\n"
+            f"✨ Сейчас я умею:\n{available}\n\n"
+            "Если задача выполняется долго, нажмите «📊 Статус» — я всё проверю."
         )
 
     def link_prompt(self) -> str:
-        return "🔗 Ссылка получена. Что вы хотите получить?"
+        return "🔗 Ссылка получена — я готова помочь. Что вы хотите получить?"
 
     def unknown_input(self) -> str:
         return (
-            "Я пока не общаюсь как чат-бот. Пришлите ссылку на медиа или загрузите файл, "
-            "а затем выберите действие кнопкой."
+            "💜 Я пока не общаюсь как обычный чат-бот, но с радостью обработаю ваш материал. "
+            "Пришлите ссылку или файл — я сразу предложу понятные кнопки."
         )
 
     def status(self, summary: OperationSummary | None) -> str:
         if summary is None:
-            return "У вас пока нет операций."
+            return "🌸 У вас пока нет операций. Пришлите ссылку или файл — и я начну."
         return (
-            f"Последняя операция: {summary.capability_id}\n"
-            f"Статус: {_STATUS_LABELS[summary.status]}\n"
-            f"Фактическая стоимость: {summary.cost_microunits} μ-credit\n"
-            f"ID: {summary.operation_id}"
+            f"📊 Я проверила последнюю операцию:\n"
+            f"• Задача: {summary.capability_id}\n"
+            f"• Статус: {_STATUS_LABELS[summary.status]}\n"
+            f"• Стоимость: {summary.cost_microunits} μ-credit\n"
+            f"• ID: {summary.operation_id}"
         )
 
     def cancel(self, outcome: CancelOutcome) -> str:
         messages = {
-            CancelOutcome.CANCELLED: "Операция отменена.",
-            CancelOutcome.NOTHING_TO_CANCEL: "Нет активной операции для отмены.",
+            CancelOutcome.CANCELLED: "✅ Я отменила операцию.",
+            CancelOutcome.NOTHING_TO_CANCEL: "🌿 Сейчас нет активной операции для отмены.",
             CancelOutcome.ALREADY_FINISHED: (
-                "Операция уже завершена; повторная отмена не требуется."
+                "✨ Эта операция уже завершена — отменять её больше не нужно."
             ),
         }
         return messages[outcome]
@@ -111,4 +114,7 @@ class RussianPresenter:
         return _ERROR_MESSAGES[error.code]
 
     def unexpected_error(self, correlation_id: str) -> str:
-        return f"Произошла внутренняя ошибка. Код обращения: {correlation_id}"
+        return (
+            "😔 У меня произошла внутренняя ошибка. Я сохранила код для диагностики: "
+            f"{correlation_id}"
+        )

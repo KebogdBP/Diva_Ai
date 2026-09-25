@@ -34,7 +34,7 @@ def test_notifier_sends_safe_actionable_failure_messages() -> None:
 
     messages = [call.args[1] for call in bot.send_message.await_args_list]
     assert "больше допустимого" in messages[0]
-    assert "не поддерживается" in messages[1]
+    assert "не умею обрабатывать" in messages[1]
     assert "нескольких попыток" in messages[2]
     assert all("private" not in message for message in messages)
 

@@ -38,7 +38,7 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
         ],
         resize_keyboard=True,
         is_persistent=True,
-        input_field_placeholder="Пришлите ссылку или файл",
+        input_field_placeholder="Напишите Diva или пришлите файл 💜",
     )
 
 
@@ -113,11 +113,14 @@ def build_common_router(shell: TelegramShell, presenter: RussianPresenter) -> Ro
         await handle_cancel(message, shell, presenter, user_id)
 
     async def link_hint(message: Message) -> None:
-        await message.answer("Пришлите ссылку одним сообщением — я покажу варианты кнопками.")
+        await message.answer(
+            "🔗 Пришлите ссылку одним сообщением — я сразу покажу варианты кнопками 💜"
+        )
 
     async def file_hint(message: Message) -> None:
         await message.answer(
-            "Нажмите 📎 рядом с полем ввода и отправьте видео, аудио, изображение или документ."
+            "📎 Нажмите скрепку рядом с полем ввода и отправьте видео, аудио, изображение "
+            "или документ. Я приму файл и подскажу, что можно сделать ✨"
         )
 
     async def operation_callback(callback: CallbackQuery, user_id: UserId) -> None:

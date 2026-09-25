@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """Thin Telegram upload adapter for persisted file intake."""
 
 from __future__ import annotations
@@ -54,10 +55,14 @@ async def handle_file_upload(
         idempotency_key=f"telegram:{chat_id}:{message.message_id}:file",
         policy=policy,
     )
-    prefix = "Этот файл уже принят." if result.duplicate else "✅ Файл принят и проверен."
+    prefix = (
+        "💜 Я уже получила этот файл." if result.duplicate else "✅ Я получила и проверила файл."
+    )
     keyboard = media_actions_keyboard(result.artifact, actions, transcriptions, advanced)
     text = f"{prefix}\n📎 {result.artifact.filename}\n\n" + (
-        "Что вы хотите сделать?" if keyboard is not None else "Для этого формата пока нет действий."
+        "Что мне сделать с ним? Выберите кнопку 👇"
+        if keyboard is not None
+        else "Пока я не умею работать с этим форматом 🙈"
     )
     await message.answer(
         text,

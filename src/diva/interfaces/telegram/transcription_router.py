@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 """Telegram callback adapter for durable transcript exports."""
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ class TelegramTranscriptReadyNotifier:
     async def notify(self, chat_id: int, transcript_id: TranscriptId) -> None:
         await self._bot.send_message(
             chat_id,
-            "✅ Транскрипт готов. Что дальше?",
+            "✅ Я подготовила транскрипт! Что сделать с текстом дальше? 💜",
             reply_markup=knowledge_actions_keyboard(transcript_id),
         )
 
@@ -64,7 +65,7 @@ async def handle_transcription_callback(
     if callback.data is None:
         raise ValidationError("transcription callback has no data")
     payload = decode_transcription_callback(callback.data)
-    await callback.answer("Транскрибация поставлена в очередь")
+    await callback.answer("Я приняла транскрибацию ✨")
     result = await transcriptions.execute(
         payload.artifact_id,
         payload.output,
@@ -74,7 +75,9 @@ async def handle_transcription_callback(
     )
     if isinstance(callback.message, Message):
         status = "уже в очереди" if result.duplicate else "поставлена в очередь"
-        await callback.message.answer(f"Транскрибация {status}. ID операции: {result.operation_id}")
+        await callback.message.answer(
+            f"🎙 Я приняла транскрибацию: {status}.\nID операции: {result.operation_id}"
+        )
 
 
 def build_transcription_router(

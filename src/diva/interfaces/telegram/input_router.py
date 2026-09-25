@@ -156,20 +156,22 @@ async def handle_link_callback(
         raise ValidationError("link action message is unavailable")
     if callback.data == "l:c":
         trim_sessions.clear(user_id, chat_id)
-        await callback.answer("Отменено")
-        await callback.message.edit_text("❌ Действие отменено.")
+        await callback.answer("Я всё отменила")
+        await callback.message.edit_text(
+            "❌ Я отменила действие. Можно выбрать что-нибудь другое 💜"
+        )
         return
     if callback.data == "l:v":
         await callback.answer()
         await callback.message.edit_text(
-            "🎬 Выберите качество видео. Бот скачает не выше выбранного разрешения:",
+            "🎬 Выберите качество видео — я скачаю его не выше указанного разрешения:",
             reply_markup=video_quality_keyboard(),
         )
         return
     if callback.data == "l:a":
         await callback.answer()
         await callback.message.edit_text(
-            "🎧 Выберите качество MP3:",
+            "🎧 В каком качестве подготовить MP3?",
             reply_markup=audio_quality_keyboard(),
         )
         return
@@ -177,7 +179,7 @@ async def handle_link_callback(
         trim_sessions.clear(user_id, chat_id)
         await callback.answer()
         await callback.message.edit_text(
-            "🔗 Ссылка получена. Что вы хотите получить?",
+            "🔗 Я вернулась к выбору. Что подготовить для вас?",
             reply_markup=link_actions_keyboard(),
         )
         return
@@ -194,7 +196,7 @@ async def handle_link_callback(
             raise ValidationError("unknown video quality")
         await callback.answer()
         await callback.message.edit_text(
-            f"🎬 Качество {quality}p выбрано. Как скачать видео?",
+            f"🎬 Отлично, {quality}p! Скачать видео целиком или вырезать фрагмент?",
             reply_markup=video_delivery_keyboard(quality),
         )
         return
@@ -208,11 +210,11 @@ async def handle_link_callback(
         )
         await callback.answer()
         await callback.message.edit_text(
-            "✂️ Введите начальное время фрагмента.\nНапример: 75, 1:15 или 01:02:03.",
+            "✂️ Напишите, с какого момента начать фрагмент.\nНапример: 75, 1:15 или 01:02:03 💜",
             reply_markup=trim_cancel_keyboard(),
         )
         return
-    await callback.answer("Начинаю загрузку")
+    await callback.answer("Я начинаю загрузку ✨")
     await callback.message.edit_reply_markup(reply_markup=None)
     await handle_media_download_url(
         callback.message,
@@ -268,20 +270,20 @@ async def handle_trim_time(
     if state.start_ms is None:
         state.start_ms = value_ms
         await message.answer(
-            "Теперь введите конечное время. Например: 1:25.",
+            "✨ Начало запомнила. Теперь напишите конечное время, например 1:25.",
             reply_markup=trim_cancel_keyboard(),
         )
         return True
     if value_ms <= state.start_ms:
         await message.answer(
-            "Конечное время должно быть больше начального.",
+            "🌷 Конечное время должно быть позже начального. Попробуйте ещё раз.",
             reply_markup=trim_cancel_keyboard(),
         )
         return True
     time_range = TimeRange(state.start_ms, value_ms)
     if time_range.duration_ms > _MAX_TRIM_DURATION_MS:
         await message.answer(
-            "Один фрагмент не может быть длиннее 2 часов. Введите другое конечное время.",
+            "⏱ Я могу подготовить фрагмент длиной до 2 часов. Укажите другое конечное время.",
             reply_markup=trim_cancel_keyboard(),
         )
         return True

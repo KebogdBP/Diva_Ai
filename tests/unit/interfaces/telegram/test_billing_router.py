@@ -111,7 +111,7 @@ def test_plans_buy_and_support_handlers() -> None:
     )
     asyncio.run(handle_payment_support(support_message))
 
-    assert "Ваш план: free" in plans_message.answer.await_args.args[0]
+    assert "Я проверила ваш план: free" in plans_message.answer.await_args.args[0]
     assert invoices.sent[0].amount_stars == 50
     assert invoices.sent[0].payload == "diva:v1:42:starter"
     assert "ID платежа" in support_message.answer.await_args.args[0]
@@ -171,8 +171,8 @@ def test_successful_payment_maps_charge_and_replay_result() -> None:
     )
 
     assert first_billing.recorded[0]["provider_event_id"] == "telegram:charge-1"
-    assert "начислено 100" in first_message.answer.await_args.args[0]
-    assert "уже была учтена" in replay_message.answer.await_args.args[0]
+    assert "Я начислила 100" in first_message.answer.await_args.args[0]
+    assert "уже учла" in replay_message.answer.await_args.args[0]
 
 
 def test_telegram_invoice_adapter_uses_stars_contract() -> None:
