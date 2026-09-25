@@ -7,12 +7,15 @@ from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ChatId, TranscriptId, UserId
+from diva.core.identifiers import ArtifactId, ChatId, TranscriptId, UserId
 from diva.intelligence.durable import TranscriptionGateway
+from diva.intelligence.durable_advanced import AdvancedTask
 from diva.interfaces.telegram.callback_codec import (
+    AdvancedCallback,
     KnowledgeCallback,
     KnowledgeCallbackAction,
     decode_transcription_callback,
+    encode_advanced_callback,
     encode_knowledge_callback,
 )
 from diva.interfaces.telegram.middleware import (
@@ -53,6 +56,49 @@ class TelegramTranscriptReadyNotifier:
             chat_id,
             "✅ Я подготовила транскрипт! Что сделать с текстом дальше? 💜",
             reply_markup=knowledge_actions_keyboard(transcript_id),
+        )
+
+
+class TelegramUrlContentReadyNotifier:
+    def __init__(
+        self,
+        bot: Bot,
+        *,
+        knowledge_enabled: bool,
+        comments_analysis_enabled: bool,
+    ) -> None:
+        self._bot = bot
+        self._knowledge_enabled = knowledge_enabled
+        self._comments_analysis_enabled = comments_analysis_enabled
+
+    async def transcript_ready(self, chat_id: int, transcript_id: TranscriptId) -> None:
+        if not self._knowledge_enabled:
+            return
+        await self._bot.send_message(
+            chat_id,
+            "✅ Субтитры и транскрипт готовы! Теперь я могу проанализировать материал 💜",
+            reply_markup=knowledge_actions_keyboard(transcript_id),
+        )
+
+    async def comments_ready(self, chat_id: int, artifact_id: ArtifactId) -> None:
+        if not self._comments_analysis_enabled:
+            return
+        keyboard = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="🧠 Проанализировать комментарии",
+                        callback_data=encode_advanced_callback(
+                            AdvancedCallback(AdvancedTask.UNDERSTAND, artifact_id)
+                        ),
+                    )
+                ]
+            ]
+        )
+        await self._bot.send_message(
+            chat_id,
+            "✅ Комментарии собраны! Хотите, я выделю основные мнения, темы и замечания? 💬",
+            reply_markup=keyboard,
         )
 
 

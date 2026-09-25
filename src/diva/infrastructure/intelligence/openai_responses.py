@@ -10,7 +10,6 @@ import aiohttp
 from diva.core.errors import (
     ExternalServiceUnavailableError,
     LimitExceededError,
-    ValidationError,
 )
 from diva.intelligence.language import StructuredModelRequest, StructuredModelResponse
 
@@ -80,7 +79,9 @@ class OpenAIStructuredLanguageModel:
                         "OpenAI language model is temporarily unavailable"
                     )
                 if response.status >= 400:
-                    raise ValidationError("OpenAI rejected the language model request")
+                    raise ExternalServiceUnavailableError(
+                        "OpenAI rejected the language model request"
+                    )
         except (TimeoutError, aiohttp.ClientError) as error:
             raise ExternalServiceUnavailableError("OpenAI language model request failed") from error
         return self._parse(payload)

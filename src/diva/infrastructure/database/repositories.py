@@ -712,6 +712,15 @@ class SQLiteTranscriptRepository(TranscriptRepository):
         ).fetchone()
         return None if row is None else self._from_row(row)
 
+    def get_for_operation(self, operation_id: OperationId) -> Transcript | None:
+        rows = self._connection.execute(
+            "SELECT * FROM transcripts WHERE operation_id = ? ORDER BY created_at, id LIMIT 2",
+            (str(operation_id),),
+        ).fetchall()
+        if len(rows) > 1:
+            raise ConflictError("operation has more than one transcript")
+        return None if not rows else self._from_row(rows[0])
+
     def add(self, transcript: Transcript) -> None:
         try:
             self._connection.execute(

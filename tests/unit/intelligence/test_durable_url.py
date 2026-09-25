@@ -89,9 +89,16 @@ class Workflow:
 
 
 class Transcription:
-    def __init__(self) -> None:
+    def __init__(self, factory) -> None:
+        self.factory = factory
         self.subtitle_calls = []
         self.provider_calls = []
+
+    def _result(self, transcript: Transcript) -> TranscriptionResult:
+        with SQLiteUnitOfWork(self.factory) as unit_of_work:
+            unit_of_work.transcripts.add(transcript)
+            unit_of_work.commit()
+        return TranscriptionResult(transcript, False)
 
     async def create_from_subtitles(
         self,
@@ -104,9 +111,8 @@ class Transcription:
         preferred_languages=(),
     ):
         self.subtitle_calls.append((artifact_id, subtitle, source_id, preferred_languages))
-        return TranscriptionResult(
-            _transcript(operation_id, artifact_id, owner_user_id, TranscriptSource.SUBTITLES),
-            False,
+        return self._result(
+            _transcript(operation_id, artifact_id, owner_user_id, TranscriptSource.SUBTITLES)
         )
 
     async def create(
@@ -119,9 +125,8 @@ class Transcription:
         preferred_languages=(),
     ):
         self.provider_calls.append((artifact_id, request, preferred_languages))
-        return TranscriptionResult(
-            _transcript(operation_id, artifact_id, owner_user_id, TranscriptSource.PROVIDER),
-            False,
+        return self._result(
+            _transcript(operation_id, artifact_id, owner_user_id, TranscriptSource.PROVIDER)
         )
 
 
@@ -156,6 +161,18 @@ class Delivery:
     async def deliver(self, artifact, target):
         self.items.append((artifact, target))
         return SimpleNamespace(external_id="sent", used_temporary_link=False)
+
+
+class ReadyNotifier:
+    def __init__(self) -> None:
+        self.transcripts = []
+        self.comments = []
+
+    async def transcript_ready(self, chat_id, transcript_id):
+        self.transcripts.append((chat_id, transcript_id))
+
+    async def comments_ready(self, chat_id, artifact_id):
+        self.comments.append((chat_id, artifact_id))
 
 
 class AudioSource:
@@ -245,9 +262,10 @@ def _setup(tmp_path: Path, subtitle: PlatformSubtitle | None):
     jobs = DurableJobService(lambda: SQLiteUnitOfWork(factory), Clock(), ids)
     platform = Platform(subtitle)
     workflow = Workflow()
-    transcription = Transcription()
+    transcription = Transcription(factory)
     intake = Intake(factory)
     delivery = Delivery()
+    notifier = ReadyNotifier()
     audio_calls = []
 
     def audio_source(url: str):
@@ -271,6 +289,7 @@ def _setup(tmp_path: Path, subtitle: PlatformSubtitle | None):
         Clock(),
         ids,
         model="whisper-large-v3",
+        ready_notifier=notifier,
     )
     return (
         factory,
@@ -283,6 +302,7 @@ def _setup(tmp_path: Path, subtitle: PlatformSubtitle | None):
         intake,
         delivery,
         audio_calls,
+        notifier,
     )
 
 
@@ -321,7 +341,7 @@ def _run_action(tmp_path: Path, action: UrlContentAction, subtitle: PlatformSubt
 
 def test_url_transcript_uses_platform_subtitles_before_stt(tmp_path: Path) -> None:
     setup = _run_action(tmp_path, UrlContentAction.TRANSCRIPT, _subtitle())
-    _, _, _, _, platform, workflow, transcription, intake, delivery, audio_calls = setup
+    _, _, _, _, platform, workflow, transcription, intake, delivery, audio_calls, notifier = setup
 
     assert platform.subtitle_calls == 1
     assert len(transcription.subtitle_calls) == 1
@@ -330,26 +350,33 @@ def test_url_transcript_uses_platform_subtitles_before_stt(tmp_path: Path) -> No
     assert intake.contents[0][0].startswith("transcript-")
     assert "Привет" in intake.contents[0][1].decode()
     assert len(delivery.items) == 1
+    assert notifier.transcripts == [
+        (100, TranscriptId(UUID("40000000-0000-4000-8000-000000000001")))
+    ]
+    assert not notifier.comments
 
 
 def test_url_transcript_downloads_audio_only_when_subtitles_are_absent(tmp_path: Path) -> None:
     setup = _run_action(tmp_path, UrlContentAction.TRANSCRIPT, None)
-    _, _, _, _, platform, workflow, transcription, _, _, audio_calls = setup
+    _, _, _, _, platform, workflow, transcription, _, _, audio_calls, notifier = setup
 
     assert platform.subtitle_calls == 1
     assert not transcription.subtitle_calls and len(transcription.provider_calls) == 1
     assert audio_calls == ["https://example.com/video"]
     assert workflow.calls[0][2].endswith(":audio")
+    assert len(notifier.transcripts) == 1
 
 
 def test_url_comments_are_a_separate_bounded_result(tmp_path: Path) -> None:
     setup = _run_action(tmp_path, UrlContentAction.COMMENTS, None)
-    _, _, _, _, platform, workflow, transcription, intake, delivery, audio_calls = setup
+    _, _, _, _, platform, workflow, transcription, intake, delivery, audio_calls, notifier = setup
 
     assert platform.comment_calls == 1
     assert not workflow.calls and not transcription.provider_calls and not audio_calls
     assert intake.contents == [("comments.txt", b"Alice\nGreat video\n")]
     assert len(delivery.items) == 1
+    assert notifier.comments == [(100, delivery.items[0][0].id)]
+    assert not notifier.transcripts
 
 
 def test_url_content_rejects_disabled_action_and_zero_chat(tmp_path: Path) -> None:

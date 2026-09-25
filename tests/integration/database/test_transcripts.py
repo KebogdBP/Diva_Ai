@@ -113,6 +113,18 @@ def test_transcript_survives_restart_and_is_found_by_cache_and_input(tmp_path: P
     assert listed == [first, second]
 
 
+def test_transcript_is_found_by_source_operation(tmp_path: Path) -> None:
+    factory, operation, artifact = setup(tmp_path)
+    transcript = make_transcript(operation, artifact)
+    with SQLiteUnitOfWork(factory) as unit_of_work:
+        assert unit_of_work.transcripts.get_for_operation(operation.id) is None
+        unit_of_work.transcripts.add(transcript)
+        unit_of_work.commit()
+
+    with SQLiteUnitOfWork(factory) as restarted:
+        assert restarted.transcripts.get_for_operation(operation.id) == transcript
+
+
 def test_transcript_survives_source_artifact_cleanup(tmp_path: Path) -> None:
     factory, operation, artifact = setup(tmp_path)
     transcript = make_transcript(operation, artifact)

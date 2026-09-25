@@ -104,6 +104,7 @@ from diva.interfaces.telegram.progress_notifier import TelegramMediaProgressNoti
 from diva.interfaces.telegram.router_registry import RouterRegistry
 from diva.interfaces.telegram.transcription_router import (
     TelegramTranscriptReadyNotifier,
+    TelegramUrlContentReadyNotifier,
     build_transcription_router,
 )
 from diva.modules.advanced.manifest import advanced_capabilities
@@ -730,6 +731,11 @@ def build_telegram_application(
         clock,
         uuid4,
         model=transcription_model,
+        ready_notifier=TelegramUrlContentReadyNotifier(
+            bot,
+            knowledge_enabled=settings.knowledge_enabled,
+            comments_analysis_enabled=settings.advanced_document_ai_enabled,
+        ),
     )
     url_content_gateway = QueuedUrlContent(url_content_service)
     if settings.transcription_enabled:

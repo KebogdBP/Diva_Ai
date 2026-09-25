@@ -27,10 +27,11 @@ from diva.core.errors import (
     NotFoundError,
     ValidationError,
 )
-from diva.core.identifiers import JobId, OperationId, UserId, UuidFactory
+from diva.core.identifiers import ArtifactId, JobId, OperationId, TranscriptId, UserId, UuidFactory
 from diva.core.jobs import Job
 from diva.core.operations import Operation, OperationStatus
 from diva.core.time import Clock
+from diva.core.transcripts import Transcript
 from diva.intelligence.contracts import TranscriptionRequest
 from diva.intelligence.exports import TranscriptExport, TranscriptExporter, TranscriptExportFormat
 from diva.intelligence.transcription import TranscriptionService
@@ -64,6 +65,12 @@ class UrlContentGateway(Protocol):
     ) -> UrlContentActionResult: ...
 
 
+class UrlContentReadyNotifier(Protocol):
+    async def transcript_ready(self, chat_id: int, transcript_id: TranscriptId) -> None: ...
+
+    async def comments_ready(self, chat_id: int, artifact_id: ArtifactId) -> None: ...
+
+
 class DurableUrlContentService:
     def __init__(
         self,
@@ -84,6 +91,7 @@ class DurableUrlContentService:
         *,
         model: str,
         preferred_languages: tuple[str, ...] = ("ru", "en"),
+        ready_notifier: UrlContentReadyNotifier | None = None,
     ) -> None:
         if transcription is not None and not model.strip():
             raise ValidationError("URL transcription model must not be empty")
@@ -103,6 +111,7 @@ class DurableUrlContentService:
         self._uuid_factory = uuid_factory
         self._model = model.strip()
         self._preferred_languages = preferred_languages
+        self._ready_notifier = ready_notifier
 
     async def enqueue(
         self,
@@ -174,6 +183,12 @@ class DurableUrlContentService:
         if operation.status is not OperationStatus.DELIVERING or result_artifact is None:
             raise ConflictError("URL content operation cannot be delivered")
         await self._delivery.deliver(result_artifact, DeliveryTarget(chat_id))
+        if self._ready_notifier is not None:
+            if action is UrlContentAction.TRANSCRIPT:
+                transcript = self._transcript_for_operation(operation.id, owner_user_id)
+                await self._ready_notifier.transcript_ready(chat_id, transcript.id)
+            else:
+                await self._ready_notifier.comments_ready(chat_id, result_artifact.id)
         self._transition(operation, OperationStatus.SUCCEEDED)
 
     async def _transcript(
@@ -226,6 +241,17 @@ class DurableUrlContentService:
         if operation is None:
             raise NotFoundError("URL content operation does not exist")
         return operation
+
+    def _transcript_for_operation(
+        self,
+        operation_id: OperationId,
+        owner_user_id: UserId,
+    ) -> Transcript:
+        with self._unit_of_work_factory() as unit_of_work:
+            transcript = unit_of_work.transcripts.get_for_operation(operation_id)
+        if transcript is None or transcript.owner_user_id != owner_user_id:
+            raise ConflictError("URL content operation has no owned transcript")
+        return transcript
 
     def _result_artifact(
         self,

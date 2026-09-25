@@ -10,7 +10,6 @@ from aiohttp import web
 from diva.core.errors import (
     ExternalServiceUnavailableError,
     LimitExceededError,
-    ValidationError,
 )
 from diva.infrastructure.intelligence.openai_chat import (
     OpenAICompatibleStructuredLanguageModel,
@@ -82,21 +81,14 @@ def test_compatible_chat_maps_structured_response_and_usage() -> None:
     assert (response.input_tokens, response.output_tokens, response.cost_microunits) == (10, 4, 2)
 
 
-@pytest.mark.parametrize(
-    ("status", "error"),
-    [
-        (400, ValidationError),
-        (429, ExternalServiceUnavailableError),
-        (500, ExternalServiceUnavailableError),
-    ],
-)
-def test_compatible_chat_classifies_http_errors(status: int, error: type[Exception]) -> None:
+@pytest.mark.parametrize("status", [400, 401, 429, 500])
+def test_compatible_chat_treats_http_errors_as_route_failures(status: int) -> None:
     async def scenario() -> None:
         async with _server(status=status, payload={"error": "failure"}) as endpoint:
             provider = OpenAICompatibleStructuredLanguageModel(
                 "secret", provider_id="gemini", endpoint=endpoint, model="provider-model"
             )
-            with pytest.raises(error):
+            with pytest.raises(ExternalServiceUnavailableError):
                 await provider.complete(_request())
 
     asyncio.run(scenario())

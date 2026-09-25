@@ -10,7 +10,6 @@ from aiohttp import web
 from diva.core.errors import (
     ExternalServiceUnavailableError,
     LimitExceededError,
-    ValidationError,
 )
 from diva.infrastructure.intelligence.openai_responses import OpenAIStructuredLanguageModel
 from diva.intelligence.language import StructuredModelRequest
@@ -78,22 +77,12 @@ def test_openai_responses_adapter_maps_structured_output_usage_and_cost() -> Non
     assert (response.input_tokens, response.output_tokens, response.cost_microunits) == (10, 4, 3)
 
 
-@pytest.mark.parametrize(
-    ("status", "error"),
-    [
-        (400, ValidationError),
-        (429, ExternalServiceUnavailableError),
-        (500, ExternalServiceUnavailableError),
-    ],
-)
-def test_openai_responses_adapter_classifies_http_errors(
-    status: int,
-    error: type[Exception],
-) -> None:
+@pytest.mark.parametrize("status", [400, 401, 429, 500])
+def test_openai_responses_adapter_treats_http_errors_as_route_failures(status: int) -> None:
     async def scenario() -> None:
         async with server(status=status, payload={"error": "failure"}) as endpoint:
             provider = OpenAIStructuredLanguageModel("secret", endpoint=endpoint)
-            with pytest.raises(error):
+            with pytest.raises(ExternalServiceUnavailableError):
                 await provider.complete(request())
 
     asyncio.run(scenario())

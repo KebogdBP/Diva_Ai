@@ -19,6 +19,7 @@ from diva.interfaces.telegram.callback_codec import (
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.transcription_router import (
     TelegramTranscriptReadyNotifier,
+    TelegramUrlContentReadyNotifier,
     build_transcription_router,
     handle_transcription_callback,
     knowledge_actions_keyboard,
@@ -92,3 +93,48 @@ def test_transcript_ready_notifier_sends_knowledge_buttons() -> None:
         bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard
         == keyboard.inline_keyboard
     )
+
+
+def test_url_content_notifier_offers_transcript_and_comment_ai_actions() -> None:
+    transcript_id = TranscriptId(UUID("50000000-0000-4000-8000-000000000001"))
+    artifact_id = ArtifactId(UUID("20000000-0000-4000-8000-000000000001"))
+    bot = SimpleNamespace(send_message=AsyncMock())
+    notifier = TelegramUrlContentReadyNotifier(
+        bot,
+        knowledge_enabled=True,
+        comments_analysis_enabled=True,
+    )
+
+    asyncio.run(notifier.transcript_ready(100, transcript_id))
+    asyncio.run(notifier.comments_ready(100, artifact_id))
+
+    assert bot.send_message.await_count == 2
+    transcript_keyboard = bot.send_message.await_args_list[0].kwargs["reply_markup"]
+    comments_keyboard = bot.send_message.await_args_list[1].kwargs["reply_markup"]
+    assert len(transcript_keyboard.inline_keyboard) == 3
+    assert comments_keyboard.inline_keyboard[0][0].text == "🧠 Проанализировать комментарии"
+    assert comments_keyboard.inline_keyboard[0][0].callback_data.startswith("a:1:understand:")
+
+
+def test_url_content_notifier_hides_disabled_ai_actions() -> None:
+    bot = SimpleNamespace(send_message=AsyncMock())
+    notifier = TelegramUrlContentReadyNotifier(
+        bot,
+        knowledge_enabled=False,
+        comments_analysis_enabled=False,
+    )
+
+    asyncio.run(
+        notifier.transcript_ready(
+            100,
+            TranscriptId(UUID("50000000-0000-4000-8000-000000000001")),
+        )
+    )
+    asyncio.run(
+        notifier.comments_ready(
+            100,
+            ArtifactId(UUID("20000000-0000-4000-8000-000000000001")),
+        )
+    )
+
+    bot.send_message.assert_not_awaited()
