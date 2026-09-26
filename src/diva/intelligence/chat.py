@@ -86,7 +86,7 @@ class DirectChatService:
         *,
         max_context_characters: int = 16_000,
         max_input_characters: int = 4_000,
-        max_output_tokens: int = 900,
+        max_output_tokens: int = 1_024,
     ) -> None:
         if min(max_context_characters, max_input_characters, max_output_tokens) <= 0:
             raise ValueError("direct chat limits must be positive")

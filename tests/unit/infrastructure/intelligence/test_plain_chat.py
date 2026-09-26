@@ -25,7 +25,12 @@ def _request() -> ChatModelRequest:
 
 
 @asynccontextmanager
-async def _server(*, status: int = 200, payload: object = None) -> AsyncIterator[str]:
+async def _server(
+    *,
+    status: int = 200,
+    payload: object = None,
+    expected_reasoning_effort: str | None = None,
+) -> AsyncIterator[str]:
     app = web.Application()
 
     async def completions(request: web.Request) -> web.Response:
@@ -35,6 +40,7 @@ async def _server(*, status: int = 200, payload: object = None) -> AsyncIterator
         assert body["messages"][0] == {"role": "system", "content": "You are Diva."}
         assert body["messages"][-1] == {"role": "user", "content": "Как дела?"}
         assert "response_format" not in body
+        assert body.get("reasoning_effort") == expected_reasoning_effort
         return web.json_response(payload, status=status)
 
     app.router.add_post("/chat", completions)
@@ -70,12 +76,31 @@ def test_plain_chat_maps_text_and_usage() -> None:
     assert (response.input_tokens, response.output_tokens) == (20, 5)
 
 
+def test_plain_chat_can_request_low_reasoning_effort() -> None:
+    async def scenario() -> None:
+        async with _server(
+            payload={"choices": [{"message": {"content": "ok"}}]},
+            expected_reasoning_effort="low",
+        ) as endpoint:
+            provider = OpenAICompatibleChatModel(
+                "secret",
+                provider_id="groq",
+                endpoint=endpoint,
+                model="provider-model",
+                reasoning_effort="low",
+            )
+            await provider.complete_chat(_request())
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize(
     "payload",
     [
         {},
         {"choices": []},
         {"choices": [{"message": {"content": None}}]},
+        {"choices": [{"message": {"content": "  "}}]},
         {"choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": True}},
     ],
 )
@@ -110,6 +135,7 @@ def test_plain_chat_treats_rejection_as_route_failure() -> None:
         {"api_key": "x", "provider_id": ""},
         {"api_key": "x", "timeout_seconds": 0},
         {"api_key": "x", "max_response_bytes": 0},
+        {"api_key": "x", "reasoning_effort": " "},
     ],
 )
 def test_plain_chat_rejects_invalid_configuration(kwargs: dict[str, object]) -> None:

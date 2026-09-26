@@ -28,6 +28,7 @@ class OpenAICompatibleChatModel:
         timeout_seconds: int = 60,
         max_response_bytes: int = 2 * 1024 * 1024,
         proxy_url: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         values = (api_key.strip(), provider_id.strip(), endpoint.strip(), model.strip())
         if any(not value for value in values):
@@ -38,6 +39,9 @@ class OpenAICompatibleChatModel:
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._max_response_bytes = max_response_bytes
         self._proxy_url = proxy_url
+        self._reasoning_effort = reasoning_effort.strip() if reasoning_effort is not None else None
+        if reasoning_effort is not None and not self._reasoning_effort:
+            raise ValueError("chat reasoning effort must not be empty")
 
     @property
     def provider_id(self) -> str:
@@ -54,6 +58,8 @@ class OpenAICompatibleChatModel:
             "temperature": 0.6,
             "max_tokens": request.max_output_tokens,
         }
+        if self._reasoning_effort is not None:
+            body["reasoning_effort"] = self._reasoning_effort
         try:
             async with (
                 aiohttp.ClientSession(timeout=self._timeout) as session,
@@ -86,7 +92,7 @@ class OpenAICompatibleChatModel:
         try:
             root = json.loads(payload)
             content = root["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
+            if not isinstance(content, str) or not content.strip():
                 raise TypeError
             usage = root.get("usage") or {}
             if not isinstance(usage, dict):

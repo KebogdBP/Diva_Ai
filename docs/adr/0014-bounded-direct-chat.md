@@ -29,8 +29,9 @@ to improve Google products. Sources:
 1. Add a provider-neutral `ChatModelProvider` contract and a plain OpenAI-compatible Chat
    Completions adapter. Structured analysis keeps its existing `LanguageModelProvider` contract.
 2. Route direct conversation through Groq first, then Cloudflare Workers AI, Gemini and OpenRouter
-   DeepSeek. Fallback happens only after an external provider failure. DeepSeek remains first for
-   transcript, comment and document analysis.
+   DeepSeek. Groq GPT-OSS uses `reasoning_effort=low` so a casual answer does not waste its bounded
+   completion on hidden reasoning. Empty content is a provider failure and activates fallback.
+   DeepSeek remains first for transcript, comment and document analysis.
 3. In private chats, non-command text without a URL starts or continues direct chat. In groups,
    `/diva` starts the mode with selective `ForceReply`; `/diva <question>` answers immediately.
    Mentions are also accepted when Telegram delivers them. `/newchat` clears history and `/endchat`

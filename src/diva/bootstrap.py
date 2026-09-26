@@ -1155,6 +1155,7 @@ def _direct_chat_routes(settings: Settings) -> tuple[ChatModelRoute, ...]:
                     endpoint=settings.groq_chat_endpoint,
                     model=settings.groq_language_model,
                     proxy_url=settings.groq_proxy_url,
+                    reasoning_effort="low",
                 ),
             )
         )

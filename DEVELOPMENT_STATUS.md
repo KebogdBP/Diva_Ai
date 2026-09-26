@@ -470,4 +470,5 @@ backup timer active/enabled; немедленный restore drill заверши
   сообщениями и 16 000 символов, живёт 30 минут и не смешивается с режимами комментариев или
   транскрипта. Разговорный provider router использует Groq первым, затем Cloudflare, Gemini и
   OpenRouter DeepSeek; анализ материалов сохраняет DeepSeek первым. Решение: ADR-0014. Полный
-  quality gate: 1 278 тестов, 90.18% coverage, Ruff, strict mypy и package build.
+  quality gate: 1 281 тест, 90.18% coverage, Ruff, strict mypy и package build. Для Groq GPT-OSS
+  включён low reasoning effort; пустой ответ считается provider failure и запускает fallback.
