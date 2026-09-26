@@ -60,6 +60,35 @@ def test_hierarchical_summary_preserves_source_citations(transcript_factory) -> 
     assert result.usage.calls > 1
     assert result.prompt_version == PROMPT_VERSION
     assert {request.task for request in provider.requests} == {"summary", "summary_merge"}
+    first_schema = provider.requests[0].schema
+    citation_items = first_schema["properties"]["citations"]["items"]
+    assert set(citation_items["enum"]) == {
+        item["id"] for item in json.loads(provider.requests[0].input_json)["fragments"]
+    }
+
+
+class PartlyUngroundedSummaryProvider(Provider):
+    async def complete(self, request):
+        response = await super().complete(request)
+        return StructuredModelResponse(
+            {
+                "text": response.data["text"],
+                "citations": [*response.data["citations"], "invented-segment"],
+            },
+            response.input_tokens,
+            response.output_tokens,
+            response.cost_microunits,
+        )
+
+
+def test_summary_discards_citations_outside_supplied_context(transcript_factory) -> None:
+    transcript = transcript_factory(texts=("one", "two"))
+    result = asyncio.run(
+        KnowledgeService(PartlyUngroundedSummaryProvider(), model="model").summarize(
+            transcript, SummaryStyle.SHORT
+        )
+    )
+    assert result.citations == tuple(segment.id for segment in transcript.segments)
 
 
 def test_chapters_derive_time_ranges_only_from_citations(transcript_factory) -> None:

@@ -443,10 +443,11 @@ backup timer active/enabled; немедленный restore drill заверши
 - Исправлена устойчивость SQLite durable workers: временный `SQLITE_BUSY`/`SQLITE_LOCKED` теперь
   классифицируется как retryable contention, не завершает весь Telegram-процесс, а recovery
   просроченных lease выполняется периодически без рестарта сервиса.
-- Structured prompts передают DeepSeek точную JSON Schema также в system instructions; summary
+- Structured prompts передают DeepSeek точную JSON Schema также в system instructions; допустимые
+  citation ID ограничены enum схемы, а посторонние значения безопасно отбрасываются. Summary
   отделяет читаемый текст от внутренних citations. Для OpenRouter DeepSeek установлен low reasoning
-  effort без возврата reasoning trace, чтобы сократить задержку и риск timeout.
+  effort без возврата reasoning trace и timeout 90 секунд с последующим provider fallback.
 - Загрузка комментариев получила пять попыток с exponential backoff вместо трёх; точный production
   YouTube URL повторно проверен через selective media proxy и успешно возвращает комментарии.
-- Полный quality gate после исправлений: 1 238 тестов, 90.12% coverage, Ruff, strict mypy и
+- Полный quality gate после исправлений: 1 239 тестов, 90.13% coverage, Ruff, strict mypy и
   package build прошли.

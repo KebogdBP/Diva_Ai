@@ -1046,6 +1046,7 @@ def _language_model_routes(
                     provider_id="openrouter-deepseek",
                     endpoint=settings.openrouter_chat_endpoint,
                     model=settings.openrouter_language_model,
+                    timeout_seconds=90,
                     proxy_url=settings.openrouter_proxy_url,
                     input_microunits_per_million_tokens=75_000,
                     output_microunits_per_million_tokens=300_000,
