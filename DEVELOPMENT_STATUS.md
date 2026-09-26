@@ -454,3 +454,7 @@ backup timer active/enabled; немедленный restore drill заверши
 - Telegram video delivery теперь перед отправкой читает FFprobe metadata и явно передаёт
   `width`, `height` и `duration` в `sendVideo`; это сохраняет исходное соотношение сторон во
   встроенном плеере Telegram. При недоступном probe остаётся безопасный прежний fallback.
+- MIME-детектор текстовых результатов допускает Unicode format characters (включая emoji
+  `ZERO WIDTH JOINER`), поэтому корректные UTF-8 комментарии YouTube больше не отклоняются как
+  бинарные; нулевые байты и управляющие символы по-прежнему не считаются текстом. Регрессия
+  закрыта тестами; полный quality gate: 1 242 теста, 90.12% coverage, Ruff, strict mypy и build.

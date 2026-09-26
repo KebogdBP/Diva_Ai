@@ -45,3 +45,15 @@ def test_detects_utf8_subtitle_text_with_non_breaking_spaces() -> None:
     ).encode()
 
     assert MagicMimeDetector().detect(subtitle) == "text/plain"
+
+
+def test_detects_utf8_comment_text_with_emoji_joiner() -> None:
+    comments = "Viewer\nThank you for the video 👨\u200d👩\u200d👧\u200d👦\n".encode()
+
+    assert MagicMimeDetector().detect(comments) == "text/plain"
+
+
+def test_rejects_text_with_binary_control_character() -> None:
+    content = "visible\u0001hidden".encode()
+
+    assert MagicMimeDetector().detect(content) == "application/octet-stream"
