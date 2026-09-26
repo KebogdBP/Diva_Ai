@@ -33,9 +33,10 @@ to improve Google products. Sources:
    completion on hidden reasoning. Empty content is a provider failure and activates fallback.
    DeepSeek remains first for transcript, comment and document analysis.
 3. In private chats, non-command text without a URL starts or continues direct chat. In groups,
-   `/diva` starts the mode with selective `ForceReply`; `/diva <question>` answers immediately.
-   Mentions are also accepted when Telegram delivers them. `/newchat` clears history and `/endchat`
-   exits the mode.
+   replying to any Diva message starts the mode without a command or username. `/diva` remains a
+   menu-based alternative and starts selective `ForceReply`; `/diva <question>` answers immediately.
+   Mentions are also accepted when Telegram delivers them. `/newchat` clears history and
+   `/endchat` exits the mode.
 4. The shared conversation mode is one of general chat, comments or transcript. Starting one mode
    replaces the previous mode, so a plain message cannot be consumed by two AI contexts.
 5. History is isolated by `(user_id, chat_id)`, expires after 30 minutes, retains at most 20 recent

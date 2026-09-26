@@ -174,6 +174,34 @@ class BotMentionFilter(BaseFilter):
         return self._username
 
 
+class GroupReplyToDivaFilter(BaseFilter):
+    """Accept a reply to Diva without requiring a command or username."""
+
+    def __init__(self, sessions: DirectChatSessions) -> None:
+        self._sessions = sessions
+
+    async def __call__(
+        self,
+        message: Message,
+        bot: Bot,
+        user_id: UserId,
+        chat_id: ChatId,
+    ) -> bool:
+        text = (message.text or "").strip()
+        if not text or text.startswith("/") or _URL.search(text) or message.chat.type == "private":
+            return False
+        current = self._sessions.mode(user_id, chat_id)
+        if current is not None and current is not ConversationKind.GENERAL:
+            return False
+        replied = message.reply_to_message
+        return (
+            replied is not None
+            and replied.from_user is not None
+            and replied.from_user.is_bot
+            and replied.from_user.id == bot.id
+        )
+
+
 def _force_reply() -> ForceReply:
     return ForceReply(
         selective=True,
@@ -306,6 +334,7 @@ def build_direct_chat_router(
     router.message.register(end_chat, Command("endchat"))
     router.message.register(command, F.text == MENU_CHAT)
     router.message.register(mention, F.text, mention_filter)
+    router.message.register(text, F.text, GroupReplyToDivaFilter(sessions))
     router.message.register(text, F.text, DirectChatTextFilter(sessions))
     router.message.outer_middleware(ErrorBoundaryMiddleware(presenter))
     router.message.outer_middleware(CorrelationMiddleware())

@@ -464,11 +464,12 @@ backup timer active/enabled; немедленный restore drill заверши
   `/link@idivaibot <URL>` по-прежнему сразу открывает меню действий. Полный quality gate:
   1 244 теста, 90.12% coverage, Ruff, strict mypy и build.
 - Добавлен прямой разговор с Diva. В личном чате обычный текст сразу направляется в AI; в группе
-  `/diva` из меню включает selective `ForceReply`, после чего достаточно отвечать Diva. Также
+  reply на любое сообщение именно `@idivaibot` начинает разговор без команды и username. `/diva`
+  из меню остаётся альтернативой и включает selective `ForceReply`, после чего достаточно отвечать Diva. Также
   поддерживаются `/diva вопрос`, `/newchat`, `/endchat` и адресация `@username`, если Telegram
   доставил mention update. Контекст раздельный для каждого пользователя/чата, ограничен 20
   сообщениями и 16 000 символов, живёт 30 минут и не смешивается с режимами комментариев или
   транскрипта. Разговорный provider router использует Groq первым, затем Cloudflare, Gemini и
   OpenRouter DeepSeek; анализ материалов сохраняет DeepSeek первым. Решение: ADR-0014. Полный
-  quality gate: 1 281 тест, 90.18% coverage, Ruff, strict mypy и package build. Для Groq GPT-OSS
+  quality gate: 1 283 теста, 90.20% coverage, Ruff, strict mypy и package build. Для Groq GPT-OSS
   включён low reasoning effort; пустой ответ считается provider failure и запускает fallback.

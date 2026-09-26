@@ -18,6 +18,7 @@ from diva.interfaces.telegram.direct_chat_router import (
     BotMentionFilter,
     DirectChatSessions,
     DirectChatTextFilter,
+    GroupReplyToDivaFilter,
     _split_message,
     build_direct_chat_router,
     handle_chat_command,
@@ -38,11 +39,12 @@ class Chat:
         return ChatModelResponse(f"Ответ на: {prompt} 💜", 10, 4)
 
 
-def _message(text: str, *, chat_type: str = "private"):
+def _message(text: str, *, chat_type: str = "private", reply_to_message=None):
     return SimpleNamespace(
         text=text,
         chat=SimpleNamespace(id=100, type=chat_type),
         bot=SimpleNamespace(send_chat_action=AsyncMock()),
+        reply_to_message=reply_to_message,
         answer=AsyncMock(),
     )
 
@@ -139,7 +141,7 @@ def test_router_registers_commands_mention_and_guarded_text() -> None:
     router = build_direct_chat_router(Chat(), RussianPresenter(), AIConversationSessions())
 
     assert router.name == "direct_chat"
-    assert len(router.message.handlers) == 6
+    assert len(router.message.handlers) == 7
 
 
 def test_long_answers_are_split_below_telegram_limit() -> None:
@@ -221,3 +223,73 @@ def test_unbroken_long_answer_uses_hard_telegram_chunks() -> None:
     chunks = _split_message("x" * 8_000)
 
     assert [len(chunk) for chunk in chunks] == [3_900, 3_900, 200]
+
+
+def test_group_reply_to_diva_starts_chat_without_command() -> None:
+    modes = AIConversationSessions()
+    sessions = DirectChatSessions(modes)
+    filter_ = GroupReplyToDivaFilter(sessions)
+    bot = SimpleNamespace(id=777)
+    diva_message = SimpleNamespace(from_user=SimpleNamespace(id=777, is_bot=True))
+    user_id, chat_id = UserId(42), ChatId(-100)
+    reply = _message(
+        "Объясни это проще",
+        chat_type="group",
+        reply_to_message=diva_message,
+    )
+
+    assert asyncio.run(filter_(reply, bot, user_id, chat_id)) is True
+
+
+def test_group_reply_filter_ignores_other_bot_urls_and_material_mode() -> None:
+    modes = AIConversationSessions()
+    sessions = DirectChatSessions(modes)
+    filter_ = GroupReplyToDivaFilter(sessions)
+    bot = SimpleNamespace(id=777)
+    other_bot_message = SimpleNamespace(from_user=SimpleNamespace(id=888, is_bot=True))
+    user_id, chat_id = UserId(42), ChatId(-100)
+
+    assert (
+        asyncio.run(
+            filter_(
+                _message("Привет", chat_type="group", reply_to_message=other_bot_message),
+                bot,
+                user_id,
+                chat_id,
+            )
+        )
+        is False
+    )
+    diva_message = SimpleNamespace(from_user=SimpleNamespace(id=777, is_bot=True))
+    assert (
+        asyncio.run(
+            filter_(
+                _message(
+                    "https://example.com",
+                    chat_type="group",
+                    reply_to_message=diva_message,
+                ),
+                bot,
+                user_id,
+                chat_id,
+            )
+        )
+        is False
+    )
+    modes.begin(
+        user_id,
+        chat_id,
+        ConversationKind.COMMENTS,
+        UUID("00000000-0000-4000-8000-000000000001"),
+    )
+    assert (
+        asyncio.run(
+            filter_(
+                _message("Что думают люди?", chat_type="group", reply_to_message=diva_message),
+                bot,
+                user_id,
+                chat_id,
+            )
+        )
+        is False
+    )
