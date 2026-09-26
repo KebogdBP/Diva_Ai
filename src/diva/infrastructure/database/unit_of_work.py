@@ -7,6 +7,7 @@ from types import TracebackType
 from typing import Self
 
 from diva.application.ports.transactions import UnitOfWork
+from diva.core.errors import TemporaryUnavailableError
 from diva.infrastructure.database.connection import ConnectionFactory
 from diva.infrastructure.database.repositories import (
     SQLiteArtifactRepository,
@@ -98,6 +99,11 @@ class SQLiteUnitOfWork(UnitOfWork):
         connection = self._connection_factory()
         try:
             connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            connection.close()
+            if error.sqlite_errorcode in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                raise TemporaryUnavailableError("database is temporarily busy") from error
+            raise
         except Exception:
             connection.close()
             raise

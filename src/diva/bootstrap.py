@@ -1049,6 +1049,7 @@ def _language_model_routes(
                     proxy_url=settings.openrouter_proxy_url,
                     input_microunits_per_million_tokens=75_000,
                     output_microunits_per_million_tokens=300_000,
+                    reasoning_effort="low",
                 ),
                 tasks,
             )

@@ -8,7 +8,7 @@ from contextlib import suppress
 
 from diva.application.durable_jobs import ClaimPolicy, DurableJobService, FailureDisposition
 from diva.application.ports.telemetry import JobTelemetry, NoOpJobTelemetry
-from diva.core.errors import ValidationError
+from diva.core.errors import TemporaryUnavailableError, ValidationError
 from diva.core.identifiers import JobId
 from diva.core.jobs import Job, JobLease
 
@@ -52,6 +52,7 @@ class DurableJobWorker:
         poll_interval_seconds: float = 1.0,
         heartbeat_interval_seconds: float = 10.0,
         recovery_batch_size: int = 100,
+        recovery_interval_seconds: float = 30.0,
         controller: DurableJobController | None = None,
         telemetry: JobTelemetry | None = None,
         failure_observer: FailureObserver | None = None,
@@ -64,6 +65,8 @@ class DurableJobWorker:
             raise ValidationError("worker heartbeat interval must be below its lease duration")
         if isinstance(recovery_batch_size, bool) or recovery_batch_size <= 0:
             raise ValidationError("worker recovery batch size must be a positive integer")
+        if recovery_interval_seconds <= 0:
+            raise ValidationError("worker recovery interval must be positive")
         self._service = service
         self._handlers = dict(handlers)
         self._queue = queue.strip()
@@ -72,6 +75,7 @@ class DurableJobWorker:
         self._poll_interval_seconds = poll_interval_seconds
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
         self._recovery_batch_size = recovery_batch_size
+        self._recovery_interval_seconds = recovery_interval_seconds
         self._tasks: dict[JobId, asyncio.Task[None]] = {}
         self._controller = controller
         self._telemetry = telemetry or NoOpJobTelemetry()
@@ -82,12 +86,21 @@ class DurableJobWorker:
         return len(self._tasks)
 
     async def run(self) -> None:
-        await asyncio.to_thread(
-            self._service.recover_expired,
-            limit=self._recovery_batch_size,
-        )
+        loop = asyncio.get_running_loop()
+        next_recovery_at = 0.0
         while True:
-            if not await self.run_once():
+            try:
+                now = loop.time()
+                if now >= next_recovery_at:
+                    await asyncio.to_thread(
+                        self._service.recover_expired,
+                        limit=self._recovery_batch_size,
+                    )
+                    next_recovery_at = now + self._recovery_interval_seconds
+                processed = await self.run_once()
+            except TemporaryUnavailableError:
+                processed = False
+            if not processed:
                 await asyncio.sleep(self._poll_interval_seconds)
 
     async def run_once(self) -> bool:

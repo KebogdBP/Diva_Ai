@@ -12,6 +12,7 @@ import pytest
 from diva.application.recovery import RecoveryDisposition, classify_for_recovery
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.capabilities import ResourceClass
+from diva.core.errors import TemporaryUnavailableError
 from diva.core.events import OperationEvent
 from diva.core.identifiers import ArtifactId, ChatId, EventId, JobId, OperationId, UserId
 from diva.core.jobs import Job
@@ -213,3 +214,18 @@ def test_failed_transaction_start_does_not_leave_unit_of_work_active() -> None:
         unit_of_work.__enter__()
     with pytest.raises(RuntimeError, match="not active"):
         _ = unit_of_work.operations
+
+
+def test_locked_transaction_start_is_reported_as_transient(database_path: Path) -> None:
+    blocker = sqlite3.connect(database_path, isolation_level=None)
+    blocker.execute("BEGIN EXCLUSIVE")
+    try:
+        locked_connection = sqlite3.connect(database_path, isolation_level=None, timeout=0)
+        unit_of_work = SQLiteUnitOfWork(lambda: locked_connection)
+        with pytest.raises(TemporaryUnavailableError, match="temporarily busy"):
+            unit_of_work.__enter__()
+        with pytest.raises(RuntimeError, match="not active"):
+            _ = unit_of_work.operations
+    finally:
+        blocker.rollback()
+        blocker.close()

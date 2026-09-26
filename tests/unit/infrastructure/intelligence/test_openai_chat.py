@@ -31,15 +31,23 @@ def _request() -> StructuredModelRequest:
 
 
 @asynccontextmanager
-async def _server(*, status: int = 200, payload: object = None) -> AsyncIterator[str]:
+async def _server(
+    *,
+    status: int = 200,
+    payload: object = None,
+    expected_reasoning: object = None,
+) -> AsyncIterator[str]:
     app = web.Application()
 
     async def completions(request: web.Request) -> web.Response:
         assert request.headers["Authorization"] == "Bearer secret"
         body = await request.json()
         assert body["model"] == "provider-model"
+        assert "exact JSON Schema" in body["messages"][0]["content"]
+        assert '"properties":{"text":{"type":"string"}}' in body["messages"][0]["content"]
         assert body["messages"][1]["content"] == '{"text":"input"}'
         assert body["response_format"]["json_schema"]["strict"] is True
+        assert body.get("reasoning") == expected_reasoning
         return web.json_response(payload, status=status)
 
     app.router.add_post("/chat", completions)
@@ -79,6 +87,24 @@ def test_compatible_chat_maps_structured_response_and_usage() -> None:
     assert "secret" not in repr(provider)
     assert response.data == {"text": "ok"}
     assert (response.input_tokens, response.output_tokens, response.cost_microunits) == (10, 4, 2)
+
+
+def test_compatible_chat_requests_bounded_hidden_reasoning() -> None:
+    async def scenario() -> None:
+        async with _server(
+            payload={"choices": [{"message": {"content": '{"text":"ok"}'}}]},
+            expected_reasoning={"effort": "low", "exclude": True},
+        ) as endpoint:
+            provider = OpenAICompatibleStructuredLanguageModel(
+                "secret",
+                provider_id="openrouter-deepseek",
+                endpoint=endpoint,
+                model="provider-model",
+                reasoning_effort="low",
+            )
+            await provider.complete(_request())
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("status", [400, 401, 429, 500])
@@ -143,6 +169,7 @@ def test_compatible_chat_bounds_response() -> None:
         {"api_key": "x", "timeout_seconds": 0},
         {"api_key": "x", "max_response_bytes": 0},
         {"api_key": "x", "input_microunits_per_million_tokens": -1},
+        {"api_key": "x", "reasoning_effort": " "},
     ],
 )
 def test_compatible_chat_rejects_invalid_configuration(kwargs: dict[str, object]) -> None:

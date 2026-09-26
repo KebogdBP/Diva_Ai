@@ -135,12 +135,15 @@ class DurableUrlContentService:
             idempotency_key=idempotency_key,
             now=now,
         )
+        max_attempts = 1
+        if capability.retry_policy is RetryPolicy.TRANSIENT:
+            max_attempts = 5 if action is UrlContentAction.COMMENTS else 3
         job = Job.create(
             job_id=JobId.new(self._uuid_factory),
             operation_id=operation.id,
             resource_class=capability.resource_class,
             queue=capability.queue,
-            max_attempts=3 if capability.retry_policy is RetryPolicy.TRANSIENT else 1,
+            max_attempts=max_attempts,
             payload={
                 "handler": "url_content",
                 "action": action.value,

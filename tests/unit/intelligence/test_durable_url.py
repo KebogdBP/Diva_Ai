@@ -331,6 +331,7 @@ def _run_action(tmp_path: Path, action: UrlContentAction, subtitle: PlatformSubt
         ),
     )
     assert lease is not None
+    assert lease.job.max_attempts == (5 if action is UrlContentAction.COMMENTS else 3)
     asyncio.run(service.handle(lease.job))
     jobs.succeed(lease)
     with SQLiteUnitOfWork(factory) as unit_of_work:

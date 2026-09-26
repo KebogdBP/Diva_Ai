@@ -11,7 +11,7 @@ import pytest
 from diva.application.durable_jobs import ClaimPolicy, FailureDisposition
 from diva.application.durable_worker import DurableJobController, DurableJobWorker
 from diva.core.capabilities import ResourceClass
-from diva.core.errors import ValidationError
+from diva.core.errors import TemporaryUnavailableError, ValidationError
 from diva.core.identifiers import JobId, OperationId
 from diva.core.jobs import Job, JobLease
 
@@ -45,15 +45,23 @@ class Service:
         self.failed = []
         self.cancelled = []
         self.recoveries = []
+        self.recovery_error: BaseException | None = None
+        self.claim_error: BaseException | None = None
         self.heartbeat_error: BaseException | None = None
         self.failure_disposition = FailureDisposition.FAILED
 
     def recover_expired(self, *, limit):
         self.recoveries.append(limit)
+        if self.recovery_error is not None:
+            error, self.recovery_error = self.recovery_error, None
+            raise error
         return ()
 
     def claim(self, queue, worker_id, policy):
         self.claims.append((queue, worker_id, policy))
+        if self.claim_error is not None:
+            error, self.claim_error = self.claim_error, None
+            raise error
         return self.leases.pop(0) if self.leases else None
 
     def heartbeat(self, current, *, lease_for):
@@ -273,6 +281,43 @@ def test_run_continues_polling_after_completed_job() -> None:
     assert asyncio.run(scenario()) == (1, 2)
 
 
+@pytest.mark.parametrize("failure_point", ["recovery", "claim"])
+def test_run_retries_after_transient_storage_contention(failure_point: str) -> None:
+    async def scenario() -> tuple[int, int]:
+        service = Service()
+        error = TemporaryUnavailableError("database is temporarily busy")
+        if failure_point == "recovery":
+            service.recovery_error = error
+        else:
+            service.claim_error = error
+        task = asyncio.create_task(worker(service).run())
+        while len(service.claims) < 2:
+            await asyncio.sleep(0.001)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return len(service.recoveries), len(service.claims)
+
+    recoveries, claims = asyncio.run(scenario())
+    assert recoveries >= 1
+    assert claims >= 2
+
+
+def test_run_recovers_expired_leases_periodically() -> None:
+    async def scenario() -> int:
+        service = Service()
+        selected = worker(service, recovery_interval_seconds=0.002)
+        task = asyncio.create_task(selected.run())
+        while len(service.recoveries) < 2:
+            await asyncio.sleep(0.001)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return len(service.recoveries)
+
+    assert asyncio.run(scenario()) >= 2
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -283,6 +328,7 @@ def test_run_continues_polling_after_completed_job() -> None:
         {"heartbeat_interval_seconds": 30},
         {"recovery_batch_size": 0},
         {"recovery_batch_size": True},
+        {"recovery_interval_seconds": 0},
     ],
 )
 def test_worker_validates_configuration(overrides: dict[str, object]) -> None:

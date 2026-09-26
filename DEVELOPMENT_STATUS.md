@@ -437,3 +437,16 @@ backup timer active/enabled; немедленный restore drill заверши
   Контекст комментариев равномерно ограничен 18 000 символами перед обращением к AI.
 - Исправлено определение SRT-субтитров с Unicode-пробелами (включая NBSP): такие дорожки больше не
   ошибочно классифицируются как бинарный `application/octet-stream` и проходят subtitles-first flow.
+
+### 2026-09-26
+
+- Исправлена устойчивость SQLite durable workers: временный `SQLITE_BUSY`/`SQLITE_LOCKED` теперь
+  классифицируется как retryable contention, не завершает весь Telegram-процесс, а recovery
+  просроченных lease выполняется периодически без рестарта сервиса.
+- Structured prompts передают DeepSeek точную JSON Schema также в system instructions; summary
+  отделяет читаемый текст от внутренних citations. Для OpenRouter DeepSeek установлен low reasoning
+  effort без возврата reasoning trace, чтобы сократить задержку и риск timeout.
+- Загрузка комментариев получила пять попыток с exponential backoff вместо трёх; точный production
+  YouTube URL повторно проверен через selective media proxy и успешно возвращает комментарии.
+- Полный quality gate после исправлений: 1 238 тестов, 90.12% coverage, Ruff, strict mypy и
+  package build прошли.

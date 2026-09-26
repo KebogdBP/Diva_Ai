@@ -30,6 +30,7 @@ class OpenAICompatibleStructuredLanguageModel:
         output_microunits_per_million_tokens: int = 0,
         proxy_url: str | None = None,
         strict_schema: bool = True,
+        reasoning_effort: str | None = None,
     ) -> None:
         values = (api_key.strip(), provider_id.strip(), endpoint.strip(), model.strip())
         if any(not value for value in values):
@@ -38,6 +39,8 @@ class OpenAICompatibleStructuredLanguageModel:
             raise ValueError("compatible language model limits must be positive")
         if input_microunits_per_million_tokens < 0 or output_microunits_per_million_tokens < 0:
             raise ValueError("compatible language model prices must not be negative")
+        if reasoning_effort is not None and not reasoning_effort.strip():
+            raise ValueError("reasoning effort must not be empty")
         self._api_key, self._provider_id, self._endpoint, self._model = values
         self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self._max_response_bytes = max_response_bytes
@@ -45,6 +48,7 @@ class OpenAICompatibleStructuredLanguageModel:
         self._output_price = output_microunits_per_million_tokens
         self._proxy_url = proxy_url
         self._strict_schema = strict_schema
+        self._reasoning_effort = reasoning_effort.strip() if reasoning_effort is not None else None
 
     @property
     def provider_id(self) -> str:
@@ -58,10 +62,18 @@ class OpenAICompatibleStructuredLanguageModel:
         )
 
     async def complete(self, request: StructuredModelRequest) -> StructuredModelResponse:
-        body = {
+        schema = dict(request.schema)
+        schema_json = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+        system_instructions = (
+            f"{request.system_instructions}\n"
+            "Return only one JSON object that matches this exact JSON Schema. "
+            "Do not add markdown, commentary, or reasoning outside the JSON object: "
+            f"{schema_json}"
+        )
+        body: dict[str, object] = {
             "model": self._model,
             "messages": [
-                {"role": "system", "content": request.system_instructions},
+                {"role": "system", "content": system_instructions},
                 {"role": "user", "content": request.input_json},
             ],
             "temperature": 0,
@@ -71,10 +83,12 @@ class OpenAICompatibleStructuredLanguageModel:
                 "json_schema": {
                     "name": request.schema_name,
                     "strict": self._strict_schema,
-                    "schema": dict(request.schema),
+                    "schema": schema,
                 },
             },
         }
+        if self._reasoning_effort is not None:
+            body["reasoning"] = {"effort": self._reasoning_effort, "exclude": True}
         try:
             async with (
                 aiohttp.ClientSession(timeout=self._timeout) as session,

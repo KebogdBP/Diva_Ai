@@ -105,7 +105,9 @@ class KnowledgeService:
                 task="summary",
                 instructions=(
                     f"Create a {style.value} summary in language {transcript.language}. "
-                    "Cite source segment IDs for every material claim."
+                    "Put the summary only in the text field. Put a small representative set "
+                    "of supporting source segment IDs only in the citations array; do not put "
+                    "IDs inside the summary text."
                 ),
                 payload={"style": style.value, "fragments": group},
                 schema_name="summary",
@@ -127,7 +129,9 @@ class KnowledgeService:
                     task="summary_merge",
                     instructions=(
                         f"Merge partial summaries into one {style.value} summary in "
-                        f"language {transcript.language}. Preserve only supplied citations."
+                        f"language {transcript.language}. Put the summary only in the text field. "
+                        "Preserve a small representative set of supplied IDs only in the "
+                        "citations array; do not put IDs inside the summary text."
                     ),
                     payload={"style": style.value, "partials": group},
                     schema_name="summary",
