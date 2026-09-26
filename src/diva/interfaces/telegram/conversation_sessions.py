@@ -16,6 +16,7 @@ class MonotonicClock(Protocol):
 
 
 class ConversationKind(StrEnum):
+    GENERAL = "general"
     COMMENTS = "comments"
     TRANSCRIPT = "transcript"
 
@@ -33,7 +34,7 @@ class AIConversationSessions:
     def __init__(
         self,
         *,
-        ttl_seconds: float = 15 * 60,
+        ttl_seconds: float = 30 * 60,
         max_sessions: int = 1_000,
         monotonic: MonotonicClock = time.monotonic,
     ) -> None:
@@ -72,6 +73,10 @@ class AIConversationSessions:
         if item is None or item.kind is not kind:
             return None
         return item
+
+    def current(self, user_id: UserId, chat_id: ChatId) -> ConversationContext | None:
+        self._purge_expired()
+        return self._items.get((user_id.value, chat_id.value))
 
     def refresh(self, user_id: UserId, chat_id: ChatId) -> None:
         key = (user_id.value, chat_id.value)

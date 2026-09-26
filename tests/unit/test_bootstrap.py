@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from diva.bootstrap import _language_model_routes, build_telegram_application
+from diva.bootstrap import (
+    _direct_chat_routes,
+    _language_model_routes,
+    build_telegram_application,
+)
 from diva.infrastructure.config import ConfigurationError, Settings
 
 PROJECT_ROOT = Path(__file__).parents[2]
@@ -39,6 +43,45 @@ def test_openrouter_deepseek_is_the_primary_language_route(tmp_path: Path) -> No
         "groq-v1",
     ]
     assert routes[0].provider.provider_id == "openrouter-deepseek"
+
+
+def test_direct_chat_prefers_free_routes_before_deepseek(tmp_path: Path) -> None:
+    configured = Settings(
+        environment="test",
+        data_dir=tmp_path / "var",
+        log_level="INFO",
+        telegram_bot_token=None,
+        openrouter_api_key="openrouter-test-key",
+        gemini_api_key="gemini-test-key",
+        groq_api_key="groq-test-key",
+        cloudflare_api_token="cloudflare-test-token",  # noqa: S106 - inert fixture
+        cloudflare_account_id="cloudflare-account",
+    )
+
+    routes = _direct_chat_routes(configured)
+
+    assert [route.provider.provider_id for route in routes] == [
+        "groq",
+        "cloudflare-workers-ai",
+        "gemini",
+        "openrouter-deepseek",
+    ]
+
+
+def test_composition_root_enables_direct_chat_when_chat_key_exists(tmp_path: Path) -> None:
+    configured = settings(tmp_path)
+    configured = Settings(
+        environment=configured.environment,
+        data_dir=configured.data_dir,
+        log_level=configured.log_level,
+        telegram_bot_token=configured.telegram_bot_token,
+        groq_api_key="groq-test-key",
+    )
+
+    application = build_telegram_application(configured, migrations_dir=MIGRATIONS_DIR)
+
+    assert "direct_chat" in [router.name for router in application.dispatcher.sub_routers]
+    asyncio.run(application.bot.session.close())
 
 
 def test_composition_root_migrates_database_and_builds_enabled_router(tmp_path: Path) -> None:

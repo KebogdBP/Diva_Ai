@@ -26,17 +26,17 @@ from diva.interfaces.telegram.persona import send_persona_sticker
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 MENU_LINK = "🔗 Скачать по ссылке"
+MENU_CHAT = "💬 Поговорить с Diva"
 MENU_FILE = "📎 Обработать файл"
 MENU_STATUS = "📊 Статус"
 MENU_HELP = "ℹ️ Помощь"
 
 
-def main_menu_keyboard() -> ReplyKeyboardMarkup:
+def main_menu_keyboard(*, chat_enabled: bool = False) -> ReplyKeyboardMarkup:
+    first_row = [KeyboardButton(text=MENU_LINK), KeyboardButton(text=MENU_FILE)]
+    rows = [[KeyboardButton(text=MENU_CHAT)], first_row] if chat_enabled else [first_row]
     return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=MENU_LINK), KeyboardButton(text=MENU_FILE)],
-            [KeyboardButton(text=MENU_STATUS), KeyboardButton(text=MENU_HELP)],
-        ],
+        keyboard=[*rows, [KeyboardButton(text=MENU_STATUS), KeyboardButton(text=MENU_HELP)]],
         resize_keyboard=True,
         is_persistent=True,
         input_field_placeholder="Напишите Diva или пришлите файл 💜",
@@ -50,19 +50,29 @@ async def handle_start(
     user_id: UserId,
     chat_id: ChatId,
     persona_sticker_id: str | None = None,
+    *,
+    chat_enabled: bool = False,
 ) -> None:
     await shell.start(user_id, chat_id)
     await send_persona_sticker(message, persona_sticker_id)
-    await message.answer(presenter.start(), reply_markup=main_menu_keyboard())
+    await message.answer(
+        presenter.start(chat_enabled=chat_enabled),
+        reply_markup=main_menu_keyboard(chat_enabled=chat_enabled),
+    )
 
 
 async def handle_help(
     message: Message,
     shell: TelegramShell,
     presenter: RussianPresenter,
+    *,
+    chat_enabled: bool = False,
 ) -> None:
     capabilities = await shell.enabled_capabilities()
-    await message.answer(presenter.help(capabilities), reply_markup=main_menu_keyboard())
+    await message.answer(
+        presenter.help(capabilities, chat_enabled=chat_enabled),
+        reply_markup=main_menu_keyboard(chat_enabled=chat_enabled),
+    )
 
 
 async def handle_status(
@@ -105,6 +115,7 @@ def build_common_router(
     presenter: RussianPresenter,
     *,
     persona_sticker_id: str | None = None,
+    chat_enabled: bool = False,
 ) -> Router:
     router = Router(name="common")
 
@@ -116,10 +127,11 @@ def build_common_router(
             user_id,
             chat_id,
             persona_sticker_id,
+            chat_enabled=chat_enabled,
         )
 
     async def help_command(message: Message) -> None:
-        await handle_help(message, shell, presenter)
+        await handle_help(message, shell, presenter, chat_enabled=chat_enabled)
 
     async def status(message: Message, user_id: UserId) -> None:
         await handle_status(message, shell, presenter, user_id)

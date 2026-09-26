@@ -168,7 +168,7 @@ async def handle_knowledge_callback(
         if isinstance(callback.message, Message):
             await callback.message.answer(
                 "❓ Теперь можно спрашивать меня об этом материале обычными сообщениями.\n\n"
-                "Я отвечаю только по его содержанию и сохраняю этот контекст 15 минут. "
+                "Я отвечаю только по его содержанию и сохраняю этот контекст 30 минут. "
                 "Когда закончите, нажмите «Завершить разговор» 💜",
                 reply_markup=_end_conversation_keyboard(payload.transcript_id),
             )

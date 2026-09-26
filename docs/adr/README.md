@@ -19,3 +19,4 @@ ADR фиксирует значимое решение, его контекст,
 - [ADR-0011: integer credit ledger and Telegram Stars](0011-integer-credit-ledger-and-telegram-stars.md)
 - [ADR-0012: versioned advanced AI routing](0012-versioned-advanced-ai-routing.md)
 - [ADR-0013: measured single-host scale and operations](0013-measured-single-host-operations.md)
+- [ADR-0014: bounded direct chat with free-first routing](0014-bounded-direct-chat.md)

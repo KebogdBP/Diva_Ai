@@ -44,7 +44,7 @@ def test_presenter_renders_shell_views() -> None:
     assert "Видео" in presenter.help(("video.trim",))
     assert "/aigenerate" in presenter.help(("advanced.generate",))
     assert "Ссылка получена" in presenter.link_prompt()
-    assert "не общаюсь как обычный чат-бот" in presenter.unknown_input()
+    assert "/diva" in presenter.unknown_input()
     assert "нет активных задач" in presenter.status(None)
     rendered_status = presenter.status(summary)
     assert "работаю" in rendered_status

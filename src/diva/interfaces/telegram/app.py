@@ -13,6 +13,9 @@ from aiogram.types import BotCommand
 _BOT_COMMANDS = [
     BotCommand(command="start", description="💜 Познакомиться с Diva"),
     BotCommand(command="link", description="🔗 Отправить ссылку Diva"),
+    BotCommand(command="diva", description="💬 Поговорить с Diva"),
+    BotCommand(command="newchat", description="🧹 Начать новый разговор"),
+    BotCommand(command="endchat", description="✅ Завершить разговор"),
     BotCommand(command="help", description="ℹ️ Узнать, что умеет Diva"),
     BotCommand(command="status", description="📊 Проверить текущую задачу"),
     BotCommand(command="cancel", description="❌ Отменить текущую задачу"),

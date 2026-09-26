@@ -22,6 +22,7 @@ def test_polling_lifecycle_always_closes_bot_session() -> None:
     bot.set_my_commands.assert_awaited_once()
     commands = bot.set_my_commands.await_args.args[0]
     assert any(command.command == "link" for command in commands)
+    assert any(command.command == "diva" for command in commands)
     bot.session.close.assert_awaited_once()
 
 

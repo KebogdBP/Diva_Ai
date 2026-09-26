@@ -64,17 +64,23 @@ _ERROR_MESSAGES: Mapping[ErrorCode, str] = MappingProxyType(
 
 
 class RussianPresenter:
-    def start(self) -> str:
+    def start(self, *, chat_enabled: bool = False) -> str:
+        chat_hint = (
+            "💬 Или нажмите «Поговорить с Diva» и задайте мне любой вопрос.\n"
+            if chat_enabled
+            else ""
+        )
         return (
             "👋 Привет! Меня зовут Diva — я ваша умная помощница в Diva_Ai 💜\n\n"
             "Я готова помочь с видео, аудио, изображениями, документами и AI. Всё просто:\n"
             "1️⃣ Пришлите мне ссылку или файл.\n"
             "2️⃣ Выберите нужное действие кнопкой.\n"
             "3️⃣ Я всё обработаю и пришлю результат сюда.\n\n"
+            f"{chat_hint}"
             "✨ Давайте начнём — отправьте ссылку или файл."
         )
 
-    def help(self, capabilities: Sequence[str]) -> str:
+    def help(self, capabilities: Sequence[str], *, chat_enabled: bool = False) -> str:
         groups = []
         if any(item.startswith("video.") for item in capabilities):
             groups.append("🎬 Видео: скачать, конвертировать, обрезать, сделать GIF")
@@ -95,13 +101,18 @@ class RussianPresenter:
             if image_generation_enabled
             else ""
         )
+        chat_hint = (
+            "\n💬 Для обычного разговора нажмите «Поговорить с Diva» или отправьте /diva."
+            if chat_enabled
+            else ""
+        )
         return (
             "💜 Я Diva. Вот как со мной работать:\n\n"
             "🔗 Пришлите ссылку — я предложу скачать видео или аудио.\n"
             "📎 Пришлите файл — я покажу подходящие действия.\n"
             "👆 Нажмите кнопку, а обо всём остальном позабочусь я.\n\n"
             f"✨ Сейчас я умею:\n{available}\n"
-            f"{generation_hint}\n\n"
+            f"{generation_hint}{chat_hint}\n\n"
             "Если задача выполняется долго, нажмите «📊 Статус» — я всё проверю."
         )
 
@@ -110,8 +121,8 @@ class RussianPresenter:
 
     def unknown_input(self) -> str:
         return (
-            "💜 Я пока не общаюсь как обычный чат-бот, но с радостью обработаю ваш материал. "
-            "Пришлите ссылку или файл — я сразу предложу понятные кнопки."
+            "💜 Я не поняла, что нужно сделать. Пришлите ссылку или файл, либо позовите "
+            "меня командой /diva, чтобы начать разговор."
         )
 
     def status(self, summary: OperationSummary | None) -> str:

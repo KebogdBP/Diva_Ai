@@ -35,7 +35,7 @@ def render_answer(result: GroundedAnswer, transcript: Transcript) -> bytes:
     )
     return (
         f"❓ Ваш вопрос\n{result.question}\n\n💜 Мой ответ\n{result.answer}{sources}\n\n"
-        "Можете задать следующий вопрос — я сохраняю контекст этого материала 15 минут.\n"
+        "Можете задать следующий вопрос — я сохраняю контекст этого материала 30 минут.\n"
     ).encode()
 
 

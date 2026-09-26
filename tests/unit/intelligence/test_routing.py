@@ -10,8 +10,14 @@ from diva.core.errors import (
     ExternalServiceUnavailableError,
     ValidationError,
 )
+from diva.intelligence.chat import ChatMessage, ChatModelRequest, ChatModelResponse, ChatRole
 from diva.intelligence.language import StructuredModelRequest, StructuredModelResponse
-from diva.intelligence.routing import LanguageModelRoute, VersionedLanguageModelRouter
+from diva.intelligence.routing import (
+    ChatModelRoute,
+    LanguageModelRoute,
+    VersionedChatModelRouter,
+    VersionedLanguageModelRouter,
+)
 
 
 @dataclass
@@ -93,3 +99,44 @@ def test_router_requires_enabled_matching_route() -> None:
 def test_router_rejects_invalid_configuration(build) -> None:
     with pytest.raises(ValidationError):
         build()
+
+
+@dataclass
+class ChatProvider:
+    provider_id: str
+    outcome: ChatModelResponse | Exception
+    calls: int = 0
+
+    async def complete_chat(self, request: ChatModelRequest) -> ChatModelResponse:
+        self.calls += 1
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+def test_chat_router_falls_back_to_the_next_free_provider() -> None:
+    first = ChatProvider("groq", ExternalServiceUnavailableError("limited"))
+    second = ChatProvider("cloudflare", ChatModelResponse("ok", 1, 1))
+    router = VersionedChatModelRouter(
+        "chat-v1",
+        (ChatModelRoute("groq", first), ChatModelRoute("cloudflare", second)),
+    )
+    request_ = ChatModelRequest("system", (ChatMessage(ChatRole.USER, "hello"),), 100)
+
+    response = asyncio.run(router.complete_chat(request_))
+
+    assert response.text == "ok"
+    assert (first.calls, second.calls) == (1, 1)
+    assert router.provider_id == "chat-router:chat-v1"
+
+
+def test_chat_router_requires_enabled_routes() -> None:
+    provider = ChatProvider("groq", ChatModelResponse("ok", 0, 0))
+    router = VersionedChatModelRouter("chat-v1", (ChatModelRoute("groq", provider, enabled=False),))
+
+    with pytest.raises(CapabilityDisabledError):
+        asyncio.run(
+            router.complete_chat(
+                ChatModelRequest("system", (ChatMessage(ChatRole.USER, "hello"),), 100)
+            )
+        )

@@ -11,7 +11,93 @@ from diva.core.errors import (
     ExternalServiceUnavailableError,
     LimitExceededError,
 )
+from diva.intelligence.chat import ChatModelRequest, ChatModelResponse
 from diva.intelligence.language import StructuredModelRequest, StructuredModelResponse
+
+
+class OpenAICompatibleChatModel:
+    """Plain conversational adapter for OpenAI-compatible Chat Completions APIs."""
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        provider_id: str,
+        endpoint: str,
+        model: str,
+        timeout_seconds: int = 60,
+        max_response_bytes: int = 2 * 1024 * 1024,
+        proxy_url: str | None = None,
+    ) -> None:
+        values = (api_key.strip(), provider_id.strip(), endpoint.strip(), model.strip())
+        if any(not value for value in values):
+            raise ValueError("compatible chat model configuration must not be empty")
+        if timeout_seconds <= 0 or max_response_bytes <= 0:
+            raise ValueError("compatible chat model limits must be positive")
+        self._api_key, self._provider_id, self._endpoint, self._model = values
+        self._timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+        self._max_response_bytes = max_response_bytes
+        self._proxy_url = proxy_url
+
+    @property
+    def provider_id(self) -> str:
+        return self._provider_id
+
+    async def complete_chat(self, request: ChatModelRequest) -> ChatModelResponse:
+        messages = [{"role": "system", "content": request.system_instructions}]
+        messages.extend(
+            {"role": message.role.value, "content": message.text} for message in request.messages
+        )
+        body = {
+            "model": self._model,
+            "messages": messages,
+            "temperature": 0.6,
+            "max_tokens": request.max_output_tokens,
+        }
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=self._timeout) as session,
+                session.post(
+                    self._endpoint,
+                    json=body,
+                    headers={
+                        "Authorization": f"Bearer {self._api_key}",
+                        "User-Agent": "Diva_Ai/1.0",
+                    },
+                    proxy=self._proxy_url,
+                ) as response,
+            ):
+                payload = await _read_bounded(response, self._max_response_bytes)
+                if response.status == 429 or response.status >= 500:
+                    raise ExternalServiceUnavailableError(
+                        f"{self._provider_id} chat model is temporarily unavailable"
+                    )
+                if response.status >= 400:
+                    raise ExternalServiceUnavailableError(
+                        f"{self._provider_id} rejected the chat request"
+                    )
+        except (TimeoutError, aiohttp.ClientError) as error:
+            raise ExternalServiceUnavailableError(
+                f"{self._provider_id} chat model request failed"
+            ) from error
+        return self._parse_chat(payload)
+
+    def _parse_chat(self, payload: bytes) -> ChatModelResponse:
+        try:
+            root = json.loads(payload)
+            content = root["choices"][0]["message"]["content"]
+            if not isinstance(content, str):
+                raise TypeError
+            usage = root.get("usage") or {}
+            if not isinstance(usage, dict):
+                raise TypeError
+            input_tokens = _nonnegative_integer(usage.get("prompt_tokens", 0))
+            output_tokens = _nonnegative_integer(usage.get("completion_tokens", 0))
+            return ChatModelResponse(content, input_tokens, output_tokens)
+        except (json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError) as error:
+            raise ExternalServiceUnavailableError(
+                f"{self._provider_id} returned an invalid chat response"
+            ) from error
 
 
 class OpenAICompatibleStructuredLanguageModel:

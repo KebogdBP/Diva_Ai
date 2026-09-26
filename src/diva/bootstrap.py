@@ -61,6 +61,7 @@ from diva.infrastructure.intelligence.cloudflare_images import CloudflareImagePr
 from diva.infrastructure.intelligence.local_ocr import LocalOCRProvider
 from diva.infrastructure.intelligence.openai import OpenAITranscriptionProvider
 from diva.infrastructure.intelligence.openai_chat import (
+    OpenAICompatibleChatModel,
     OpenAICompatibleStructuredLanguageModel,
 )
 from diva.infrastructure.intelligence.openai_images import OpenAIImageProvider
@@ -77,6 +78,7 @@ from diva.infrastructure.resource_limiter import InProcessResourceLimiter
 from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.infrastructure.telegram.session import build_telegram_session
+from diva.intelligence.chat import DirectChatService
 from diva.intelligence.document_ai import DocumentIntelligenceService
 from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
 from diva.intelligence.durable_advanced import DurableAdvancedService, QueuedAdvanced
@@ -91,13 +93,19 @@ from diva.intelligence.image_ai import (
 )
 from diva.intelligence.knowledge import KnowledgeService
 from diva.intelligence.language import ModelBudget
-from diva.intelligence.routing import LanguageModelRoute, VersionedLanguageModelRouter
+from diva.intelligence.routing import (
+    ChatModelRoute,
+    LanguageModelRoute,
+    VersionedChatModelRouter,
+    VersionedLanguageModelRouter,
+)
 from diva.intelligence.transcription import TranscriptionService
 from diva.interfaces.telegram.advanced_router import build_advanced_router
 from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
 from diva.interfaces.telegram.billing_router import build_billing_router
 from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.conversation_sessions import AIConversationSessions
+from diva.interfaces.telegram.direct_chat_router import build_direct_chat_router
 from diva.interfaces.telegram.file_router import build_file_router
 from diva.interfaces.telegram.input_router import build_input_router
 from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
@@ -221,12 +229,15 @@ def build_telegram_application(
     )
     presenter = RussianPresenter()
     registry = RouterRegistry()
+    direct_chat_routes = _direct_chat_routes(settings)
+    direct_chat_enabled = bool(direct_chat_routes)
     registry.register(
         "common",
         build_common_router(
             shell,
             presenter,
             persona_sticker_id=settings.telegram_persona_sticker_id,
+            chat_enabled=direct_chat_enabled,
         ),
         enabled=settings.telegram_common_enabled,
     )
@@ -957,6 +968,16 @@ def build_telegram_application(
             build_advanced_router(advanced_gateway, presenter, ai_conversation_sessions),
             enabled=True,
         )
+    if direct_chat_routes:
+        registry.register(
+            "zy_direct_chat",
+            build_direct_chat_router(
+                DirectChatService(VersionedChatModelRouter("direct-chat-v1", direct_chat_routes)),
+                presenter,
+                ai_conversation_sessions,
+            ),
+            enabled=True,
+        )
 
     dispatcher = Dispatcher()
     registry.include_in(dispatcher)
@@ -1118,4 +1139,65 @@ def _language_model_routes(
         )
     if not routes:
         raise ConfigurationError("no structured language model provider is configured")
+    return tuple(routes)
+
+
+def _direct_chat_routes(settings: Settings) -> tuple[ChatModelRoute, ...]:
+    """Prefer free conversational quotas; reserve DeepSeek for material analysis."""
+    routes: list[ChatModelRoute] = []
+    if settings.groq_api_key is not None:
+        routes.append(
+            ChatModelRoute(
+                "groq-free-v1",
+                OpenAICompatibleChatModel(
+                    settings.groq_api_key,
+                    provider_id="groq",
+                    endpoint=settings.groq_chat_endpoint,
+                    model=settings.groq_language_model,
+                    proxy_url=settings.groq_proxy_url,
+                ),
+            )
+        )
+    if settings.cloudflare_api_token is not None and settings.cloudflare_account_id is not None:
+        routes.append(
+            ChatModelRoute(
+                "cloudflare-free-v1",
+                OpenAICompatibleChatModel(
+                    settings.cloudflare_api_token,
+                    provider_id="cloudflare-workers-ai",
+                    endpoint=(
+                        "https://api.cloudflare.com/client/v4/accounts/"
+                        f"{settings.cloudflare_account_id}/ai/v1/chat/completions"
+                    ),
+                    model=settings.cloudflare_language_model,
+                ),
+            )
+        )
+    if settings.gemini_api_key is not None:
+        routes.append(
+            ChatModelRoute(
+                "gemini-free-v1",
+                OpenAICompatibleChatModel(
+                    settings.gemini_api_key,
+                    provider_id="gemini",
+                    endpoint=settings.gemini_chat_endpoint,
+                    model=settings.gemini_language_model,
+                    proxy_url=settings.gemini_proxy_url,
+                ),
+            )
+        )
+    if settings.openrouter_api_key is not None:
+        routes.append(
+            ChatModelRoute(
+                "openrouter-deepseek-fallback-v1",
+                OpenAICompatibleChatModel(
+                    settings.openrouter_api_key,
+                    provider_id="openrouter-deepseek",
+                    endpoint=settings.openrouter_chat_endpoint,
+                    model=settings.openrouter_language_model,
+                    timeout_seconds=90,
+                    proxy_url=settings.openrouter_proxy_url,
+                ),
+            )
+        )
     return tuple(routes)

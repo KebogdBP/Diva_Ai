@@ -305,7 +305,7 @@ def test_comments_question_button_starts_persistent_conversation(monkeypatch) ->
     context = sessions.get(UserId(42), ChatId(100), ConversationKind.COMMENTS)
     assert context is not None and context.subject_id == ARTIFACT_1.value
     assert gateway.calls == []
-    assert "15 минут" in telegram_message.answer.await_args.args[0]
+    assert "30 минут" in telegram_message.answer.await_args.args[0]
 
 
 def test_comments_questions_keep_context_and_ignore_links() -> None:
