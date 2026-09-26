@@ -10,7 +10,8 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from aiogram import F, Router
-from aiogram.types import CallbackQuery, Message
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, ForceReply, Message
 
 from diva.application.media_actions import MediaDownloadGateway
 from diva.core.errors import ValidationError
@@ -124,6 +125,22 @@ async def handle_friendly_text(
         await message.answer(presenter.unknown_input(), reply_markup=main_menu_keyboard())
         return
     await message.reply(presenter.link_prompt(), reply_markup=link_actions_keyboard())
+
+
+async def handle_link_command(
+    message: Message,
+    presenter: RussianPresenter,
+) -> None:
+    if extract_first_url(message.text) is not None:
+        await handle_friendly_text(message, presenter)
+        return
+    await message.reply(
+        "🔗 Пришлите ссылку следующим сообщением — я сразу покажу доступные действия 💜",
+        reply_markup=ForceReply(
+            selective=True,
+            input_field_placeholder="Вставьте ссылку для Diva",
+        ),
+    )
 
 
 async def handle_link_callback(
@@ -343,6 +360,9 @@ def build_input_router(
             return
         await handle_friendly_text(message, presenter)
 
+    async def link_command(message: Message) -> None:
+        await handle_link_command(message, presenter)
+
     async def link_action(callback: CallbackQuery, user_id: UserId, chat_id: ChatId) -> None:
         await handle_link_callback(
             callback,
@@ -353,6 +373,7 @@ def build_input_router(
             url_content,
         )
 
+    router.message.register(link_command, Command("link"))
     router.message.register(text, F.text)
     router.callback_query.register(link_action, F.data.startswith("l:"))
     for observer in (router.message, router.callback_query):

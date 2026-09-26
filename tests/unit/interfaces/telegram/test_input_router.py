@@ -23,6 +23,7 @@ from diva.interfaces.telegram.input_router import (
     extract_first_url,
     handle_friendly_text,
     handle_link_callback,
+    handle_link_command,
     handle_trim_time,
     link_actions_keyboard,
     parse_time_input,
@@ -86,6 +87,33 @@ def test_unknown_text_always_gets_a_helpful_answer() -> None:
 
     message.answer.assert_awaited_once()
     assert "ссылку" in message.answer.await_args.args[0]
+
+
+def test_link_command_without_url_prompts_for_a_selective_reply() -> None:
+    message = SimpleNamespace(text="/link@idivaibot", reply=AsyncMock(), answer=AsyncMock())
+
+    asyncio.run(handle_link_command(message, RussianPresenter()))  # type: ignore[arg-type]
+
+    message.reply.assert_awaited_once()
+    prompt = message.reply.await_args.args[0]
+    force_reply = message.reply.await_args.kwargs["reply_markup"]
+    assert "следующим сообщением" in prompt
+    assert force_reply.force_reply is True
+    assert force_reply.selective is True
+    assert force_reply.input_field_placeholder == "Вставьте ссылку для Diva"
+
+
+def test_link_command_with_url_opens_actions_immediately() -> None:
+    message = SimpleNamespace(
+        text="/link@idivaibot https://example.com/watch?v=1",
+        reply=AsyncMock(),
+        answer=AsyncMock(),
+    )
+
+    asyncio.run(handle_link_command(message, RussianPresenter()))  # type: ignore[arg-type]
+
+    keyboard = message.reply.await_args.kwargs["reply_markup"]
+    assert keyboard.inline_keyboard[0][0].text == "🎬 Скачать видео"
 
 
 def test_url_extraction_rejects_credentials_and_trims_punctuation() -> None:
@@ -393,10 +421,10 @@ def test_video_delivery_keyboard_keeps_quality() -> None:
     assert keyboard.inline_keyboard[1][0].callback_data == "l:v:1080:t"
 
 
-def test_input_router_registers_text_and_link_callbacks() -> None:
+def test_input_router_registers_link_command_text_and_callbacks() -> None:
     router = build_input_router(Downloads(), RussianPresenter())  # type: ignore[arg-type]
 
     assert router.name == "friendly_input"
-    assert len(router.message.handlers) == 1
+    assert len(router.message.handlers) == 2
     assert len(router.callback_query.handlers) == 1
     assert link_actions_keyboard().inline_keyboard[-1][0].text == "❌ Отмена"

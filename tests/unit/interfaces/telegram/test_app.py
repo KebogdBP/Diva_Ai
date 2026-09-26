@@ -20,6 +20,8 @@ def test_polling_lifecycle_always_closes_bot_session() -> None:
 
     dispatcher.start_polling.assert_awaited_once_with(bot)
     bot.set_my_commands.assert_awaited_once()
+    commands = bot.set_my_commands.await_args.args[0]
+    assert any(command.command == "link" for command in commands)
     bot.session.close.assert_awaited_once()
 
 
