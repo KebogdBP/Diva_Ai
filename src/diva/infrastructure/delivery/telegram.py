@@ -14,8 +14,9 @@ from diva.application.ports.files import (
     DeliveryTarget,
     TemporaryLinkProvider,
 )
+from diva.application.ports.media import MediaProbe
 from diva.core.artifacts import Artifact
-from diva.core.errors import ConflictError, TemporaryUnavailableError, ValidationError
+from diva.core.errors import ConflictError, DivaError, TemporaryUnavailableError, ValidationError
 
 
 class TelegramArtifactDelivery:
@@ -26,6 +27,7 @@ class TelegramArtifactDelivery:
         link_provider: TemporaryLinkProvider,
         *,
         max_upload_bytes: int,
+        media_probe: MediaProbe | None = None,
     ) -> None:
         if max_upload_bytes <= 0:
             raise ValidationError("Telegram delivery limit must be positive")
@@ -33,6 +35,7 @@ class TelegramArtifactDelivery:
         self._store = store
         self._link_provider = link_provider
         self._max_upload_bytes = max_upload_bytes
+        self._media_probe = media_probe
 
     async def deliver(self, artifact: Artifact, target: DeliveryTarget) -> DeliveryReceipt:
         if not await self._store.verify(artifact):
@@ -42,9 +45,13 @@ class TelegramArtifactDelivery:
                 async with self._store.local_path(artifact) as path:
                     upload = FSInputFile(path, filename=artifact.filename)
                     if artifact.mime_type == "video/mp4":
+                        width, height, duration = await self._video_metadata(artifact)
                         message = await self._bot.send_video(
                             target.chat_id,
                             upload,
+                            duration=duration,
+                            width=width,
+                            height=height,
                             supports_streaming=True,
                         )
                     elif artifact.mime_type in {"audio/mpeg", "audio/mp4"}:
@@ -59,6 +66,21 @@ class TelegramArtifactDelivery:
             except TelegramAPIError:
                 pass
         return await self._deliver_link(artifact, target)
+
+    async def _video_metadata(
+        self,
+        artifact: Artifact,
+    ) -> tuple[int | None, int | None, int | None]:
+        if self._media_probe is None:
+            return None, None, None
+        try:
+            info = await self._media_probe.inspect(artifact)
+        except DivaError:
+            return None, None, None
+        duration = max(1, round(info.duration_ms / 1_000)) if info.duration_ms > 0 else None
+        if info.width is None or info.height is None:
+            return None, None, duration
+        return info.width, info.height, duration
 
     async def _deliver_link(
         self,

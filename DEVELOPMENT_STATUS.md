@@ -451,3 +451,6 @@ backup timer active/enabled; немедленный restore drill заверши
   YouTube URL повторно проверен через selective media proxy и успешно возвращает комментарии.
 - Полный quality gate после исправлений: 1 239 тестов, 90.13% coverage, Ruff, strict mypy и
   package build прошли.
+- Telegram video delivery теперь перед отправкой читает FFprobe metadata и явно передаёт
+  `width`, `height` и `duration` в `sendVideo`; это сохраняет исходное соотношение сторон во
+  встроенном плеере Telegram. При недоступном probe остаётся безопасный прежний fallback.

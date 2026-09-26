@@ -304,6 +304,7 @@ def build_telegram_application(
         store,
         DisabledTemporaryLinkProvider(),
         max_upload_bytes=settings.http_download_max_bytes,
+        media_probe=probe,
     )
     telegram_text_delivery = TelegramTextResultDelivery(bot, store)
     delivery_ledger = DeliveryLedgerService(

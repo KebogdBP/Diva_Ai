@@ -15,8 +15,14 @@ from aiogram.methods import SendDocument, SendMessage
 
 from diva.application.ports.files import DeliveryTarget
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
-from diva.core.errors import ConflictError, TemporaryUnavailableError, ValidationError
+from diva.core.errors import (
+    ConflictError,
+    TemporaryUnavailableError,
+    UnsupportedInputError,
+    ValidationError,
+)
 from diva.core.identifiers import ArtifactId, OperationId, UserId
+from diva.core.media import MediaInfo
 from diva.infrastructure.delivery.signed_links import SignedLinkPolicy, SignedTemporaryLinkProvider
 from diva.infrastructure.delivery.telegram import (
     TelegramArtifactDelivery,
@@ -79,6 +85,18 @@ class Store:
 class Links:
     async def create_link(self, item: Artifact) -> str:
         return "https://files.example.test/temporary"
+
+
+class Probe:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.artifacts: list[Artifact] = []
+
+    async def inspect(self, item: Artifact) -> MediaInfo:
+        self.artifacts.append(item)
+        if self.error is not None:
+            raise self.error
+        return MediaInfo(12_400, "mov,mp4", item.size_bytes, width=854, height=480)
 
 
 def test_signed_link_round_trip_tamper_and_expiry() -> None:
@@ -148,7 +166,14 @@ def test_telegram_delivery_sends_mp4_as_streamable_video(tmp_path: Path) -> None
         send_document=AsyncMock(),
         send_message=AsyncMock(),
     )
-    delivery = TelegramArtifactDelivery(bot, Store(path), Links(), max_upload_bytes=100)
+    probe = Probe()
+    delivery = TelegramArtifactDelivery(
+        bot,
+        Store(path),
+        Links(),
+        max_upload_bytes=100,
+        media_probe=probe,
+    )
     item = artifact(
         kind=ArtifactKind.VIDEO,
         filename="Original title [source].mp4",
@@ -163,7 +188,39 @@ def test_telegram_delivery_sends_mp4_as_streamable_video(tmp_path: Path) -> None
     assert args[0] == 42
     assert args[1].filename == "Original title [source].mp4"
     assert kwargs["supports_streaming"] is True
+    assert (kwargs["width"], kwargs["height"], kwargs["duration"]) == (854, 480, 12)
+    assert probe.artifacts == [item]
     bot.send_document.assert_not_awaited()
+
+
+def test_telegram_video_delivery_falls_back_when_probe_fails(tmp_path: Path) -> None:
+    path = tmp_path / "download.mp4"
+    path.write_bytes(b"video")
+    bot = SimpleNamespace(
+        send_video=AsyncMock(return_value=SimpleNamespace(message_id=12)),
+        send_audio=AsyncMock(),
+        send_document=AsyncMock(),
+        send_message=AsyncMock(),
+    )
+    delivery = TelegramArtifactDelivery(
+        bot,
+        Store(path),
+        Links(),
+        max_upload_bytes=100,
+        media_probe=Probe(UnsupportedInputError("bad media")),
+    )
+    item = artifact(kind=ArtifactKind.VIDEO, filename="video.mp4", mime_type="video/mp4")
+
+    receipt = asyncio.run(delivery.deliver(item, DeliveryTarget(42)))
+
+    assert receipt.external_id == "12"
+    _, kwargs = bot.send_video.await_args
+    assert kwargs == {
+        "duration": None,
+        "width": None,
+        "height": None,
+        "supports_streaming": True,
+    }
 
 
 def test_telegram_delivery_sends_mp3_with_audio_player_and_title(tmp_path: Path) -> None:
