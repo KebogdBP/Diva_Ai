@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from aiogram import Bot
@@ -17,6 +18,9 @@ from diva.application.ports.files import (
 from diva.application.ports.media import MediaProbe
 from diva.core.artifacts import Artifact
 from diva.core.errors import ConflictError, DivaError, TemporaryUnavailableError, ValidationError
+
+_MEDIA_TITLE_MAX_CHARACTERS = 120
+_SOURCE_ID_SUFFIX = re.compile(r"\s+\[[^\[\]\r\n]{1,64}\]$")
 
 
 class TelegramArtifactDelivery:
@@ -49,6 +53,7 @@ class TelegramArtifactDelivery:
                         message = await self._bot.send_video(
                             target.chat_id,
                             upload,
+                            caption=_media_caption(artifact.filename, emoji="🎬"),
                             duration=duration,
                             width=width,
                             height=height,
@@ -58,7 +63,8 @@ class TelegramArtifactDelivery:
                         message = await self._bot.send_audio(
                             target.chat_id,
                             upload,
-                            title=Path(artifact.filename).stem,
+                            caption=_media_caption(artifact.filename, emoji="🎧"),
+                            title=_media_title(artifact.filename),
                         )
                     else:
                         message = await self._bot.send_document(target.chat_id, upload)
@@ -96,6 +102,20 @@ class TelegramArtifactDelivery:
         except TelegramAPIError as error:
             raise TemporaryUnavailableError("Telegram artifact delivery failed") from error
         return DeliveryReceipt(str(message.message_id), used_temporary_link=True)
+
+
+def _media_title(filename: str) -> str:
+    """Return a short human title without the downloader's source-id suffix."""
+
+    filename_stem = Path(filename).stem
+    title = " ".join(_SOURCE_ID_SUFFIX.sub("", filename_stem).split()) or filename_stem
+    if len(title) <= _MEDIA_TITLE_MAX_CHARACTERS:
+        return title
+    return f"{title[: _MEDIA_TITLE_MAX_CHARACTERS - 1].rstrip()}…"
+
+
+def _media_caption(filename: str, *, emoji: str) -> str:
+    return f"{emoji} {_media_title(filename)}"
 
 
 class TelegramTextResultDelivery:

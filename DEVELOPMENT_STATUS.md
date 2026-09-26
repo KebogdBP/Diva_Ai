@@ -473,3 +473,7 @@ backup timer active/enabled; немедленный restore drill заверши
   OpenRouter DeepSeek; анализ материалов сохраняет DeepSeek первым. Решение: ADR-0014. Полный
   quality gate: 1 283 теста, 90.20% coverage, Ruff, strict mypy и package build. Для Groq GPT-OSS
   включён low reasoning effort; пустой ответ считается provider failure и запускает fallback.
+- Скачанные видео и аудио теперь получают короткую подпись с оригинальным названием прямо под
+  Telegram-плеером. Служебный идентификатор источника в квадратных скобках скрывается из подписи,
+  но полное безопасное имя самого файла сохраняется. Полный quality gate: 1 284 теста, 90.21%
+  coverage, Ruff, strict mypy и package build.

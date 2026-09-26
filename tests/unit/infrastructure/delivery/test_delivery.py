@@ -187,6 +187,7 @@ def test_telegram_delivery_sends_mp4_as_streamable_video(tmp_path: Path) -> None
     args, kwargs = bot.send_video.await_args
     assert args[0] == 42
     assert args[1].filename == "Original title [source].mp4"
+    assert kwargs["caption"] == "🎬 Original title"
     assert kwargs["supports_streaming"] is True
     assert (kwargs["width"], kwargs["height"], kwargs["duration"]) == (854, 480, 12)
     assert probe.artifacts == [item]
@@ -216,6 +217,7 @@ def test_telegram_video_delivery_falls_back_when_probe_fails(tmp_path: Path) -> 
     assert receipt.external_id == "12"
     _, kwargs = bot.send_video.await_args
     assert kwargs == {
+        "caption": "🎬 video",
         "duration": None,
         "width": None,
         "height": None,
@@ -245,8 +247,35 @@ def test_telegram_delivery_sends_mp3_with_audio_player_and_title(tmp_path: Path)
     args, kwargs = bot.send_audio.await_args
     assert args[0] == 42
     assert args[1].filename == "Original song.mp3"
+    assert kwargs["caption"] == "🎧 Original song"
     assert kwargs["title"] == "Original song"
     bot.send_document.assert_not_awaited()
+
+
+def test_telegram_delivery_shortens_long_audio_caption_and_title(tmp_path: Path) -> None:
+    path = tmp_path / "download.mp3"
+    path.write_bytes(b"audio")
+    bot = SimpleNamespace(
+        send_video=AsyncMock(),
+        send_audio=AsyncMock(return_value=SimpleNamespace(message_id=13)),
+        send_document=AsyncMock(),
+        send_message=AsyncMock(),
+    )
+    delivery = TelegramArtifactDelivery(bot, Store(path), Links(), max_upload_bytes=100)
+    long_title = "Очень длинное оригинальное название " * 6
+    item = artifact(
+        kind=ArtifactKind.AUDIO,
+        filename=f"{long_title} [source-id].mp3",
+        mime_type="audio/mpeg",
+    )
+
+    asyncio.run(delivery.deliver(item, DeliveryTarget(42)))
+
+    _, kwargs = bot.send_audio.await_args
+    assert kwargs["caption"] == f"🎧 {kwargs['title']}"
+    assert len(kwargs["title"]) == 120
+    assert kwargs["title"].endswith("…")
+    assert "source-id" not in kwargs["title"]
 
 
 def test_telegram_delivery_uses_link_for_large_file_or_upload_failure(tmp_path: Path) -> None:
