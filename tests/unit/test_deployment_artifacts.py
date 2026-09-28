@@ -26,14 +26,18 @@ def test_release_script_is_valid_bash_and_has_health_rollback_backup() -> None:
     assert 'source "${ENV_FILE}"' in source
     assert 'runuser -u "${APP_USER}"' in source
     assert '"${EUID}" -ne 0' in source
+    assert "prune_old_releases" in source
+    assert "deploy/systemd/diva-ai.service" in source
 
 
-def test_systemd_units_have_hardening_health_and_daily_restore_drill() -> None:
+def test_systemd_units_have_resilient_restart_hardening_and_daily_restore_drill() -> None:
     service = (PROJECT_ROOT / "deploy/systemd/diva-ai.service").read_text(encoding="utf-8")
     backup = (PROJECT_ROOT / "deploy/systemd/diva-ai-backup.service").read_text(encoding="utf-8")
     timer = (PROJECT_ROOT / "deploy/systemd/diva-ai-backup.timer").read_text(encoding="utf-8")
 
-    assert "--health-check" in service
+    assert "--health-check" not in service
+    assert "Restart=always" in service
+    assert "RestartSec=30s" in service
     assert "current/.venv/bin:/usr/local/sbin" in service
     assert "NoNewPrivileges=true" in service
     assert "--backup-now" in backup

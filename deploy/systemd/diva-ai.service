@@ -12,10 +12,9 @@ EnvironmentFile=/srv/apps/diva-ai/shared/.env
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PATH=/srv/apps/diva-ai/current/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 ExecStartPre=/srv/apps/diva-ai/current/.venv/bin/diva --check-config --require-telegram
-ExecStartPre=/srv/apps/diva-ai/current/.venv/bin/diva --health-check
 ExecStart=/srv/apps/diva-ai/current/.venv/bin/diva --run-telegram
-Restart=on-failure
-RestartSec=5s
+Restart=always
+RestartSec=30s
 TimeoutStopSec=20s
 KillMode=control-group
 UMask=0077
