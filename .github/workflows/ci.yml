@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -22,5 +22,5 @@ jobs:
       - run: uv sync --locked --all-groups
       - run: uv run ./scripts/check.sh
       - run: uv export --frozen --no-dev --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
-      - run: uvx pip-audit -r "$RUNNER_TEMP/requirements.txt"
-      - run: uvx bandit -r src -q
+      - run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt"
+      - run: uvx bandit==1.9.4 -r src -q
