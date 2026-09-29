@@ -22,6 +22,7 @@ from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.artifacts import Artifact
 from diva.core.documents import DocumentInfo
 from diva.core.errors import LimitExceededError, UnsupportedInputError
+from diva.infrastructure.archive import validate_zip_archive
 
 
 class LocalDocumentProcessor:
@@ -33,17 +34,31 @@ class LocalDocumentProcessor:
         max_pages: int = 500,
         max_inputs: int = 20,
         max_output_bytes: int = 200 * 1024 * 1024,
+        max_archive_entries: int = 10_000,
+        max_archive_uncompressed_bytes: int = 500 * 1024 * 1024,
         soffice_executable: str = "soffice",
         pdftoppm_executable: str = "pdftoppm",
         chunk_size: int = 64 * 1024,
     ) -> None:
-        if min(max_pages, max_inputs, max_output_bytes, chunk_size) <= 0:
+        if (
+            min(
+                max_pages,
+                max_inputs,
+                max_output_bytes,
+                max_archive_entries,
+                max_archive_uncompressed_bytes,
+                chunk_size,
+            )
+            <= 0
+        ):
             raise ValueError("document adapter limits must be positive")
         self._store = store
         self._runner = runner
         self._max_pages = max_pages
         self._max_inputs = max_inputs
         self._max_output_bytes = max_output_bytes
+        self._max_archive_entries = max_archive_entries
+        self._max_archive_uncompressed_bytes = max_archive_uncompressed_bytes
         self._soffice = soffice_executable
         self._pdftoppm = pdftoppm_executable
         self._chunk_size = chunk_size
@@ -82,11 +97,12 @@ class LocalDocumentProcessor:
             "application/zip",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         }:
-            if not zipfile.is_zipfile(path):
-                raise UnsupportedInputError("DOCX package is corrupt")
-            with zipfile.ZipFile(path) as archive:
-                if "word/document.xml" not in archive.namelist():
-                    raise UnsupportedInputError("DOCX package has no document body")
+            validate_zip_archive(
+                path,
+                max_entries=self._max_archive_entries,
+                max_uncompressed_bytes=self._max_archive_uncompressed_bytes,
+                required_entry="word/document.xml",
+            )
             return DocumentInfo("docx", None, False)
         raise UnsupportedInputError("unsupported document format")
 
@@ -101,6 +117,12 @@ class LocalDocumentProcessor:
             output = await self._pdf_to_images(sources[0], output_dir)
             return output, "application/zip"
         if kind is DocumentTransformKind.TO_PDF and zipfile.is_zipfile(sources[0]):
+            validate_zip_archive(
+                sources[0],
+                max_entries=self._max_archive_entries,
+                max_uncompressed_bytes=self._max_archive_uncompressed_bytes,
+                required_entry="word/document.xml",
+            )
             output = await self._office_to_pdf(sources[0], output_dir)
             return output, "application/pdf"
         output, mime_type = await asyncio.to_thread(

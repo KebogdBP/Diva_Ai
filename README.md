@@ -13,6 +13,7 @@ Diva_Ai — новый независимый проект Telegram-платфо
 3. [`ROADMAP.md`](ROADMAP.md) — последовательность реализации по фазам.
 4. [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md) — единственный источник текущего состояния.
 5. [`QUALITY_STANDARD.md`](QUALITY_STANDARD.md) — обязательный стандарт разработки и CI.
+6. [`SECURITY.md`](SECURITY.md) — модель угроз, защитные границы и реакция на инциденты.
 
 Артефакты текущей фазы:
 
@@ -31,6 +32,9 @@ Diva_Ai — новый независимый проект Telegram-платфо
 - [`docs/adr/0010-bounded-local-document-toolchain.md`](docs/adr/0010-bounded-local-document-toolchain.md).
 - [`docs/adr/0011-integer-credit-ledger-and-telegram-stars.md`](docs/adr/0011-integer-credit-ledger-and-telegram-stars.md).
 - [`docs/adr/0012-versioned-advanced-ai-routing.md`](docs/adr/0012-versioned-advanced-ai-routing.md).
+- [`docs/adr/0013-measured-single-host-operations.md`](docs/adr/0013-measured-single-host-operations.md).
+- [`docs/adr/0014-bounded-direct-chat.md`](docs/adr/0014-bounded-direct-chat.md).
+- [`docs/adr/0015-layered-admission-and-runtime-sandbox.md`](docs/adr/0015-layered-admission-and-runtime-sandbox.md).
 
 ## Границы проекта
 

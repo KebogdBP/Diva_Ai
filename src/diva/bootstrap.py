@@ -111,6 +111,7 @@ from diva.interfaces.telegram.input_router import build_input_router
 from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
 from diva.interfaces.telegram.knowledge_router import build_knowledge_router
 from diva.interfaces.telegram.media_router import build_media_router
+from diva.interfaces.telegram.middleware import TelegramFloodProtectionMiddleware
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.progress_notifier import TelegramMediaProgressNotifier
 from diva.interfaces.telegram.router_registry import RouterRegistry
@@ -214,6 +215,7 @@ def build_telegram_application(
         clock,
         uuid4,
         billing_lifecycle=billing,
+        max_unfinished_per_user=settings.durable_max_unfinished_per_user,
     )
     job_telemetry = build_job_telemetry(
         enabled=settings.otel_enabled,
@@ -980,6 +982,15 @@ def build_telegram_application(
         )
 
     dispatcher = Dispatcher()
+    flood_protection = TelegramFloodProtectionMiddleware(
+        user_rate_per_minute=settings.telegram_user_rate_per_minute,
+        user_burst=settings.telegram_user_rate_burst,
+        global_rate_per_minute=settings.telegram_global_rate_per_minute,
+        global_burst=settings.telegram_global_rate_burst,
+    )
+    dispatcher.message.outer_middleware(flood_protection)
+    dispatcher.callback_query.outer_middleware(flood_protection)
+    dispatcher.pre_checkout_query.outer_middleware(flood_protection)
     registry.include_in(dispatcher)
     cleanup = ArtifactCleanupService(
         lambda: SQLiteUnitOfWork(factory),
@@ -1051,7 +1062,12 @@ def build_telegram_application(
     workers: list[BackgroundService] = [cleanup_worker, *media_workers]
     if external_ai_worker is not None:
         workers.append(external_ai_worker)
-    return TelegramApplication(bot, dispatcher, tuple(workers))
+    return TelegramApplication(
+        bot,
+        dispatcher,
+        tuple(workers),
+        update_concurrency_limit=settings.telegram_update_concurrency,
+    )
 
 
 def _language_model_routes(

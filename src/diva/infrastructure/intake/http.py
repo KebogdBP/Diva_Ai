@@ -18,6 +18,7 @@ from diva.application.ports.files import IncomingContent
 from diva.core.errors import TemporaryUnavailableError, ValidationError
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+_ALLOWED_PUBLIC_PORTS = frozenset({80, 443})
 
 
 class AddressResolver(Protocol):
@@ -155,6 +156,8 @@ class HttpContentSource:
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
         except ValueError as error:
             raise ValidationError("HTTP URL port is invalid") from error
+        if port not in _ALLOWED_PUBLIC_PORTS and parsed.hostname not in self._allowed_private_hosts:
+            raise ValidationError("HTTP URL uses a disallowed public port")
         addresses = await self._resolver.resolve(parsed.hostname, port)
         _validate_addresses(parsed.hostname, addresses, self._allowed_private_hosts)
 

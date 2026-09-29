@@ -90,9 +90,9 @@ class Delivery:
         return DeliveryReceipt(f"message-{len(self.calls)}", False)
 
 
-class PublicResolver:
+class LocalResolver:
     async def resolve(self, host: str, port: int) -> tuple[str, ...]:
-        return ("8.8.8.8",)
+        return ("127.0.0.1",)
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -234,7 +234,11 @@ def test_local_link_real_ytdlp_download_and_stub_delivery(tmp_path: Path) -> Non
         video = VideoService(
             FFprobeAdapter(store, runner),
             FFmpegAdapter(store, runner),
-            YtDlpAdapter(runner, resolver=PublicResolver()),
+            YtDlpAdapter(
+                runner,
+                resolver=LocalResolver(),
+                allowed_private_hosts=frozenset({"127.0.0.1"}),
+            ),
         )
 
         async def download(url, video_height, audio_bitrate_kbps, time_range, progress):

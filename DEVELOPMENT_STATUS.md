@@ -488,3 +488,18 @@ backup timer active/enabled; немедленный restore drill заверши
   сохраняет только текущий и предыдущий релизы. Это предотвращает повторное заполнение диска
   старыми виртуальными окружениями и сохраняет одну версию для быстрого rollback. Полный quality
   gate: 1 284 теста, 90.21% coverage, Ruff, strict mypy и package build.
+
+### 2026-09-29
+
+- Выполнен threat-model и defense-in-depth аудит Diva_Ai. Telegram long polling не открывает
+  публичный порт; добавлены per-user/global token buckets, предел 32 concurrent updates, максимум
+  две незавершённые durable-операции пользователя и admission на четыре прямых AI-запроса с одним
+  активным запросом на пару пользователь/чат. Решение зафиксировано в ADR-0015 и `SECURITY.md`.
+- URL intake ограничен публичными HTTP(S) адресами и портами 80/443; тестовые private hosts
+  требуют явного allowlist. DOCX/ZIP до передачи внешнему parser проверяется на traversal,
+  symlink, encryption, число entries и суммарный распакованный размер.
+- Systemd sandbox усилен сбросом capabilities, private devices/tmp, kernel/process protections и
+  пределами CPU, RAM, tasks и file descriptors. CI дополнен Bandit и `pip-audit`.
+- Dependency audit не обнаружил известных уязвимостей; Bandit не обнаружил проблем production
+  package; поиск известных форматов токенов по Git history не обнаружил секретов. Полный локальный
+  gate: 1 316 тестов, 90.17% coverage, Ruff, strict mypy и сборка sdist/wheel.

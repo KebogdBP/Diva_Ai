@@ -15,6 +15,7 @@ from diva.application.durable_jobs import (
 from diva.core.capabilities import ResourceClass
 from diva.core.errors import (
     ConflictError,
+    LimitExceededError,
     NotFoundError,
     TemporaryUnavailableError,
     ValidationError,
@@ -313,6 +314,38 @@ def test_enqueue_operation_rejects_mismatch_and_duplicate_without_job(tmp_path: 
     add_operation(factory, parent)
     with pytest.raises(ConflictError, match="no durable job"):
         service.enqueue_operation(parent, job(parent))
+
+
+def test_enqueue_operation_bounds_per_user_backlog_but_allows_duplicate(tmp_path: Path) -> None:
+    _, factory, clock = setup_service(tmp_path)
+    service = DurableJobService(
+        lambda: SQLiteUnitOfWork(factory),
+        clock,
+        Ids(),
+        max_unfinished_per_user=1,
+    )
+    first = operation(1)
+    queued, created = service.enqueue_operation(first, job(first, 1))
+
+    assert created is True
+    duplicate, duplicate_created = service.enqueue_operation(first, job(first, 2))
+    assert duplicate == queued
+    assert duplicate_created is False
+    second = operation(2)
+    with pytest.raises(LimitExceededError, match="unfinished"):
+        service.enqueue_operation(second, job(second, 2))
+
+
+@pytest.mark.parametrize("value", [0, -1, True])
+def test_durable_service_validates_backlog_limit(tmp_path: Path, value: int) -> None:
+    _, factory, clock = setup_service(tmp_path)
+    with pytest.raises(ValidationError, match="unfinished operation limit"):
+        DurableJobService(
+            lambda: SQLiteUnitOfWork(factory),
+            clock,
+            Ids(),
+            max_unfinished_per_user=value,
+        )
 
 
 def test_claim_rejects_job_whose_operation_became_terminal(tmp_path: Path) -> None:

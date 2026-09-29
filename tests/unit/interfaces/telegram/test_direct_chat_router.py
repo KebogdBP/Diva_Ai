@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from diva.core.errors import ValidationError
+from diva.core.errors import LimitExceededError, ValidationError
 from diva.core.identifiers import ChatId, UserId
 from diva.intelligence.chat import ChatModelResponse
 from diva.interfaces.telegram.conversation_sessions import (
@@ -217,6 +217,44 @@ def test_empty_prompt_is_rejected_before_provider_call() -> None:
         asyncio.run(
             handle_chat_prompt(_message(" "), Chat(), sessions, UserId(42), ChatId(100), " ")
         )
+
+
+def test_direct_chat_rejects_parallel_user_and_global_provider_load() -> None:
+    sessions = DirectChatSessions(AIConversationSessions(), max_active_requests=1)
+    first_user, second_user, chat_id = UserId(42), UserId(43), ChatId(100)
+    sessions.begin_request(first_user, chat_id)
+
+    with pytest.raises(LimitExceededError, match="already active"):
+        sessions.begin_request(first_user, chat_id)
+    with pytest.raises(LimitExceededError, match="capacity"):
+        sessions.begin_request(second_user, chat_id)
+
+    sessions.end_request(first_user, chat_id)
+    sessions.begin_request(second_user, chat_id)
+    sessions.end_request(second_user, chat_id)
+
+
+def test_direct_chat_releases_admission_after_provider_failure() -> None:
+    class FailingChat:
+        async def answer(self, history, prompt):
+            raise RuntimeError("provider failed")
+
+    sessions = DirectChatSessions(AIConversationSessions(), max_active_requests=1)
+    user_id, chat_id = UserId(42), ChatId(100)
+    with pytest.raises(RuntimeError, match="provider failed"):
+        asyncio.run(
+            handle_chat_prompt(
+                _message("Привет"),
+                FailingChat(),  # type: ignore[arg-type]
+                sessions,
+                user_id,
+                chat_id,
+                "Привет",
+            )
+        )
+
+    sessions.begin_request(user_id, chat_id)
+    sessions.end_request(user_id, chat_id)
 
 
 def test_unbroken_long_answer_uses_hard_telegram_chunks() -> None:

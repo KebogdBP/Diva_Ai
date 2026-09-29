@@ -519,3 +519,15 @@ CI должен автоматически проверять:
 - audit/usage события;
 - feature flag;
 - обновлённые Vision/Roadmap/Status при необходимости.
+
+## 18. Security boundaries
+
+- Telegram long polling не создаёт публичный listener Diva_Ai; все входящие updates проходят
+  bounded concurrency, global/per-user flood control и синтаксическую валидацию.
+- Durable admission ограничивает backlog одного пользователя до значения конфигурации до записи
+  новой operation/job. Duplicate idempotency key всегда возвращает существующую работу.
+- Недоверенный URL, файл или archive проверяется до дорогой обработки; ownership проверяется до
+  чтения Artifact/Transcript и до постановки связанной задачи.
+- Проверка готовности и deployment smoke остаются строгими, а runtime запускается в non-root
+  systemd sandbox с минимальными filesystem, capability и resource permissions.
+- Подробная модель угроз, остаточные риски и incident response находятся в `SECURITY.md`.

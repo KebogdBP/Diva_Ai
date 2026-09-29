@@ -149,6 +149,7 @@ def test_every_redirect_target_is_revalidated_for_ssrf() -> None:
     [
         "file:///etc/passwd",
         "https://user:password@example.com/file",
+        "https://example.com:8443/file",
         "http://example.com:99999/file",
     ],
 )

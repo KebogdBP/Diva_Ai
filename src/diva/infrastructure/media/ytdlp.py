@@ -44,6 +44,7 @@ _MIME_TYPES = {
     ".webm": "video/webm",
 }
 _AUDIO_SUFFIXES = (".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav")
+_ALLOWED_PUBLIC_PORTS = frozenset({80, 443})
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +71,7 @@ class YtDlpAdapter:
         ffprobe_executable: str = "ffprobe",
         javascript_runtime: str = "deno",
         embedded_audio_resolver: EmbeddedAudioResolver | None = None,
+        allowed_private_hosts: frozenset[str] = frozenset(),
     ) -> None:
         if (
             max_playlist_items <= 0
@@ -89,6 +91,7 @@ class YtDlpAdapter:
         self._ffprobe_executable = ffprobe_executable
         self._javascript_runtime = javascript_runtime.strip()
         self._embedded_audio_resolver = embedded_audio_resolver
+        self._allowed_private_hosts = allowed_private_hosts
 
     def download(
         self,
@@ -111,6 +114,7 @@ class YtDlpAdapter:
             self._ffprobe_executable,
             self._javascript_runtime,
             self._embedded_audio_resolver,
+            self._allowed_private_hosts,
         )
 
 
@@ -129,6 +133,7 @@ class _YtDlpContentSource:
         ffprobe_executable: str,
         javascript_runtime: str,
         embedded_audio_resolver: EmbeddedAudioResolver | None,
+        allowed_private_hosts: frozenset[str],
     ) -> None:
         self._runner = runner
         self._resolver = resolver
@@ -142,13 +147,18 @@ class _YtDlpContentSource:
         self._ffprobe_executable = ffprobe_executable
         self._javascript_runtime = javascript_runtime
         self._embedded_audio_resolver = embedded_audio_resolver or self._resolve_embedded_audio
+        self._allowed_private_hosts = allowed_private_hosts
 
     def open(self) -> AbstractAsyncContextManager[IncomingContent]:
         return self._open()
 
     @asynccontextmanager
     async def _open(self) -> AsyncIterator[IncomingContent]:
-        await validate_public_media_url(self._job.url, self._resolver)
+        await validate_public_media_url(
+            self._job.url,
+            self._resolver,
+            allowed_private_hosts=self._allowed_private_hosts,
+        )
         with tempfile.TemporaryDirectory(prefix="diva-download-") as directory:
             root = Path(directory)
             template = root / "%(title,fulltitle,id|media).180B [%(id|source).40B].%(ext)s"
@@ -170,7 +180,11 @@ class _YtDlpContentSource:
                     else:
                         embedded_url = embedded_audio.url
                         embedded_title = embedded_audio.title
-                    await validate_public_media_url(embedded_url, self._resolver)
+                    await validate_public_media_url(
+                        embedded_url,
+                        self._resolver,
+                        allowed_private_hosts=self._allowed_private_hosts,
+                    )
                     _discard_partial_outputs(root)
                     argv = self._download_argv(
                         template,
@@ -276,7 +290,10 @@ class _YtDlpContentSource:
         return argv
 
     async def _resolve_embedded_audio(self, page_url: str) -> EmbeddedAudio | None:
-        guarded_resolver = GuardedAiohttpResolver(self._resolver, frozenset())
+        guarded_resolver = GuardedAiohttpResolver(
+            self._resolver,
+            self._allowed_private_hosts,
+        )
         connector = aiohttp.TCPConnector(resolver=guarded_resolver, use_dns_cache=False)
         timeout = aiohttp.ClientTimeout(total=min(self._job.timeout.total_seconds(), 30))
         try:
@@ -302,7 +319,11 @@ class _YtDlpContentSource:
         parser = _EmbeddedAudioParser(page_url)
         parser.feed(content.decode(response.charset or "utf-8", errors="replace"))
         for candidate in parser.candidates:
-            await validate_public_media_url(candidate, self._resolver)
+            await validate_public_media_url(
+                candidate,
+                self._resolver,
+                allowed_private_hosts=self._allowed_private_hosts,
+            )
             return EmbeddedAudio(candidate, parser.title)
         return None
 
@@ -483,7 +504,12 @@ def _discard_partial_outputs(root: Path) -> None:
             path.unlink(missing_ok=True)
 
 
-async def validate_public_media_url(url: str, resolver: AddressResolver) -> None:
+async def validate_public_media_url(
+    url: str,
+    resolver: AddressResolver,
+    *,
+    allowed_private_hosts: frozenset[str] = frozenset(),
+) -> None:
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or parsed.hostname is None:
         raise ValidationError("only absolute HTTP(S) download URLs are allowed")
@@ -493,8 +519,13 @@ async def validate_public_media_url(url: str, resolver: AddressResolver) -> None
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError as error:
         raise ValidationError("download URL port is invalid") from error
+    if port not in _ALLOWED_PUBLIC_PORTS and parsed.hostname not in allowed_private_hosts:
+        raise ValidationError("download URL uses a disallowed public port")
     addresses = await resolver.resolve(parsed.hostname, port)
-    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+    if not addresses or (
+        parsed.hostname not in allowed_private_hosts
+        and any(not ipaddress.ip_address(address).is_global for address in addresses)
+    ):
         raise ValidationError("download URL resolves to a non-public address")
 
 

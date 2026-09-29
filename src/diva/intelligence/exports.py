@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from io import BytesIO
 from pathlib import Path
-from xml.sax.saxutils import escape
+
+# This helper escapes generated output and never parses untrusted XML.
+from xml.sax.saxutils import escape  # nosec B406
 
 from docx import Document
 from docx.enum.section import WD_SECTION_START

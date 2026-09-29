@@ -20,3 +20,4 @@ ADR фиксирует значимое решение, его контекст,
 - [ADR-0012: versioned advanced AI routing](0012-versioned-advanced-ai-routing.md)
 - [ADR-0013: measured single-host scale and operations](0013-measured-single-host-operations.md)
 - [ADR-0014: bounded direct chat with free-first routing](0014-bounded-direct-chat.md)
+- [ADR-0015: многоуровневый admission control и sandbox процесса](0015-layered-admission-and-runtime-sandbox.md)

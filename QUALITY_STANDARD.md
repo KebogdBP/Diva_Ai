@@ -311,8 +311,9 @@ Fixtures:
 5. tests с branch coverage;
 6. migration test;
 7. package build/import smoke;
-8. dependency audit;
-9. CodeQL/code scanning, если доступен.
+8. `pip-audit` для runtime dependency tree;
+9. Bandit для production package;
+10. CodeQL/code scanning, если доступен.
 
 Нельзя добавлять общий ignore для устранения одного предупреждения. Исключение максимально узкое и объяснено.
 
@@ -330,7 +331,7 @@ Fixtures:
 - integration tests;
 - migration test;
 - build/import smoke;
-- dependency audit.
+- dependency audit и Bandit.
 
 ### На main
 
@@ -473,4 +474,3 @@ Merge запрещён, если:
 - GitHub Actions for Python: <https://docs.github.com/en/actions/tutorials/build-and-test-code/python>
 - Dependabot version updates: <https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-version-updates>
 - CodeQL code scanning: <https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning>
-

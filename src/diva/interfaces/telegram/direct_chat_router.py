@@ -13,7 +13,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command
 from aiogram.types import ForceReply, Message
 
-from diva.core.errors import ValidationError
+from diva.core.errors import LimitExceededError, ValidationError
 from diva.core.identifiers import ChatId, UserId
 from diva.intelligence.chat import ChatMessage, ChatRole, DirectChatService
 from diva.interfaces.telegram.common_router import MENU_CHAT
@@ -55,17 +55,29 @@ class DirectChatSessions:
         max_sessions: int = 1_000,
         max_messages: int = 20,
         max_characters: int = 16_000,
+        max_active_requests: int = 4,
         monotonic: MonotonicClock = time.monotonic,
     ) -> None:
-        if min(ttl_seconds, max_sessions, max_messages, max_characters) <= 0:
+        if (
+            min(
+                ttl_seconds,
+                max_sessions,
+                max_messages,
+                max_characters,
+                max_active_requests,
+            )
+            <= 0
+        ):
             raise ValueError("direct chat session limits must be positive")
         self._modes = modes
         self._ttl_seconds = ttl_seconds
         self._max_sessions = max_sessions
         self._max_messages = max_messages
         self._max_characters = max_characters
+        self._max_active_requests = max_active_requests
         self._monotonic = monotonic
         self._items: dict[tuple[int, int], _History] = {}
+        self._active_requests: set[tuple[int, int]] = set()
 
     def active(self, user_id: UserId, chat_id: ChatId) -> bool:
         self._purge_expired()
@@ -127,6 +139,17 @@ class DirectChatSessions:
         if current is not None and current.kind is ConversationKind.GENERAL:
             self._modes.clear(user_id, chat_id)
         self._items.pop((user_id.value, chat_id.value), None)
+
+    def begin_request(self, user_id: UserId, chat_id: ChatId) -> None:
+        key = (user_id.value, chat_id.value)
+        if key in self._active_requests:
+            raise LimitExceededError("a direct chat request is already active")
+        if len(self._active_requests) >= self._max_active_requests:
+            raise LimitExceededError("direct chat is temporarily at capacity")
+        self._active_requests.add(key)
+
+    def end_request(self, user_id: UserId, chat_id: ChatId) -> None:
+        self._active_requests.discard((user_id.value, chat_id.value))
 
     def _make_room(self) -> None:
         if len(self._items) < self._max_sessions:
@@ -221,9 +244,13 @@ async def handle_chat_prompt(
     if not normalized:
         raise ValidationError("Вопрос не может быть пустым")
     sessions.ensure(user_id, chat_id)
-    if message.bot is not None:
-        await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
-    response = await chat.answer(sessions.history(user_id, chat_id), normalized)
+    sessions.begin_request(user_id, chat_id)
+    try:
+        if message.bot is not None:
+            await message.bot.send_chat_action(chat_id=message.chat.id, action="typing")
+        response = await chat.answer(sessions.history(user_id, chat_id), normalized)
+    finally:
+        sessions.end_request(user_id, chat_id)
     sessions.record(user_id, chat_id, normalized, response.text)
     chunks = _split_message(response.text)
     for chunk in chunks[:-1]:

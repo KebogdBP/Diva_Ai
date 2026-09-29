@@ -36,13 +36,26 @@ class TelegramApplication:
     bot: Bot
     dispatcher: Dispatcher
     background_services: tuple[BackgroundService, ...] = ()
+    update_concurrency_limit: int = 32
+
+    def __post_init__(self) -> None:
+        if self.update_concurrency_limit <= 0:
+            raise ValueError("Telegram update concurrency limit must be positive")
 
     async def run(self) -> None:
         """Poll until stopped and always release the HTTP session."""
         tasks: list[asyncio.Task[None]] = []
         try:
             await self.bot.set_my_commands(_BOT_COMMANDS)
-            tasks.append(asyncio.create_task(self.dispatcher.start_polling(self.bot)))
+            tasks.append(
+                asyncio.create_task(
+                    self.dispatcher.start_polling(
+                        self.bot,
+                        allowed_updates=self.dispatcher.resolve_used_update_types(),
+                        tasks_concurrency_limit=self.update_concurrency_limit,
+                    )
+                )
+            )
             tasks.extend(asyncio.create_task(service.run()) for service in self.background_services)
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:

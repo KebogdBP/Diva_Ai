@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
+import pytest
 from aiogram.types import CallbackQuery, Chat, Message, User
 
 from diva.core.errors import ValidationError
@@ -13,6 +14,7 @@ from diva.core.identifiers import ChatId, UserId
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
     ErrorBoundaryMiddleware,
+    TelegramFloodProtectionMiddleware,
     UserContextMiddleware,
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
@@ -20,12 +22,12 @@ from diva.interfaces.telegram.presenters import RussianPresenter
 CORRELATION_ID = UUID("10000000-0000-4000-8000-000000000001")
 
 
-def _message(*, with_user: bool = True) -> Message:
+def _message(*, with_user: bool = True, user_id: int = 42) -> Message:
     return Message(
         message_id=1,
         date=datetime(2026, 9, 23, tzinfo=UTC),
         chat=Chat(id=100, type="private"),
-        from_user=User(id=42, is_bot=False, first_name="Igor") if with_user else None,
+        from_user=User(id=user_id, is_bot=False, first_name="Igor") if with_user else None,
         text="/start",
     )
 
@@ -107,3 +109,86 @@ def test_error_boundary_maps_known_and_unknown_errors(monkeypatch: Any) -> None:
     assert "диагностики" in unknown_text
     logger.error.assert_called_once()
     assert "private failure" not in str(logger.error.call_args)
+
+
+def test_flood_protection_limits_user_burst_and_recovers(monkeypatch: Any) -> None:
+    now = [0.0]
+    answer = AsyncMock()
+    monkeypatch.setattr(Message, "answer", answer)
+    middleware = TelegramFloodProtectionMiddleware(
+        user_rate_per_minute=60,
+        user_burst=2,
+        global_rate_per_minute=600,
+        global_burst=10,
+        warning_cooldown_seconds=30,
+        monotonic=lambda: now[0],
+    )
+    handler = AsyncMock(return_value="ok")
+    message = _message()
+
+    assert asyncio.run(middleware(handler, message, {})) == "ok"  # type: ignore[arg-type]
+    assert asyncio.run(middleware(handler, message, {})) == "ok"  # type: ignore[arg-type]
+    assert asyncio.run(middleware(handler, message, {})) is None  # type: ignore[arg-type]
+    assert asyncio.run(middleware(handler, message, {})) is None  # type: ignore[arg-type]
+    assert handler.await_count == 2
+    assert answer.await_count == 1
+
+    now[0] = 1.0
+    assert asyncio.run(middleware(handler, message, {})) == "ok"  # type: ignore[arg-type]
+
+
+def test_flood_protection_drops_global_flood_silently(monkeypatch: Any) -> None:
+    answer = AsyncMock()
+    monkeypatch.setattr(Message, "answer", answer)
+    middleware = TelegramFloodProtectionMiddleware(
+        user_rate_per_minute=600,
+        user_burst=10,
+        global_rate_per_minute=60,
+        global_burst=1,
+        monotonic=lambda: 0.0,
+    )
+    handler = AsyncMock(return_value="ok")
+
+    assert asyncio.run(middleware(handler, _message(), {})) == "ok"  # type: ignore[arg-type]
+    assert asyncio.run(middleware(handler, _message(), {})) is None  # type: ignore[arg-type]
+    answer.assert_not_awaited()
+
+
+def test_user_flood_cannot_exhaust_global_bucket(monkeypatch: Any) -> None:
+    answer = AsyncMock()
+    monkeypatch.setattr(Message, "answer", answer)
+    middleware = TelegramFloodProtectionMiddleware(
+        user_rate_per_minute=60,
+        user_burst=1,
+        global_rate_per_minute=60,
+        global_burst=2,
+        monotonic=lambda: 0.0,
+    )
+    handler = AsyncMock(return_value="ok")
+
+    assert asyncio.run(middleware(handler, _message(user_id=1), {})) == "ok"  # type: ignore[arg-type]
+    assert asyncio.run(middleware(handler, _message(user_id=1), {})) is None  # type: ignore[arg-type]
+    assert asyncio.run(middleware(handler, _message(user_id=2), {})) == "ok"  # type: ignore[arg-type]
+    assert handler.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"user_rate_per_minute": 0},
+        {"user_burst": 0},
+        {"global_rate_per_minute": 0},
+        {"global_burst": 0},
+        {"max_tracked_users": 0},
+    ],
+)
+def test_flood_protection_validates_limits(kwargs: dict[str, int]) -> None:
+    limits = {
+        "user_rate_per_minute": 60,
+        "user_burst": 10,
+        "global_rate_per_minute": 1_200,
+        "global_burst": 100,
+        **kwargs,
+    }
+    with pytest.raises(ValueError, match="positive"):
+        TelegramFloodProtectionMiddleware(**limits)

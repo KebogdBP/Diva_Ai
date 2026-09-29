@@ -20,10 +20,30 @@ KillMode=control-group
 UMask=0077
 
 NoNewPrivileges=true
+CapabilityBoundingSet=
+LockPersonality=true
 PrivateTmp=true
+PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+RemoveIPC=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
 ReadWritePaths=/srv/apps/diva-ai/var
+LimitNOFILE=4096
+TasksMax=256
+CPUQuota=300%
+MemoryHigh=1536M
+MemoryMax=2560M
 
 [Install]
 WantedBy=multi-user.target

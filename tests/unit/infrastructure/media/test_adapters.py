@@ -533,6 +533,7 @@ def test_ytdlp_rejects_unsafe_or_invalid_results(current_job, outputs, returncod
     [
         ("https://user:pass@example.com/a", ("93.184.216.34",)),
         ("https://example.com:bad/a", ("93.184.216.34",)),
+        ("https://example.com:8443/a", ("93.184.216.34",)),
         ("https://example.com/a", ()),
         ("https://example.com/a", ("127.0.0.1",)),
     ],

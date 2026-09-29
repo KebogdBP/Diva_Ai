@@ -40,6 +40,12 @@ def test_systemd_units_have_resilient_restart_hardening_and_daily_restore_drill(
     assert "RestartSec=30s" in service
     assert "current/.venv/bin:/usr/local/sbin" in service
     assert "NoNewPrivileges=true" in service
+    assert "CapabilityBoundingSet=\n" in service
+    assert "PrivateDevices=true" in service
+    assert "ProtectKernelTunables=true" in service
+    assert "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" in service
+    assert "TasksMax=256" in service
+    assert "MemoryMax=2560M" in service
     assert "--backup-now" in backup
     assert "OnCalendar=daily" in timer
 

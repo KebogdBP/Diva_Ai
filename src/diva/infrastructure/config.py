@@ -75,6 +75,12 @@ class Settings:
     otel_endpoint: str | None = None
     otel_service_name: str = "diva-ai"
     telegram_request_timeout_seconds: int = 60
+    telegram_user_rate_per_minute: int = 60
+    telegram_user_rate_burst: int = 10
+    telegram_global_rate_per_minute: int = 1_200
+    telegram_global_rate_burst: int = 100
+    telegram_update_concurrency: int = 32
+    durable_max_unfinished_per_user: int = 2
     telegram_common_enabled: bool = True
     telegram_file_intake_enabled: bool = True
     billing_enabled: bool = False
@@ -144,6 +150,12 @@ class Settings:
             f"otel_endpoint=<{('configured' if self.otel_endpoint else 'not configured')}>, "
             f"otel_service_name={self.otel_service_name!r}, "
             f"telegram_request_timeout_seconds={self.telegram_request_timeout_seconds!r}, "
+            f"telegram_user_rate_per_minute={self.telegram_user_rate_per_minute!r}, "
+            f"telegram_user_rate_burst={self.telegram_user_rate_burst!r}, "
+            f"telegram_global_rate_per_minute={self.telegram_global_rate_per_minute!r}, "
+            f"telegram_global_rate_burst={self.telegram_global_rate_burst!r}, "
+            f"telegram_update_concurrency={self.telegram_update_concurrency!r}, "
+            f"durable_max_unfinished_per_user={self.durable_max_unfinished_per_user!r}, "
             f"telegram_common_enabled={self.telegram_common_enabled!r}, "
             f"telegram_file_intake_enabled={self.telegram_file_intake_enabled!r}, "
             f"billing_enabled={self.billing_enabled!r}, "
@@ -475,6 +487,36 @@ def load_settings(
             source,
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS",
             default=60,
+        ),
+        telegram_user_rate_per_minute=_parse_positive_integer(
+            source,
+            "DIVA_TELEGRAM_USER_RATE_PER_MINUTE",
+            default=60,
+        ),
+        telegram_user_rate_burst=_parse_positive_integer(
+            source,
+            "DIVA_TELEGRAM_USER_RATE_BURST",
+            default=10,
+        ),
+        telegram_global_rate_per_minute=_parse_positive_integer(
+            source,
+            "DIVA_TELEGRAM_GLOBAL_RATE_PER_MINUTE",
+            default=1_200,
+        ),
+        telegram_global_rate_burst=_parse_positive_integer(
+            source,
+            "DIVA_TELEGRAM_GLOBAL_RATE_BURST",
+            default=100,
+        ),
+        telegram_update_concurrency=_parse_positive_integer(
+            source,
+            "DIVA_TELEGRAM_UPDATE_CONCURRENCY",
+            default=32,
+        ),
+        durable_max_unfinished_per_user=_parse_positive_integer(
+            source,
+            "DIVA_MAX_UNFINISHED_OPERATIONS_PER_USER",
+            default=2,
         ),
         telegram_common_enabled=_parse_boolean(
             source,

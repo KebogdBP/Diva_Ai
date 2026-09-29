@@ -43,6 +43,12 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.otel_endpoint is None
     assert settings.otel_service_name == "diva-ai"
     assert settings.telegram_request_timeout_seconds == 60
+    assert settings.telegram_user_rate_per_minute == 60
+    assert settings.telegram_user_rate_burst == 10
+    assert settings.telegram_global_rate_per_minute == 1_200
+    assert settings.telegram_global_rate_burst == 100
+    assert settings.telegram_update_concurrency == 32
+    assert settings.durable_max_unfinished_per_user == 2
     assert settings.telegram_common_enabled is True
     assert settings.telegram_file_intake_enabled is True
     assert settings.billing_enabled is False
@@ -73,6 +79,12 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_PERSONA_STICKER_ID": " diva-sticker-file-id ",
             "MEDIA_PROXY_URL": " http://127.0.0.1:10811/ ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
+            "DIVA_TELEGRAM_USER_RATE_PER_MINUTE": "30",
+            "DIVA_TELEGRAM_USER_RATE_BURST": "5",
+            "DIVA_TELEGRAM_GLOBAL_RATE_PER_MINUTE": "600",
+            "DIVA_TELEGRAM_GLOBAL_RATE_BURST": "50",
+            "DIVA_TELEGRAM_UPDATE_CONCURRENCY": "16",
+            "DIVA_MAX_UNFINISHED_OPERATIONS_PER_USER": "7",
             "OPENAI_API_KEY": " openai-secret ",
             "OPENROUTER_API_KEY": " openrouter-secret ",
             "OPENAI_PROXY_URL": " http://127.0.0.1:10811/ ",
@@ -125,6 +137,12 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_persona_sticker_id == "diva-sticker-file-id"
     assert settings.media_proxy_url == "http://127.0.0.1:10811"
     assert settings.telegram_request_timeout_seconds == 90
+    assert settings.telegram_user_rate_per_minute == 30
+    assert settings.telegram_user_rate_burst == 5
+    assert settings.telegram_global_rate_per_minute == 600
+    assert settings.telegram_global_rate_burst == 50
+    assert settings.telegram_update_concurrency == 16
+    assert settings.durable_max_unfinished_per_user == 7
     assert settings.openai_api_key == "openai-secret"
     assert settings.openrouter_api_key == "openrouter-secret"
     assert settings.openai_proxy_url == "http://127.0.0.1:10811"
@@ -192,6 +210,12 @@ def test_load_settings_normalizes_values() -> None:
         ("MEDIA_PROXY_URL", "localhost:10811", "absolute HTTP"),
         ("MEDIA_PROXY_URL", "http://user:pass@localhost", "credentials"),
         ("TELEGRAM_REQUEST_TIMEOUT_SECONDS", "0", "positive integer"),
+        ("DIVA_TELEGRAM_USER_RATE_PER_MINUTE", "0", "positive integer"),
+        ("DIVA_TELEGRAM_USER_RATE_BURST", "-1", "positive integer"),
+        ("DIVA_TELEGRAM_GLOBAL_RATE_PER_MINUTE", "invalid", "positive integer"),
+        ("DIVA_TELEGRAM_GLOBAL_RATE_BURST", "0", "positive integer"),
+        ("DIVA_TELEGRAM_UPDATE_CONCURRENCY", "0", "positive integer"),
+        ("DIVA_MAX_UNFINISHED_OPERATIONS_PER_USER", "0", "positive integer"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "localhost", "absolute HTTP"),
         ("OPENAI_TRANSCRIPTION_ENDPOINT", "http://u:p@localhost", "credentials"),
         ("OPENAI_RESPONSES_ENDPOINT", "localhost", "absolute HTTP"),

@@ -204,26 +204,31 @@ class SQLiteOperationRepository(OperationRepository):
     ) -> list[Operation]:
         if limit <= 0:
             raise ValidationError("operation list limit must be positive")
-        parameters: list[str | int] = [owner_user_id.value]
-        unfinished_clause = ""
         if unfinished_only:
             terminal = (
                 OperationStatus.SUCCEEDED.value,
                 OperationStatus.FAILED.value,
                 OperationStatus.CANCELLED.value,
             )
-            unfinished_clause = "AND status NOT IN (?, ?, ?)"
-            parameters.extend(terminal)
-        parameters.append(limit)
-        rows = self._connection.execute(
-            f"""
-            SELECT * FROM operations
-            WHERE owner_user_id = ? {unfinished_clause}
-            ORDER BY created_at DESC, id DESC
-            LIMIT ?
-            """,  # noqa: S608 - only a fixed internal clause is interpolated
-            parameters,
-        ).fetchall()
+            rows = self._connection.execute(
+                """
+                SELECT * FROM operations
+                WHERE owner_user_id = ? AND status NOT IN (?, ?, ?)
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (owner_user_id.value, *terminal, limit),
+            ).fetchall()
+        else:
+            rows = self._connection.execute(
+                """
+                SELECT * FROM operations
+                WHERE owner_user_id = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (owner_user_id.value, limit),
+            ).fetchall()
         return [_operation_from_row(row) for row in rows]
 
 

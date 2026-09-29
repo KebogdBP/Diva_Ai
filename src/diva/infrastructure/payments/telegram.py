@@ -20,5 +20,6 @@ class TelegramStarsInvoiceSender:
             payload=invoice.payload,
             currency="XTR",
             prices=[LabeledPrice(label=invoice.label, amount=invoice.amount_stars)],
-            provider_token="",
+            # Telegram Stars requires an empty provider token.
+            provider_token="",  # nosec B106
         )

@@ -11,7 +11,14 @@ from typing import Protocol
 from diva.application.ports.repositories import BillingRepository
 from diva.application.ports.transactions import UnitOfWork
 from diva.core.capabilities import ResourceClass
-from diva.core.errors import ConflictError, DivaError, ErrorCode, NotFoundError, ValidationError
+from diva.core.errors import (
+    ConflictError,
+    DivaError,
+    ErrorCode,
+    LimitExceededError,
+    NotFoundError,
+    ValidationError,
+)
 from diva.core.events import OperationEvent
 from diva.core.identifiers import EventId, JobId, OperationId, UserId, UuidFactory
 from diva.core.jobs import Job, JobLease, JobStatus
@@ -95,12 +102,16 @@ class DurableJobService:
         *,
         retry_policy: RetryPolicy = RetryPolicy(),
         billing_lifecycle: BillingLifecycle | None = None,
+        max_unfinished_per_user: int = 2,
     ) -> None:
+        if isinstance(max_unfinished_per_user, bool) or max_unfinished_per_user <= 0:
+            raise ValidationError("unfinished operation limit must be a positive integer")
         self._unit_of_work_factory = unit_of_work_factory
         self._clock = clock
         self._uuid_factory = uuid_factory
         self._retry_policy = retry_policy
         self._billing_lifecycle = billing_lifecycle
+        self._max_unfinished_per_user = max_unfinished_per_user
 
     def enqueue(self, job: Job) -> None:
         with self._unit_of_work_factory() as unit_of_work:
@@ -118,6 +129,20 @@ class DurableJobService:
         if job.operation_id != operation.id:
             raise ValidationError("job must belong to the enqueued operation")
         with self._unit_of_work_factory() as unit_of_work:
+            existing = unit_of_work.operations.get_by_idempotency_key(operation.idempotency_key)
+            if existing is not None:
+                jobs = unit_of_work.jobs.list_for_operation(existing.id)
+                if not jobs:
+                    raise ConflictError("duplicate operation has no durable job")
+                unit_of_work.commit()
+                return jobs[0], False
+            unfinished = unit_of_work.operations.list_for_owner(
+                operation.owner_user_id,
+                limit=self._max_unfinished_per_user,
+                unfinished_only=True,
+            )
+            if len(unfinished) >= self._max_unfinished_per_user:
+                raise LimitExceededError("too many unfinished operations for this user")
             persisted, created = unit_of_work.operations.get_or_add(operation)
             if not created:
                 jobs = unit_of_work.jobs.list_for_operation(persisted.id)

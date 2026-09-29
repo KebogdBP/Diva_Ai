@@ -15,6 +15,7 @@ from diva.application.ports.files import ArtifactStore
 from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.artifacts import Artifact
 from diva.core.errors import LimitExceededError, UnsupportedInputError
+from diva.infrastructure.archive import validate_zip_archive
 from diva.intelligence.document_ai import OCRPage, OCRResult
 
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -33,8 +34,12 @@ class LocalOCRProvider:
         max_characters: int = 500_000,
         timeout: timedelta = timedelta(minutes=2),
         languages: str = "eng+rus",
+        max_archive_entries: int = 10_000,
+        max_archive_uncompressed_bytes: int = 500 * 1024 * 1024,
     ) -> None:
-        if max_pages <= 0 or max_characters <= 0 or timeout <= timedelta(0):
+        if min(
+            max_pages, max_characters, max_archive_entries, max_archive_uncompressed_bytes
+        ) <= 0 or timeout <= timedelta(0):
             raise ValueError("local OCR limits must be positive")
         if not languages.strip() or any(character.isspace() for character in languages):
             raise ValueError("OCR languages must be a non-empty tesseract language expression")
@@ -44,6 +49,8 @@ class LocalOCRProvider:
         self._max_characters = max_characters
         self._timeout = timeout
         self._languages = languages
+        self._max_archive_entries = max_archive_entries
+        self._max_archive_uncompressed_bytes = max_archive_uncompressed_bytes
 
     async def recognize(self, artifact: Artifact) -> OCRResult:
         if artifact.mime_type == "text/plain":
@@ -91,8 +98,13 @@ class LocalOCRProvider:
         except Exception as error:
             raise UnsupportedInputError("PDF cannot be read for OCR") from error
 
-    @staticmethod
-    def _docx_text(path: Path) -> str:
+    def _docx_text(self, path: Path) -> str:
+        validate_zip_archive(
+            path,
+            max_entries=self._max_archive_entries,
+            max_uncompressed_bytes=self._max_archive_uncompressed_bytes,
+            required_entry="word/document.xml",
+        )
         try:
             return "\n".join(paragraph.text for paragraph in Document(str(path)).paragraphs)
         except Exception as error:
