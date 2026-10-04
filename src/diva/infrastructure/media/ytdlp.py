@@ -70,6 +70,7 @@ class YtDlpAdapter:
         ffmpeg_executable: str = "ffmpeg",
         ffprobe_executable: str = "ffprobe",
         javascript_runtime: str = "deno",
+        external_downloader: str | None = None,
         embedded_audio_resolver: EmbeddedAudioResolver | None = None,
         allowed_private_hosts: frozenset[str] = frozenset(),
     ) -> None:
@@ -78,6 +79,7 @@ class YtDlpAdapter:
             or chunk_size <= 0
             or concurrent_fragments <= 0
             or not javascript_runtime.strip()
+            or (external_downloader is not None and not external_downloader.strip())
         ):
             raise ValidationError("yt-dlp limits must be positive")
         self._runner = runner
@@ -90,6 +92,9 @@ class YtDlpAdapter:
         self._ffmpeg_executable = ffmpeg_executable
         self._ffprobe_executable = ffprobe_executable
         self._javascript_runtime = javascript_runtime.strip()
+        self._external_downloader = (
+            external_downloader.strip() if external_downloader is not None else None
+        )
         self._embedded_audio_resolver = embedded_audio_resolver
         self._allowed_private_hosts = allowed_private_hosts
 
@@ -113,6 +118,7 @@ class YtDlpAdapter:
             self._ffmpeg_executable,
             self._ffprobe_executable,
             self._javascript_runtime,
+            self._external_downloader,
             self._embedded_audio_resolver,
             self._allowed_private_hosts,
         )
@@ -132,6 +138,7 @@ class _YtDlpContentSource:
         ffmpeg_executable: str,
         ffprobe_executable: str,
         javascript_runtime: str,
+        external_downloader: str | None,
         embedded_audio_resolver: EmbeddedAudioResolver | None,
         allowed_private_hosts: frozenset[str],
     ) -> None:
@@ -146,6 +153,7 @@ class _YtDlpContentSource:
         self._ffmpeg_executable = ffmpeg_executable
         self._ffprobe_executable = ffprobe_executable
         self._javascript_runtime = javascript_runtime
+        self._external_downloader = external_downloader
         self._embedded_audio_resolver = embedded_audio_resolver or self._resolve_embedded_audio
         self._allowed_private_hosts = allowed_private_hosts
 
@@ -264,6 +272,8 @@ class _YtDlpContentSource:
             argv.append("--no-playlist")
         if self._proxy_url is not None:
             argv.extend(("--proxy", self._proxy_url))
+        if self._external_downloader is not None:
+            argv.extend(("--external-downloader", self._external_downloader))
         if referer is not None:
             argv.extend(("--referer", referer))
         if self._job.kind is MediaKind.AUDIO:

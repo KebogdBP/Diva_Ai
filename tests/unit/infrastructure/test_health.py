@@ -95,3 +95,29 @@ def test_media_health_requires_deno_runtime(tmp_path: Path, monkeypatch: object)
 
     assert not report.healthy
     assert any(check.name == "binary:deno" and not check.healthy for check in report.checks)
+
+
+def test_media_health_requires_aria2c_when_enabled(tmp_path: Path, monkeypatch: object) -> None:
+    settings = load_settings(
+        {
+            "DIVA_DATA_DIR": str(tmp_path),
+            "DIVA_MINIMUM_FREE_DISK_BYTES": "1",
+            "DIVA_DOCUMENT_ENABLED": "false",
+        }
+    )
+    connection = open_connection(tmp_path / "diva.sqlite3")
+    migrate(connection, MIGRATIONS_DIR, applied_at=datetime.now(UTC))
+    connection.close()
+
+    from pytest import MonkeyPatch
+
+    assert isinstance(monkeypatch, MonkeyPatch)
+    monkeypatch.setattr(
+        "diva.infrastructure.health.shutil.which",
+        lambda name: None if name == "aria2c" else f"/usr/bin/{name}",
+    )
+
+    report = check_runtime_health(settings, expected_schema_version=6)
+
+    assert not report.healthy
+    assert any(check.name == "binary:aria2c" and not check.healthy for check in report.checks)

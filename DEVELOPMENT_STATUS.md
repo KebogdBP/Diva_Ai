@@ -503,3 +503,13 @@ backup timer active/enabled; немедленный restore drill заверши
 - Dependency audit не обнаружил известных уязвимостей; Bandit не обнаружил проблем production
   package; поиск известных форматов токенов по Git history не обнаружил секретов. Полный локальный
   gate: 1 316 тестов, 90.17% coverage, Ruff, strict mypy и сборка sdist/wheel.
+
+### 2026-10-04
+
+- Восстановлена загрузка YouTube после отказа прежнего selective media proxy. Diva_Ai повторяет
+  проверенную конфигурацию DIVA: `yt-dlp` выходит напрямую, а media fragments получает системный
+  `aria2c`, что устраняет таймаут страницы через неисправный VPN и HTTP 403 встроенного downloader.
+  `aria2c` включается через `DIVA_MEDIA_USE_ARIA2C`, проверяется runtime health-check и покрыт
+  конфигурационными/adapter/health тестами. Проблемная часовая запись прошла полный download smoke:
+  69.15 MiB скачаны примерно за 75 секунд и преобразованы в MP3. Полный quality gate: 1 317 тестов,
+  90.17% coverage, Ruff и strict mypy.

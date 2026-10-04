@@ -33,6 +33,7 @@ class Settings:
     telegram_local_files_root: Path | None = None
     telegram_persona_sticker_id: str | None = None
     media_proxy_url: str | None = None
+    media_use_aria2c: bool = True
     openai_api_key: str | None = None
     openrouter_api_key: str | None = None
     groq_api_key: str | None = None
@@ -119,6 +120,7 @@ class Settings:
             "telegram_persona_sticker_id="
             f"<{('configured' if self.telegram_persona_sticker_id else 'not configured')}>, "
             f"media_proxy_url=<{('configured' if self.media_proxy_url else 'not configured')}>, "
+            f"media_use_aria2c={self.media_use_aria2c!r}, "
             f"openai_api_key=<{openai_state}>, "
             f"openrouter_api_key=<{openrouter_state}>, "
             f"groq_api_key=<{groq_state}>, "
@@ -444,6 +446,7 @@ def load_settings(
         telegram_local_files_root=Path(raw_local_files_root) if raw_local_files_root else None,
         telegram_persona_sticker_id=raw_persona_sticker_id or None,
         media_proxy_url=media_proxy_url,
+        media_use_aria2c=_parse_boolean(source, "DIVA_MEDIA_USE_ARIA2C", default=True),
         openai_api_key=raw_openai_api_key or None,
         openrouter_api_key=raw_openrouter_api_key or None,
         groq_api_key=raw_groq_api_key or None,

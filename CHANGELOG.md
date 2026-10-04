@@ -6,6 +6,9 @@ All notable changes to Diva_Ai are documented here.
 
 ### Fixed
 
+- YouTube media downloads используют проверенный в DIVA прямой маршрут и системный `aria2c`;
+  неисправный selective proxy больше не блокирует страницу таймаутами, а CDN-потоки не падают
+  с HTTP 403 встроенного downloader.
 - Telegram-ответы больше не показывают UUID операций, внутренние capability names,
   diagnostic reference и `μ-credit`; статусы и подтверждения переписаны понятным языком Diva.
 - Audio download теперь поддерживает страницы с явным встроенным MP3/audio URL, даже если сама

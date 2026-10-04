@@ -95,11 +95,13 @@ media workers и TTL cleanup и всегда закрывает фоновые �
 500 MiB для HTTP и минимальный резерв диска 5 GiB. Эти значения не следует увеличивать без
 измерений на Raspberry Pi.
 
-Phase 5 media engine использует системные FFmpeg/FFprobe и pinned `yt-dlp`. Video и Audio можно
+Phase 5 media engine использует системные FFmpeg/FFprobe, `aria2c` и pinned `yt-dlp`. Video и Audio можно
 независимо отключить через `DIVA_VIDEO_ENABLED` и `DIVA_AUDIO_ENABLED`. Обработка публикует
 нормализованный прогресс в operation events, а отдельное Telegram-сообщение показывает живую
 полосу загрузки, объём, повторные попытки, обработку и завершение. YouTube явно использует Deno и
-совместимый `yt-dlp-ejs` для JavaScript challenges. Если страница не поддерживается `yt-dlp`,
+совместимый `yt-dlp-ejs` для JavaScript challenges. `aria2c` включён через
+`DIVA_MEDIA_USE_ARIA2C=true`: он параллельно получает media fragments и обходит нестабильные
+YouTube CDN-ответы, которые встроенный downloader иногда получает как HTTP 403. Если страница не поддерживается `yt-dlp`,
 аудиозагрузка безопасно ищет явный встроенный MP3/audio URL в HTML и повторяет загрузку с Referer.
 После отправки ссылки Telegram предлагает видео или MP3, затем качество: 480p/720p/1080p для
 видео и 128/192/320 kbps для MP3. Видео можно скачать полностью либо указать начало и конец

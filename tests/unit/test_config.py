@@ -19,6 +19,7 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_local_files_root is None
     assert settings.telegram_persona_sticker_id is None
     assert settings.media_proxy_url is None
+    assert settings.media_use_aria2c is True
     assert settings.openai_api_key is None
     assert settings.openrouter_api_key is None
     assert settings.openai_proxy_url is None
@@ -78,6 +79,7 @@ def test_load_settings_normalizes_values() -> None:
             "TELEGRAM_LOCAL_FILES_ROOT": " /srv/telegram-files ",
             "DIVA_PERSONA_STICKER_ID": " diva-sticker-file-id ",
             "MEDIA_PROXY_URL": " http://127.0.0.1:10811/ ",
+            "DIVA_MEDIA_USE_ARIA2C": " false ",
             "TELEGRAM_REQUEST_TIMEOUT_SECONDS": "90",
             "DIVA_TELEGRAM_USER_RATE_PER_MINUTE": "30",
             "DIVA_TELEGRAM_USER_RATE_BURST": "5",
@@ -136,6 +138,7 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.telegram_local_files_root.as_posix() == "/srv/telegram-files"
     assert settings.telegram_persona_sticker_id == "diva-sticker-file-id"
     assert settings.media_proxy_url == "http://127.0.0.1:10811"
+    assert settings.media_use_aria2c is False
     assert settings.telegram_request_timeout_seconds == 90
     assert settings.telegram_user_rate_per_minute == 30
     assert settings.telegram_user_rate_burst == 5

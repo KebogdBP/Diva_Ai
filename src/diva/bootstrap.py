@@ -309,7 +309,11 @@ def build_telegram_application(
         max_pages=settings.document_max_pages,
         max_inputs=settings.document_max_inputs,
     )
-    downloader = YtDlpAdapter(process_runner, proxy_url=settings.media_proxy_url)
+    downloader = YtDlpAdapter(
+        process_runner,
+        proxy_url=settings.media_proxy_url,
+        external_downloader="aria2c" if settings.media_use_aria2c else None,
+    )
     video_service = VideoService(probe, processor, downloader)
     audio_service = AudioService(probe, processor, downloader)
     telegram_delivery = TelegramArtifactDelivery(

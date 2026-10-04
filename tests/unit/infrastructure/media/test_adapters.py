@@ -332,6 +332,7 @@ def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
         resolver=Resolver(),
         proxy_url="http://127.0.0.1:10811",
         concurrent_fragments=6,
+        external_downloader="aria2c",
     ).download(job(video_height=480))
     asyncio.run(consume(video))
     argv = video_runner.calls[0].argv
@@ -341,6 +342,7 @@ def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
     assert argv[argv.index("--retries") + 1] == "5"
     assert argv[argv.index("--fragment-retries") + 1] == "5"
     assert argv[argv.index("--concurrent-fragments") + 1] == "6"
+    assert argv[argv.index("--external-downloader") + 1] == "aria2c"
 
     audio_runner = DownloadRunner((("mp3", b"audio"),))
     audio = YtDlpAdapter(audio_runner, resolver=Resolver()).download(
