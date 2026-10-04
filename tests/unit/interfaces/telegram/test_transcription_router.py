@@ -106,7 +106,7 @@ def test_url_content_notifier_offers_transcript_and_comment_ai_actions() -> None
     )
 
     asyncio.run(notifier.transcript_ready(100, transcript_id))
-    asyncio.run(notifier.comments_ready(100, artifact_id))
+    asyncio.run(notifier.comments_ready(100, artifact_id, translated=True))
 
     assert bot.send_message.await_count == 2
     transcript_keyboard = bot.send_message.await_args_list[0].kwargs["reply_markup"]
@@ -119,6 +119,7 @@ def test_url_content_notifier_offers_transcript_and_comment_ai_actions() -> None
         "❓ Задать свой вопрос",
     ]
     assert comments_keyboard.inline_keyboard[0][0].callback_data.startswith("a:1:comments_analyze:")
+    assert "переведены на русский" in bot.send_message.await_args_list[1].args[1]
 
 
 def test_url_content_notifier_hides_disabled_ai_actions() -> None:
@@ -139,6 +140,7 @@ def test_url_content_notifier_hides_disabled_ai_actions() -> None:
         notifier.comments_ready(
             100,
             ArtifactId(UUID("20000000-0000-4000-8000-000000000001")),
+            translated=False,
         )
     )
 

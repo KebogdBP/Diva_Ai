@@ -12,7 +12,11 @@ def source_capabilities(
     *,
     transcription_enabled: bool,
     comments_enabled: bool,
+    comments_translation_enabled: bool = False,
 ) -> tuple[Capability, ...]:
+    comments_resource = (
+        ResourceClass.EXTERNAL_AI if comments_translation_enabled else ResourceClass.NETWORK
+    )
     return (
         Capability(
             id="source.transcript",
@@ -32,9 +36,11 @@ def source_capabilities(
             module="source",
             input_kinds=(ArtifactKind.VIDEO,),
             output_kinds=(ArtifactKind.TEXT,),
-            resource_class=ResourceClass.NETWORK,
-            queue="network",
-            timeout=timedelta(minutes=10),
+            resource_class=comments_resource,
+            queue="external_ai" if comments_translation_enabled else "network",
+            timeout=(
+                timedelta(minutes=30) if comments_translation_enabled else timedelta(minutes=10)
+            ),
             retry_policy=RetryPolicy.TRANSIENT,
             enabled=comments_enabled,
             entitlement="media.basic",

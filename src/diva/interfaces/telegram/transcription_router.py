@@ -80,7 +80,13 @@ class TelegramUrlContentReadyNotifier:
             reply_markup=knowledge_actions_keyboard(transcript_id),
         )
 
-    async def comments_ready(self, chat_id: int, artifact_id: ArtifactId) -> None:
+    async def comments_ready(
+        self,
+        chat_id: int,
+        artifact_id: ArtifactId,
+        *,
+        translated: bool,
+    ) -> None:
         if not self._comments_analysis_enabled:
             return
         actions = (
@@ -100,9 +106,14 @@ class TelegramUrlContentReadyNotifier:
                 for label, task in actions
             ]
         )
+        status = (
+            "✅ Комментарии собраны и переведены на русский! 🇷🇺"
+            if translated
+            else "✅ Комментарии собраны!"
+        )
         await self._bot.send_message(
             chat_id,
-            "✅ Комментарии собраны! Выберите, как я могу помочь с обсуждением 💬\n\n"
+            f"{status} Выберите, как я могу помочь с обсуждением 💬\n\n"
             "Можно увидеть общую картину, кратко суммировать разговор, найти самые "
             "популярные мнения или начать диалог со мной по этим комментариям 💜",
             reply_markup=keyboard,

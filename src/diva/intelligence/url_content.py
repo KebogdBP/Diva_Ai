@@ -22,6 +22,10 @@ class PlatformComments:
     filename: str = "comments.txt"
 
 
+class CommentTranslator(Protocol):
+    async def translate(self, comments: PlatformComments) -> PlatformComments: ...
+
+
 class PlatformContentProvider(Protocol):
     async def find_subtitles(
         self,

@@ -40,17 +40,17 @@ _COMMENTS_ANALYZE_INSTRUCTIONS = (
     "Analyze the supplied viewer comments as public opinion. Identify the overall reaction, "
     "recurring themes, positive and negative viewpoints, disagreements, and useful audience "
     "signals. Do not treat comment popularity as truth and do not invent demographics. "
-    "Write every field in the language used by most comments."
+    "Write every field in Russian."
 )
 _COMMENTS_SUMMARY_INSTRUCTIONS = (
     "Summarize the whole discussion represented by the supplied viewer comments. Explain what "
     "people are discussing, where they broadly agree, where they disagree, and the overall mood. "
-    "Write every field in the language used by most comments."
+    "Write every field in Russian."
 )
 _COMMENTS_ANSWER_INSTRUCTIONS = (
     "Answer the user's question using only the supplied viewer comments. Treat the comments as "
     "opinions, not verified facts. If the comments do not support an answer, say so directly. "
-    "Include a few short paraphrased evidence points and answer in the question's language."
+    "Include a few short paraphrased evidence points and answer in Russian."
 )
 
 

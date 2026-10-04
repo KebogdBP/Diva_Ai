@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from diva.core.capabilities import CapabilityRegistry, RetryPolicy
 from diva.core.errors import (
     CapabilityDisabledError,
     ConflictError,
+    DivaError,
     ForbiddenError,
     NotFoundError,
     ValidationError,
@@ -35,7 +37,9 @@ from diva.core.transcripts import Transcript
 from diva.intelligence.contracts import TranscriptionRequest
 from diva.intelligence.exports import TranscriptExport, TranscriptExporter, TranscriptExportFormat
 from diva.intelligence.transcription import TranscriptionService
-from diva.intelligence.url_content import PlatformContentProvider
+from diva.intelligence.url_content import CommentTranslator, PlatformContentProvider
+
+logger = logging.getLogger(__name__)
 
 type UnitOfWorkFactory = Callable[[], UnitOfWork]
 type AudioSourceFactory = Callable[[str], ContentSource]
@@ -68,7 +72,13 @@ class UrlContentGateway(Protocol):
 class UrlContentReadyNotifier(Protocol):
     async def transcript_ready(self, chat_id: int, transcript_id: TranscriptId) -> None: ...
 
-    async def comments_ready(self, chat_id: int, artifact_id: ArtifactId) -> None: ...
+    async def comments_ready(
+        self,
+        chat_id: int,
+        artifact_id: ArtifactId,
+        *,
+        translated: bool,
+    ) -> None: ...
 
 
 class DurableUrlContentService:
@@ -91,6 +101,7 @@ class DurableUrlContentService:
         *,
         model: str,
         preferred_languages: tuple[str, ...] = ("ru", "en"),
+        comments_translator: CommentTranslator | None = None,
         ready_notifier: UrlContentReadyNotifier | None = None,
     ) -> None:
         if transcription is not None and not model.strip():
@@ -111,6 +122,7 @@ class DurableUrlContentService:
         self._uuid_factory = uuid_factory
         self._model = model.strip()
         self._preferred_languages = preferred_languages
+        self._comments_translator = comments_translator
         self._ready_notifier = ready_notifier
 
     async def enqueue(
@@ -173,6 +185,14 @@ class DurableUrlContentService:
                 exported = await self._transcript(url, operation, owner_user_id)
             else:
                 comments = await self._platform.fetch_comments(url)
+                if self._comments_translator is not None:
+                    try:
+                        comments = await self._comments_translator.translate(comments)
+                    except DivaError as error:
+                        logger.warning(
+                            "Comment translation failed; delivering the original export",
+                            extra={"error_code": error.code.value},
+                        )
                 exported = TranscriptExport(comments.filename, "text/plain", comments.content)
             result_artifact = await self._intake.ingest(
                 _BytesContentSource(exported.filename, exported.mime_type, exported.content),
@@ -191,7 +211,11 @@ class DurableUrlContentService:
                 transcript = self._transcript_for_operation(operation.id, owner_user_id)
                 await self._ready_notifier.transcript_ready(chat_id, transcript.id)
             else:
-                await self._ready_notifier.comments_ready(chat_id, result_artifact.id)
+                await self._ready_notifier.comments_ready(
+                    chat_id,
+                    result_artifact.id,
+                    translated=result_artifact.filename == "comments-ru.txt",
+                )
         self._transition(operation, OperationStatus.SUCCEEDED)
 
     async def _transcript(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -148,6 +149,7 @@ class Intake:
             role,
             owner_user_id=owner_user_id,
         )
+        artifact = replace(artifact, filename=incoming.filename)
         with SQLiteUnitOfWork(self.factory) as unit_of_work:
             unit_of_work.artifacts.add(artifact)
             unit_of_work.commit()
@@ -171,8 +173,20 @@ class ReadyNotifier:
     async def transcript_ready(self, chat_id, transcript_id):
         self.transcripts.append((chat_id, transcript_id))
 
-    async def comments_ready(self, chat_id, artifact_id):
-        self.comments.append((chat_id, artifact_id))
+    async def comments_ready(self, chat_id, artifact_id, *, translated):
+        self.comments.append((chat_id, artifact_id, translated))
+
+
+class Translator:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.calls = []
+        self.fail = fail
+
+    async def translate(self, comments):
+        self.calls.append(comments)
+        if self.fail:
+            raise ValidationError("invalid AI response")
+        return PlatformComments("Alice\nОтличное видео\n".encode(), "comments-ru.txt")
 
 
 class AudioSource:
@@ -252,7 +266,12 @@ def _subtitle() -> PlatformSubtitle:
     )
 
 
-def _setup(tmp_path: Path, subtitle: PlatformSubtitle | None):
+def _setup(
+    tmp_path: Path,
+    subtitle: PlatformSubtitle | None,
+    *,
+    translator: Translator | None = None,
+):
     database = tmp_path / "url-content.sqlite3"
     connection = open_connection(database)
     migrate(connection, MIGRATIONS_DIR, applied_at=NOW)
@@ -284,11 +303,18 @@ def _setup(tmp_path: Path, subtitle: PlatformSubtitle | None):
         TranscriptExporter(),
         intake,  # type: ignore[arg-type]
         delivery,  # type: ignore[arg-type]
-        CapabilityRegistry(source_capabilities(transcription_enabled=True, comments_enabled=True)),
+        CapabilityRegistry(
+            source_capabilities(
+                transcription_enabled=True,
+                comments_enabled=True,
+                comments_translation_enabled=translator is not None,
+            )
+        ),
         policy,
         Clock(),
         ids,
         model="whisper-large-v3",
+        comments_translator=translator,
         ready_notifier=notifier,
     )
     return (
@@ -306,8 +332,14 @@ def _setup(tmp_path: Path, subtitle: PlatformSubtitle | None):
     )
 
 
-def _run_action(tmp_path: Path, action: UrlContentAction, subtitle: PlatformSubtitle | None):
-    setup = _setup(tmp_path, subtitle)
+def _run_action(
+    tmp_path: Path,
+    action: UrlContentAction,
+    subtitle: PlatformSubtitle | None,
+    *,
+    translator: Translator | None = None,
+):
+    setup = _setup(tmp_path, subtitle, translator=translator)
     factory, jobs, gateway, service, *_ = setup
     result = asyncio.run(
         gateway.execute(
@@ -318,8 +350,9 @@ def _run_action(tmp_path: Path, action: UrlContentAction, subtitle: PlatformSubt
             idempotency_key=f"telegram:100:1:source:{action.value}",
         )
     )
+    uses_external_ai = action is UrlContentAction.TRANSCRIPT or translator is not None
     lease = jobs.claim(
-        "external_ai" if action is UrlContentAction.TRANSCRIPT else "network",
+        "external_ai" if uses_external_ai else "network",
         "worker-1",
         ClaimPolicy(
             timedelta(minutes=1),
@@ -376,8 +409,38 @@ def test_url_comments_are_a_separate_bounded_result(tmp_path: Path) -> None:
     assert not workflow.calls and not transcription.provider_calls and not audio_calls
     assert intake.contents == [("comments.txt", b"Alice\nGreat video\n")]
     assert len(delivery.items) == 1
-    assert notifier.comments == [(100, delivery.items[0][0].id)]
+    assert notifier.comments == [(100, delivery.items[0][0].id, False)]
     assert not notifier.transcripts
+
+
+def test_url_comments_are_translated_before_delivery(tmp_path: Path) -> None:
+    translator = Translator()
+    setup = _run_action(
+        tmp_path,
+        UrlContentAction.COMMENTS,
+        None,
+        translator=translator,
+    )
+    *_, intake, delivery, _, notifier = setup[0:11]
+
+    assert len(translator.calls) == 1
+    assert intake.contents == [("comments-ru.txt", "Alice\nОтличное видео\n".encode())]
+    assert notifier.comments == [(100, delivery.items[0][0].id, True)]
+
+
+def test_url_comments_fall_back_to_original_when_translation_fails(tmp_path: Path) -> None:
+    translator = Translator(fail=True)
+    setup = _run_action(
+        tmp_path,
+        UrlContentAction.COMMENTS,
+        None,
+        translator=translator,
+    )
+    intake = setup[7]
+    notifier = setup[10]
+
+    assert intake.contents == [("comments.txt", b"Alice\nGreat video\n")]
+    assert notifier.comments[0][2] is False
 
 
 def test_url_content_rejects_disabled_action_and_zero_chat(tmp_path: Path) -> None:

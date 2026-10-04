@@ -79,6 +79,7 @@ from diva.infrastructure.storage.filesystem import FilesystemArtifactStore
 from diva.infrastructure.storage.mime import MagicMimeDetector
 from diva.infrastructure.telegram.session import build_telegram_session
 from diva.intelligence.chat import DirectChatService
+from diva.intelligence.comment_translation import CommentTranslationService
 from diva.intelligence.document_ai import DocumentIntelligenceService
 from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
 from diva.intelligence.durable_advanced import DurableAdvancedService, QueuedAdvanced
@@ -194,6 +195,7 @@ def build_telegram_application(
         + source_capabilities(
             transcription_enabled=settings.transcription_enabled,
             comments_enabled=settings.video_enabled,
+            comments_translation_enabled=settings.advanced_document_ai_enabled,
         )
         + knowledge_capabilities(enabled=settings.knowledge_enabled)
         + image_capabilities(enabled=settings.image_enabled)
@@ -737,6 +739,16 @@ def build_telegram_application(
             )
         )
 
+    comments_translator = None
+    if settings.advanced_document_ai_enabled:
+        comments_translator = CommentTranslationService(
+            VersionedLanguageModelRouter(
+                settings.advanced_routing_version,
+                _language_model_routes(settings, frozenset({"comments.translate"})),
+            ),
+            model=settings.advanced_document_model,
+        )
+
     url_content_service = DurableUrlContentService(
         lambda: SQLiteUnitOfWork(factory),
         durable_jobs,
@@ -756,6 +768,7 @@ def build_telegram_application(
         clock,
         uuid4,
         model=transcription_model,
+        comments_translator=comments_translator,
         ready_notifier=TelegramUrlContentReadyNotifier(
             bot,
             knowledge_enabled=settings.knowledge_enabled,
@@ -763,7 +776,7 @@ def build_telegram_application(
         ),
     )
     url_content_gateway = QueuedUrlContent(url_content_service)
-    if settings.transcription_enabled:
+    if settings.transcription_enabled or comments_translator is not None:
         external_ai_handlers["url_content"] = url_content_service.handle
 
     knowledge_gateway: QueuedKnowledge | None = None
