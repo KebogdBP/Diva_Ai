@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
+from aiogram.types import CallbackQuery, Chat, Message, User
 
 from diva.application.media_actions import MediaAction, MediaActionResult
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
@@ -18,6 +19,7 @@ from diva.intelligence.durable_advanced import AdvancedTask
 from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import MediaCallback, encode_media_callback
 from diva.interfaces.telegram.media_router import (
+    MediaTrimSessions,
     TelegramProgressReporter,
     build_media_router,
     handle_media_callback,
@@ -135,6 +137,17 @@ def test_media_keyboard_contains_compact_artifact_callback() -> None:
     assert button.callback_data is not None and button.callback_data.startswith("m:1:vc:")
 
 
+def test_media_keyboard_describes_exact_trim_instead_of_fixed_preview() -> None:
+    class TrimActions(Actions):
+        def available_actions(self, artifact):
+            return (MediaAction.VIDEO_TRIM,)
+
+    keyboard = media_actions_keyboard(artifact(), TrimActions())
+
+    assert keyboard is not None
+    assert keyboard.inline_keyboard[0][0].text == "✂️ Обрезать видео"
+
+
 def test_media_keyboard_adds_every_transcript_export() -> None:
     keyboard = media_actions_keyboard(artifact(), Actions(), Transcriptions())
     assert keyboard is not None
@@ -186,6 +199,79 @@ def test_media_callback_starts_typed_action() -> None:
     callback.answer.assert_awaited_once_with("Я начала обработку ✨")
     assert actions.calls[0][0] is MediaAction.VIDEO_CONVERT
     assert actions.calls[0][2]["idempotency_key"] == "telegram:100:callback-1:vc"
+
+
+def test_media_trim_callback_starts_time_dialog_without_enqueuing(monkeypatch) -> None:
+    item = artifact()
+    message = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Что сделать?",
+    )
+    callback = CallbackQuery(
+        id="callback-trim",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=message,
+        data=encode_media_callback(MediaCallback(MediaAction.VIDEO_TRIM, item.id)),
+    )
+    answer = AsyncMock()
+    edit_text = AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", answer)
+    monkeypatch.setattr(Message, "edit_text", edit_text)
+    sessions = MediaTrimSessions()
+    actions = Actions()
+
+    asyncio.run(
+        handle_media_callback(
+            callback,
+            actions,
+            UserId(42),
+            ChatId(100),
+            sessions,
+        )
+    )
+
+    assert not actions.calls
+    state = sessions.get(UserId(42), ChatId(100))
+    assert state is not None and state.artifact_id == item.id
+    assert state.action is MediaAction.VIDEO_TRIM
+    assert "момента" in edit_text.await_args.args[0]
+    assert edit_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data == "l:c"
+
+
+def test_media_trim_sessions_are_validated_bounded_and_expire() -> None:
+    now = [10.0]
+    with pytest.raises(ValueError, match="positive"):
+        MediaTrimSessions(ttl_seconds=0)
+    sessions = MediaTrimSessions(ttl_seconds=5, max_sessions=1, monotonic=lambda: now[0])
+    with pytest.raises(ValueError, match="trim action"):
+        sessions.begin(
+            UserId(1),
+            ChatId(10),
+            action=MediaAction.VIDEO_CONVERT,
+            artifact_id=artifact().id,
+            source_message_id=1,
+        )
+    sessions.begin(
+        UserId(1),
+        ChatId(10),
+        action=MediaAction.VIDEO_TRIM,
+        artifact_id=artifact().id,
+        source_message_id=1,
+    )
+    sessions.begin(
+        UserId(2),
+        ChatId(20),
+        action=MediaAction.AUDIO_TRIM,
+        artifact_id=artifact().id,
+        source_message_id=2,
+    )
+    assert sessions.get(UserId(1), ChatId(10)) is None
+    now[0] = 16.0
+    assert sessions.get(UserId(2), ChatId(20)) is None
 
 
 def test_media_callback_requires_data() -> None:

@@ -31,6 +31,7 @@ from diva.application.media_actions import (
     MediaActionHandler,
     MediaDownloadHandler,
     MultiMediaActionHandler,
+    TrimMediaActionHandler,
 )
 from diva.application.media_workflow import MediaWorkflow
 from diva.application.ports.files import ContentSource
@@ -111,7 +112,7 @@ from diva.interfaces.telegram.file_router import build_file_router
 from diva.interfaces.telegram.input_router import build_input_router
 from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
 from diva.interfaces.telegram.knowledge_router import build_knowledge_router
-from diva.interfaces.telegram.media_router import build_media_router
+from diva.interfaces.telegram.media_router import MediaTrimSessions, build_media_router
 from diva.interfaces.telegram.middleware import TelegramFloodProtectionMiddleware
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.progress_notifier import TelegramMediaProgressNotifier
@@ -376,6 +377,7 @@ def build_telegram_application(
         ),
     )
     action_handlers: dict[MediaAction, MediaActionHandler] = {}
+    trim_action_handlers: dict[MediaAction, TrimMediaActionHandler] = {}
     multi_action_handlers: dict[MediaAction, MultiMediaActionHandler] = {}
     download_handlers: dict[str, MediaDownloadHandler] = {}
 
@@ -387,13 +389,13 @@ def build_telegram_application(
                 progress=progress,
             )
 
-        async def video_trim(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
-            info = await video_service.inspect(artifact)
-            duration_ms = min(info.duration_ms, 10_000)
-            if duration_ms <= 0:
-                raise ValidationError("video duration is unavailable")
+        async def video_trim(
+            artifact: Artifact,
+            time_range: TimeRange,
+            progress: ProgressCallback,
+        ) -> ContentSource:
             return await video_service.trim(
-                VideoTrimCommand(artifact, TimeRange(0, duration_ms)),
+                VideoTrimCommand(artifact, time_range),
                 progress=progress,
             )
 
@@ -410,10 +412,10 @@ def build_telegram_application(
         action_handlers.update(
             {
                 MediaAction.VIDEO_CONVERT: video_convert,
-                MediaAction.VIDEO_TRIM: video_trim,
                 MediaAction.VIDEO_GIF: video_gif,
             }
         )
+        trim_action_handlers[MediaAction.VIDEO_TRIM] = video_trim
 
         async def video_download(
             url: str,
@@ -456,13 +458,13 @@ def build_telegram_application(
                 progress=progress,
             )
 
-        async def audio_trim(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
-            info = await audio_service.inspect(artifact)
-            duration_ms = min(info.duration_ms, 30_000)
-            if duration_ms <= 0:
-                raise ValidationError("audio duration is unavailable")
+        async def audio_trim(
+            artifact: Artifact,
+            time_range: TimeRange,
+            progress: ProgressCallback,
+        ) -> ContentSource:
             return await audio_service.trim(
-                AudioTrimCommand(artifact, TimeRange(0, duration_ms)),
+                AudioTrimCommand(artifact, time_range),
                 progress=progress,
             )
 
@@ -471,9 +473,9 @@ def build_telegram_application(
                 MediaAction.AUDIO_EXTRACT: audio_extract,
                 MediaAction.AUDIO_CONVERT: audio_convert,
                 MediaAction.AUDIO_COMPRESS: audio_compress,
-                MediaAction.AUDIO_TRIM: audio_trim,
             }
         )
+        trim_action_handlers[MediaAction.AUDIO_TRIM] = audio_trim
 
         async def audio_download(
             url: str,
@@ -669,6 +671,7 @@ def build_telegram_application(
         uuid4,
         multi_action_handlers=multi_action_handlers,
         progress_notifier=TelegramMediaProgressNotifier(bot),
+        trim_action_handlers=trim_action_handlers,
     )
     media_actions = QueuedMediaActions(durable_media)
     media_downloads = QueuedMediaDownloads(durable_media)
@@ -924,6 +927,7 @@ def build_telegram_application(
             telemetry=job_telemetry,
             failure_observer=failure_notifier,
         )
+    media_trim_sessions = MediaTrimSessions()
     registry.register(
         "file_intake",
         build_file_router(
@@ -945,12 +949,16 @@ def build_telegram_application(
     )
     registry.register(
         "video",
-        build_media_router("video", shell, media_actions, presenter),
+        build_media_router(
+            "video", shell, media_actions, presenter, trim_sessions=media_trim_sessions
+        ),
         enabled=settings.video_enabled,
     )
     registry.register(
         "audio",
-        build_media_router("audio", shell, media_actions, presenter),
+        build_media_router(
+            "audio", shell, media_actions, presenter, trim_sessions=media_trim_sessions
+        ),
         enabled=settings.audio_enabled,
     )
     registry.register(
@@ -965,7 +973,13 @@ def build_telegram_application(
     )
     registry.register(
         "zz_friendly_input",
-        build_input_router(media_downloads, presenter, url_content_gateway),
+        build_input_router(
+            media_downloads,
+            presenter,
+            url_content_gateway,
+            actions=media_actions,
+            media_trim_sessions=media_trim_sessions,
+        ),
         enabled=settings.telegram_common_enabled,
     )
     if transcription_gateway is not None:

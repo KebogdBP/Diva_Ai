@@ -9,9 +9,10 @@ from uuid import UUID
 import pytest
 from aiogram.types import CallbackQuery, Chat, Message, User
 
-from diva.application.media_actions import MediaActionResult
+from diva.application.media_actions import MediaAction, MediaActionResult
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ChatId, OperationId, UserId
+from diva.core.identifiers import ArtifactId, ChatId, OperationId, UserId
+from diva.core.media import TimeRange
 from diva.intelligence.durable_url import (
     UrlContentAction,
     UrlContentActionResult,
@@ -24,12 +25,14 @@ from diva.interfaces.telegram.input_router import (
     handle_friendly_text,
     handle_link_callback,
     handle_link_command,
+    handle_media_trim_time,
     handle_trim_time,
     link_actions_keyboard,
     parse_time_input,
     video_delivery_keyboard,
     video_quality_keyboard,
 )
+from diva.interfaces.telegram.media_router import MediaTrimSessions
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 
@@ -41,6 +44,19 @@ class Downloads:
         self.calls.append((module, url, kwargs))
         return MediaActionResult(
             OperationId(UUID("00000000-0000-4000-8000-000000000004")),
+            False,
+            True,
+        )
+
+
+class Actions:
+    def __init__(self) -> None:
+        self.calls: list[tuple[MediaAction, ArtifactId, dict[str, object]]] = []
+
+    async def execute(self, action: MediaAction, artifact_id: ArtifactId, **kwargs):
+        self.calls.append((action, artifact_id, kwargs))
+        return MediaActionResult(
+            OperationId(UUID("00000000-0000-4000-8000-000000000007")),
             False,
             True,
         )
@@ -376,6 +392,76 @@ def test_video_trim_collects_times_and_enqueues_range(monkeypatch) -> None:
     assert kwargs["time_range"].end_ms == 85_000  # type: ignore[union-attr]
     assert kwargs["idempotency_key"].endswith(":trim:65000:85000")  # type: ignore[union-attr]
     assert sessions.get(user_id, chat_id) is None
+
+
+def test_uploaded_media_trim_collects_exact_range_and_enqueues_action() -> None:
+    sessions = MediaTrimSessions()
+    actions = Actions()
+    user_id = UserId(42)
+    chat_id = ChatId(100)
+    artifact_id = ArtifactId(UUID("00000000-0000-4000-8000-000000000008"))
+    sessions.begin(
+        user_id,
+        chat_id,
+        action=MediaAction.AUDIO_TRIM,
+        artifact_id=artifact_id,
+        source_message_id=55,
+    )
+    first = SimpleNamespace(text="0:12", answer=AsyncMock())
+    second = SimpleNamespace(text="1:03", answer=AsyncMock())
+
+    assert asyncio.run(
+        handle_media_trim_time(first, actions, sessions, user_id, chat_id)  # type: ignore[arg-type]
+    )
+    assert asyncio.run(
+        handle_media_trim_time(second, actions, sessions, user_id, chat_id)  # type: ignore[arg-type]
+    )
+
+    action, selected_artifact, kwargs = actions.calls[0]
+    assert action is MediaAction.AUDIO_TRIM
+    assert selected_artifact == artifact_id
+    assert kwargs["time_range"] == TimeRange(12_000, 63_000)
+    assert kwargs["idempotency_key"].endswith(":at:trim:12000:63000")
+    assert sessions.get(user_id, chat_id) is None
+    assert "начала работу" in second.answer.await_args.args[0]
+
+
+def test_uploaded_media_trim_reprompts_for_invalid_ranges() -> None:
+    sessions = MediaTrimSessions()
+    actions = Actions()
+    user_id = UserId(42)
+    chat_id = ChatId(100)
+    assert not asyncio.run(
+        handle_media_trim_time(
+            SimpleNamespace(text="10", answer=AsyncMock()),  # type: ignore[arg-type]
+            actions,
+            sessions,
+            user_id,
+            chat_id,
+        )
+    )
+    sessions.begin(
+        user_id,
+        chat_id,
+        action=MediaAction.VIDEO_TRIM,
+        artifact_id=ArtifactId(UUID("00000000-0000-4000-8000-000000000008")),
+        source_message_id=55,
+    )
+    invalid = SimpleNamespace(text="позже", answer=AsyncMock())
+    start = SimpleNamespace(text="10", answer=AsyncMock())
+    before_start = SimpleNamespace(text="9", answer=AsyncMock())
+    too_long = SimpleNamespace(text="3:00:11", answer=AsyncMock())
+
+    for message in (invalid, start, before_start, too_long):
+        assert asyncio.run(
+            handle_media_trim_time(message, actions, sessions, user_id, chat_id)  # type: ignore[arg-type]
+        )
+
+    assert not actions.calls
+    assert "формат" in invalid.answer.await_args.args[0]
+    assert "позже" in before_start.answer.await_args.args[0]
+    assert "2 часов" in too_long.answer.await_args.args[0]
+    assert sessions.get(user_id, chat_id) is not None
 
 
 @pytest.mark.parametrize(

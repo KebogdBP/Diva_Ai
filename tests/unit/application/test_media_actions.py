@@ -15,7 +15,12 @@ from diva.application.media_actions import (
     supported_media_actions,
 )
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
-from diva.core.errors import CapabilityDisabledError, NotFoundError, UnsupportedInputError
+from diva.core.errors import (
+    CapabilityDisabledError,
+    NotFoundError,
+    UnsupportedInputError,
+    ValidationError,
+)
 from diva.core.identifiers import ArtifactId, OperationId, UserId
 from diva.core.media import TimeRange
 
@@ -150,6 +155,50 @@ def test_execute_resolves_owned_artifact_and_runs_workflow() -> None:
     assert workflow.calls[0][0] is source
     assert workflow.calls[0][1]["capability_id"] == "video.convert"
     assert workflow.calls[0][1]["target"].chat_id == 100
+
+
+def test_execute_trim_uses_explicit_time_range() -> None:
+    calls = []
+
+    async def trim_handler(item, time_range, progress):
+        calls.append((item, time_range, progress))
+        return object()
+
+    workflow = Workflow()
+    actions = MediaActionService(
+        lambda: UnitOfWork(artifact(ArtifactKind.VIDEO)),
+        workflow,  # type: ignore[arg-type]
+        {},
+        IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"})),
+        Clock(),
+        trim_handlers={MediaAction.VIDEO_TRIM: trim_handler},
+    )
+    selected_range = TimeRange(12_000, 63_000)
+
+    result = asyncio.run(
+        actions.execute(
+            MediaAction.VIDEO_TRIM,
+            ARTIFACT_ID,
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="trim:1",
+            time_range=selected_range,
+        )
+    )
+
+    assert not result.duplicate
+    assert actions.available_actions(artifact(ArtifactKind.VIDEO)) == (MediaAction.VIDEO_TRIM,)
+    assert calls[0][1] == selected_range
+    with pytest.raises(ValidationError, match="requires a time range"):
+        asyncio.run(
+            actions.execute(
+                MediaAction.VIDEO_TRIM,
+                ARTIFACT_ID,
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="trim:missing",
+            )
+        )
 
 
 @pytest.mark.parametrize("item", [None, artifact(ArtifactKind.VIDEO, expired=True)])

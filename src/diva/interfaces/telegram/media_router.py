@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Protocol
 
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from diva.application.media_actions import (
+    TRIM_MEDIA_ACTIONS,
     MediaAction,
     MediaActionGateway,
     MediaDownloadGateway,
@@ -36,6 +39,7 @@ from diva.interfaces.telegram.callback_codec import (
 )
 from diva.interfaces.telegram.download_menus import (
     audio_quality_keyboard,
+    trim_cancel_keyboard,
     video_quality_keyboard,
 )
 from diva.interfaces.telegram.middleware import (
@@ -77,12 +81,12 @@ _LABELS = {
 }
 _ACTION_LABELS = {
     MediaAction.VIDEO_CONVERT: "🎬 Конвертировать в MP4",
-    MediaAction.VIDEO_TRIM: "✂️ Первые 10 секунд",
+    MediaAction.VIDEO_TRIM: "✂️ Обрезать видео",
     MediaAction.VIDEO_GIF: "🎞 Сделать GIF (5 секунд)",
     MediaAction.AUDIO_EXTRACT: "🎧 Извлечь MP3",
     MediaAction.AUDIO_CONVERT: "🎵 Конвертировать в MP3",
     MediaAction.AUDIO_COMPRESS: "🗜 Сжать MP3",
-    MediaAction.AUDIO_TRIM: "✂️ Первые 30 секунд",
+    MediaAction.AUDIO_TRIM: "✂️ Обрезать аудио",
     MediaAction.IMAGE_INSPECT: "ℹ️ Показать свойства",
     MediaAction.IMAGE_RESIZE: "📐 Уменьшить до 1280 px",
     MediaAction.IMAGE_COMPRESS: "🗜 Сжать изображение",
@@ -107,6 +111,71 @@ _ADVANCED_ACTION_LABELS = {
     AdvancedTask.REMOVE_BACKGROUND: "🪄 Удалить фон AI",
     AdvancedTask.STYLE: "🎨 Стилизовать изображение AI",
 }
+
+
+class MonotonicClock(Protocol):
+    def __call__(self) -> float: ...
+
+
+@dataclass(slots=True)
+class PendingMediaTrim:
+    action: MediaAction
+    artifact_id: ArtifactId
+    source_message_id: int
+    expires_at: float
+    start_ms: int | None = None
+
+
+class MediaTrimSessions:
+    """Bounded conversational state for uploaded audio/video trim choices."""
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = 30 * 60,
+        max_sessions: int = 1_000,
+        monotonic: MonotonicClock = time.monotonic,
+    ) -> None:
+        if ttl_seconds <= 0 or max_sessions <= 0:
+            raise ValueError("media trim session limits must be positive")
+        self._ttl_seconds = ttl_seconds
+        self._max_sessions = max_sessions
+        self._monotonic = monotonic
+        self._items: dict[tuple[int, int], PendingMediaTrim] = {}
+
+    def begin(
+        self,
+        user_id: UserId,
+        chat_id: ChatId,
+        *,
+        action: MediaAction,
+        artifact_id: ArtifactId,
+        source_message_id: int,
+    ) -> None:
+        if action not in TRIM_MEDIA_ACTIONS:
+            raise ValueError("media trim session requires a trim action")
+        self._purge_expired()
+        if len(self._items) >= self._max_sessions:
+            oldest = min(self._items, key=lambda key: self._items[key].expires_at)
+            self._items.pop(oldest)
+        self._items[(user_id.value, chat_id.value)] = PendingMediaTrim(
+            action,
+            artifact_id,
+            source_message_id,
+            self._monotonic() + self._ttl_seconds,
+        )
+
+    def get(self, user_id: UserId, chat_id: ChatId) -> PendingMediaTrim | None:
+        self._purge_expired()
+        return self._items.get((user_id.value, chat_id.value))
+
+    def clear(self, user_id: UserId, chat_id: ChatId) -> None:
+        self._items.pop((user_id.value, chat_id.value), None)
+
+    def _purge_expired(self) -> None:
+        now = self._monotonic()
+        for key in [key for key, item in self._items.items() if item.expires_at <= now]:
+            self._items.pop(key)
 
 
 class TelegramProgressReporter:
@@ -205,10 +274,31 @@ async def handle_media_callback(
     actions: MediaActionGateway,
     user_id: UserId,
     chat_id: ChatId,
+    trim_sessions: MediaTrimSessions | None = None,
 ) -> None:
     if callback.data is None:
         raise ValidationError("media callback has no data")
     payload = decode_media_callback(callback.data)
+    if payload.action in TRIM_MEDIA_ACTIONS:
+        if trim_sessions is None:
+            raise ValidationError("media trim dialog is unavailable")
+        if not isinstance(callback.message, Message):
+            raise ValidationError("media action message is unavailable")
+        trim_sessions.begin(
+            user_id,
+            chat_id,
+            action=payload.action,
+            artifact_id=payload.artifact_id,
+            source_message_id=callback.message.message_id,
+        )
+        kind = "видео" if payload.action is MediaAction.VIDEO_TRIM else "аудио"
+        await callback.answer("Укажите начало фрагмента ✂️")
+        await callback.message.edit_text(
+            f"✂️ Обрезаю {kind}. Напишите, с какого момента начать.\n"
+            "Например: 75, 1:15 или 01:02:03 💜",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return
     await callback.answer("Я начала обработку ✨")
     progress: ProgressCallback | None = None
     progress_message = None
@@ -339,6 +429,8 @@ def build_media_router(
     shell: TelegramShell,
     actions: MediaActionGateway,
     presenter: RussianPresenter,
+    *,
+    trim_sessions: MediaTrimSessions | None = None,
 ) -> Router:
     if module not in {"video", "audio", "image", "document"}:
         raise ValueError("media router module must be video, audio, image or document")
@@ -364,7 +456,7 @@ def build_media_router(
         user_id: UserId,
         chat_id: ChatId,
     ) -> None:
-        await handle_media_callback(callback, actions, user_id, chat_id)
+        await handle_media_callback(callback, actions, user_id, chat_id, trim_sessions)
 
     async def download(message: Message) -> None:
         await handle_media_download(message, module)

@@ -13,13 +13,21 @@ from diva.application.ports.files import ContentSource, DeliveryTarget
 from diva.application.ports.media import ProgressCallback
 from diva.application.ports.transactions import UnitOfWork
 from diva.core.artifacts import Artifact, ArtifactKind
-from diva.core.errors import CapabilityDisabledError, NotFoundError, UnsupportedInputError
+from diva.core.errors import (
+    CapabilityDisabledError,
+    NotFoundError,
+    UnsupportedInputError,
+    ValidationError,
+)
 from diva.core.identifiers import ArtifactId, OperationId, UserId
 from diva.core.media import TimeRange
 from diva.core.time import Clock
 
 type UnitOfWorkFactory = Callable[[], UnitOfWork]
 type MediaActionHandler = Callable[[Artifact, ProgressCallback], Awaitable[ContentSource]]
+type TrimMediaActionHandler = Callable[
+    [Artifact, TimeRange, ProgressCallback], Awaitable[ContentSource]
+]
 type MultiMediaActionHandler = Callable[
     [tuple[Artifact, ...], ProgressCallback], Awaitable[ContentSource]
 ]
@@ -92,6 +100,7 @@ _AUDIO_ACTIONS = (
     MediaAction.AUDIO_COMPRESS,
     MediaAction.AUDIO_TRIM,
 )
+TRIM_MEDIA_ACTIONS = frozenset({MediaAction.VIDEO_TRIM, MediaAction.AUDIO_TRIM})
 _IMAGE_ACTIONS = (
     MediaAction.IMAGE_INSPECT,
     MediaAction.IMAGE_RESIZE,
@@ -136,6 +145,7 @@ class MediaActionGateway(Protocol):
         chat_id: int,
         idempotency_key: str,
         progress: ProgressCallback | None = None,
+        time_range: TimeRange | None = None,
     ) -> MediaActionResult: ...
 
     async def execute_many(
@@ -188,16 +198,22 @@ class MediaActionService:
         handlers: Mapping[MediaAction, MediaActionHandler],
         policy: IntakePolicy,
         clock: Clock,
+        trim_handlers: Mapping[MediaAction, TrimMediaActionHandler] | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._workflow = workflow
         self._handlers = dict(handlers)
         self._policy = policy
         self._clock = clock
+        self._trim_handlers = dict(trim_handlers or {})
 
     def available_actions(self, artifact: Artifact) -> tuple[MediaAction, ...]:
         candidates = supported_media_actions(artifact)
-        return tuple(action for action in candidates if action in self._handlers)
+        return tuple(
+            action
+            for action in candidates
+            if action in self._handlers or action in self._trim_handlers
+        )
 
     async def execute(
         self,
@@ -208,17 +224,32 @@ class MediaActionService:
         chat_id: int,
         idempotency_key: str,
         progress: ProgressCallback | None = None,
+        time_range: TimeRange | None = None,
     ) -> MediaActionResult:
         artifact = self._artifact(artifact_id, owner_user_id)
         if action not in supported_media_actions(artifact):
             raise UnsupportedInputError("media action does not support this artifact")
-        try:
-            handler = self._handlers[action]
-        except KeyError as error:
-            raise CapabilityDisabledError("media action is disabled") from error
+        if action in TRIM_MEDIA_ACTIONS:
+            if time_range is None:
+                raise ValidationError("trim action requires a time range")
+            try:
+                trim_handler = self._trim_handlers[action]
+            except KeyError as error:
+                raise CapabilityDisabledError("media action is disabled") from error
 
-        async def source_factory(progress: ProgressCallback) -> ContentSource:
-            return await handler(artifact, progress)
+            async def source_factory(progress: ProgressCallback) -> ContentSource:
+                return await trim_handler(artifact, time_range, progress)
+
+        else:
+            if time_range is not None:
+                raise ValidationError("time range is only supported for trim actions")
+            try:
+                handler = self._handlers[action]
+            except KeyError as error:
+                raise CapabilityDisabledError("media action is disabled") from error
+
+            async def source_factory(progress: ProgressCallback) -> ContentSource:
+                return await handler(artifact, progress)
 
         result = await self._workflow.execute(
             source_factory,

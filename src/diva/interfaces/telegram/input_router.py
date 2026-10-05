@@ -13,7 +13,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, ForceReply, Message
 
-from diva.application.media_actions import MediaDownloadGateway
+from diva.application.media_actions import MediaAction, MediaActionGateway, MediaDownloadGateway
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ChatId, UserId
 from diva.core.media import TimeRange
@@ -26,7 +26,10 @@ from diva.interfaces.telegram.download_menus import (
     video_delivery_keyboard,
     video_quality_keyboard,
 )
-from diva.interfaces.telegram.media_router import handle_media_download_url
+from diva.interfaces.telegram.media_router import (
+    MediaTrimSessions,
+    handle_media_download_url,
+)
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
     ErrorBoundaryMiddleware,
@@ -150,6 +153,7 @@ async def handle_link_callback(
     chat_id: ChatId,
     trim_sessions: VideoTrimSessions,
     url_content: UrlContentGateway | None = None,
+    media_trim_sessions: MediaTrimSessions | None = None,
 ) -> None:
     allowed = {
         "l:v",
@@ -177,6 +181,8 @@ async def handle_link_callback(
         raise ValidationError("link action message is unavailable")
     if callback.data == "l:c":
         trim_sessions.clear(user_id, chat_id)
+        if media_trim_sessions is not None:
+            media_trim_sessions.clear(user_id, chat_id)
         await callback.answer("Я всё отменила")
         await callback.message.edit_text(
             "❌ Я отменила действие. Можно выбрать что-нибудь другое 💜"
@@ -347,15 +353,84 @@ async def handle_trim_time(
     return True
 
 
+async def handle_media_trim_time(
+    message: Message,
+    actions: MediaActionGateway,
+    trim_sessions: MediaTrimSessions,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> bool:
+    """Collect an exact uploaded-media range and enqueue the durable trim."""
+
+    state = trim_sessions.get(user_id, chat_id)
+    if state is None:
+        return False
+    try:
+        value_ms = parse_time_input(message.text or "")
+    except ValidationError as error:
+        await message.answer(str(error), reply_markup=trim_cancel_keyboard())
+        return True
+    if state.start_ms is None:
+        state.start_ms = value_ms
+        await message.answer(
+            "✨ Начало запомнила. Теперь напишите конечное время, например 1:25.",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return True
+    if value_ms <= state.start_ms:
+        await message.answer(
+            "🌷 Конечное время должно быть позже начального. Попробуйте ещё раз.",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return True
+    time_range = TimeRange(state.start_ms, value_ms)
+    if time_range.duration_ms > _MAX_TRIM_DURATION_MS:
+        await message.answer(
+            "⏱ Я могу подготовить фрагмент длиной до 2 часов. Укажите другое конечное время.",
+            reply_markup=trim_cancel_keyboard(),
+        )
+        return True
+    trim_sessions.clear(user_id, chat_id)
+    result = await actions.execute(
+        state.action,
+        state.artifact_id,
+        owner_user_id=user_id,
+        chat_id=chat_id.value,
+        idempotency_key=(
+            f"telegram:{chat_id}:{state.source_message_id}:{state.action.value}"
+            f":trim:{time_range.start_ms}:{time_range.end_ms}"
+        ),
+        time_range=time_range,
+    )
+    kind = "видео" if state.action is MediaAction.VIDEO_TRIM else "аудио"
+    await message.answer(
+        accepted_message(duplicate=result.duplicate)
+        if result.queued
+        else f"✅ Готово! Я отправила обрезанное {kind} выше 💜"
+    )
+    return True
+
+
 def build_input_router(
     downloads: MediaDownloadGateway,
     presenter: RussianPresenter,
     url_content: UrlContentGateway | None = None,
+    *,
+    actions: MediaActionGateway | None = None,
+    media_trim_sessions: MediaTrimSessions | None = None,
 ) -> Router:
     router = Router(name="friendly_input")
     trim_sessions = VideoTrimSessions()
 
     async def text(message: Message, user_id: UserId, chat_id: ChatId) -> None:
+        if (
+            actions is not None
+            and media_trim_sessions is not None
+            and await handle_media_trim_time(
+                message, actions, media_trim_sessions, user_id, chat_id
+            )
+        ):
+            return
         if await handle_trim_time(message, downloads, trim_sessions, user_id, chat_id):
             return
         await handle_friendly_text(message, presenter)
@@ -371,6 +446,7 @@ def build_input_router(
             chat_id,
             trim_sessions,
             url_content,
+            media_trim_sessions,
         )
 
     router.message.register(link_command, Command("link"))

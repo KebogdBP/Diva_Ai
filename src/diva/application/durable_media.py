@@ -10,11 +10,13 @@ from diva.application.durable_jobs import DurableJobService
 from diva.application.file_intake import IntakePolicy
 from diva.application.media_actions import (
     MEDIA_ACTION_CAPABILITIES,
+    TRIM_MEDIA_ACTIONS,
     MediaAction,
     MediaActionHandler,
     MediaActionResult,
     MediaDownloadHandler,
     MultiMediaActionHandler,
+    TrimMediaActionHandler,
     normalized_download_quality,
     supported_media_actions,
 )
@@ -67,6 +69,7 @@ class DurableMediaService:
         uuid_factory: UuidFactory,
         multi_action_handlers: Mapping[MediaAction, MultiMediaActionHandler] | None = None,
         progress_notifier: MediaProgressNotifier | None = None,
+        trim_action_handlers: Mapping[MediaAction, TrimMediaActionHandler] | None = None,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
         self._jobs = jobs
@@ -79,12 +82,13 @@ class DurableMediaService:
         self._uuid_factory = uuid_factory
         self._multi_action_handlers = dict(multi_action_handlers or {})
         self._progress_notifier = progress_notifier
+        self._trim_action_handlers = dict(trim_action_handlers or {})
 
     def available_actions(self, artifact: Artifact) -> tuple[MediaAction, ...]:
         return tuple(
             action
             for action in supported_media_actions(artifact)
-            if action in self._action_handlers
+            if action in self._action_handlers or action in self._trim_action_handlers
         )
 
     async def enqueue_action(
@@ -95,26 +99,39 @@ class DurableMediaService:
         owner_user_id: UserId,
         chat_id: int,
         idempotency_key: str,
+        time_range: TimeRange | None = None,
     ) -> MediaActionResult:
         artifact = self._artifact(artifact_id, owner_user_id)
         if action not in supported_media_actions(artifact):
             raise UnsupportedInputError("media action does not support this artifact")
-        if action not in self._action_handlers:
-            raise CapabilityDisabledError("media action is disabled")
+        if action in TRIM_MEDIA_ACTIONS:
+            if action not in self._trim_action_handlers:
+                raise CapabilityDisabledError("media action is disabled")
+            if time_range is None:
+                raise ValidationError("trim action requires a time range")
+        else:
+            if action not in self._action_handlers:
+                raise CapabilityDisabledError("media action is disabled")
+            if time_range is not None:
+                raise ValidationError("time range is only supported for trim actions")
         capability_id = MEDIA_ACTION_CAPABILITIES[action]
+        payload = {
+            "handler": "media",
+            "kind": "action",
+            "action": action.value,
+            "artifact_id": str(artifact.id),
+            "owner_user_id": str(owner_user_id),
+            "chat_id": str(chat_id),
+        }
+        if time_range is not None:
+            payload["trim_start_ms"] = str(time_range.start_ms)
+            payload["trim_end_ms"] = str(time_range.end_ms)
         return self._enqueue(
             capability_id,
             owner_user_id,
             chat_id,
             idempotency_key,
-            {
-                "handler": "media",
-                "kind": "action",
-                "action": action.value,
-                "artifact_id": str(artifact.id),
-                "owner_user_id": str(owner_user_id),
-                "chat_id": str(chat_id),
-            },
+            payload,
         )
 
     async def enqueue_download(
@@ -287,13 +304,28 @@ class DurableMediaService:
         artifact = self._artifact(artifact_id, owner_user_id)
         if action not in supported_media_actions(artifact):
             raise UnsupportedInputError("media action does not support this artifact")
-        try:
-            handler = self._action_handlers[action]
-        except KeyError as error:
-            raise CapabilityDisabledError("media action is disabled") from error
+        if action in TRIM_MEDIA_ACTIONS:
+            try:
+                handler = self._trim_action_handlers[action]
+                time_range = _optional_time_range(job.payload)
+            except KeyError as error:
+                raise CapabilityDisabledError("media action is disabled") from error
+            if time_range is None:
+                raise ValidationError("durable media trim payload is invalid")
 
-        async def source(progress: ProgressCallback) -> ContentSource:
-            return await handler(artifact, progress)
+            async def source(progress: ProgressCallback) -> ContentSource:
+                return await handler(artifact, time_range, progress)
+
+        else:
+            if _optional_time_range(job.payload) is not None:
+                raise ValidationError("durable media action trim payload is invalid")
+            try:
+                regular_handler = self._action_handlers[action]
+            except KeyError as error:
+                raise CapabilityDisabledError("media action is disabled") from error
+
+            async def source(progress: ProgressCallback) -> ContentSource:
+                return await regular_handler(artifact, progress)
 
         return source
 
@@ -353,6 +385,7 @@ class QueuedMediaActions:
         chat_id: int,
         idempotency_key: str,
         progress: ProgressCallback | None = None,
+        time_range: TimeRange | None = None,
     ) -> MediaActionResult:
         return await self._service.enqueue_action(
             action,
@@ -360,6 +393,7 @@ class QueuedMediaActions:
             owner_user_id=owner_user_id,
             chat_id=chat_id,
             idempotency_key=idempotency_key,
+            time_range=time_range,
         )
 
     async def execute_many(

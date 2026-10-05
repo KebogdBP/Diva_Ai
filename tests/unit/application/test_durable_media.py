@@ -77,6 +77,7 @@ def setup_service(
     download_enabled: bool = True,
     capabilities_enabled: bool = True,
     multi_enabled: bool = False,
+    trim_enabled: bool = False,
     progress_notifier=None,
 ):
     database = tmp_path / "durable-media.sqlite3"
@@ -88,6 +89,7 @@ def setup_service(
     clock = Clock()
     jobs = DurableJobService(lambda: SQLiteUnitOfWork(factory), clock, ids)
     workflow = Workflow()
+    workflow.trim_ranges = []
     source = object()
 
     async def action_handler(artifact, progress):
@@ -97,6 +99,10 @@ def setup_service(
         return source
 
     async def multi_handler(artifacts, progress):
+        return source
+
+    async def trim_handler(artifact, time_range, progress):
+        workflow.trim_ranges.append(time_range)
         return source
 
     capabilities = CapabilityRegistry(
@@ -120,6 +126,7 @@ def setup_service(
             {MediaAction.IMAGE_TO_PDF: multi_handler} if multi_enabled else None
         ),
         progress_notifier=progress_notifier,
+        trim_action_handlers=({MediaAction.VIDEO_TRIM: trim_handler} if trim_enabled else None),
     )
     parent = Operation.create(
         operation_id=OperationId(UUID("20000000-0000-4000-8000-000000000001")),
@@ -262,6 +269,42 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
     assert lease_payload["video_height"] == "720"
     assert lease_payload["trim_start_ms"] == "5000"
     assert lease_payload["trim_end_ms"] == "15000"
+
+
+def test_uploaded_trim_range_is_persisted_and_passed_to_handler(tmp_path: Path) -> None:
+    service, jobs, workflow, _, item, source = setup_service(tmp_path, trim_enabled=True)
+    selected_range = TimeRange(12_000, 63_000)
+
+    result = asyncio.run(
+        service.enqueue_action(
+            MediaAction.VIDEO_TRIM,
+            item.id,
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="trim:1",
+            time_range=selected_range,
+        )
+    )
+    lease = claim(jobs, "media_cpu")
+    assert lease is not None
+    asyncio.run(service.handle(lease.job))
+
+    assert result.queued
+    assert lease.job.payload["trim_start_ms"] == "12000"
+    assert lease.job.payload["trim_end_ms"] == "63000"
+    assert workflow.trim_ranges == [selected_range]
+    assert workflow.calls[0][0] is source
+
+    with pytest.raises(ValidationError, match="requires a time range"):
+        asyncio.run(
+            service.enqueue_action(
+                MediaAction.VIDEO_TRIM,
+                item.id,
+                owner_user_id=UserId(42),
+                chat_id=100,
+                idempotency_key="trim:missing",
+            )
+        )
 
 
 def test_handle_connects_background_progress_and_marks_success(tmp_path: Path) -> None:
