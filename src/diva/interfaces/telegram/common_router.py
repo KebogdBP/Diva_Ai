@@ -22,7 +22,6 @@ from diva.interfaces.telegram.middleware import (
     ErrorBoundaryMiddleware,
     UserContextMiddleware,
 )
-from diva.interfaces.telegram.persona import send_persona_sticker
 from diva.interfaces.telegram.presenters import RussianPresenter
 
 MENU_LINK = "🔗 Скачать по ссылке"
@@ -49,12 +48,10 @@ async def handle_start(
     presenter: RussianPresenter,
     user_id: UserId,
     chat_id: ChatId,
-    persona_sticker_id: str | None = None,
     *,
     chat_enabled: bool = False,
 ) -> None:
     await shell.start(user_id, chat_id)
-    await send_persona_sticker(message, persona_sticker_id)
     await message.answer(
         presenter.start(chat_enabled=chat_enabled),
         reply_markup=main_menu_keyboard(chat_enabled=chat_enabled),
@@ -114,7 +111,6 @@ def build_common_router(
     shell: TelegramShell,
     presenter: RussianPresenter,
     *,
-    persona_sticker_id: str | None = None,
     chat_enabled: bool = False,
 ) -> Router:
     router = Router(name="common")
@@ -126,7 +122,6 @@ def build_common_router(
             presenter,
             user_id,
             chat_id,
-            persona_sticker_id,
             chat_enabled=chat_enabled,
         )
 

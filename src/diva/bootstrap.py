@@ -241,7 +241,6 @@ def build_telegram_application(
         build_common_router(
             shell,
             presenter,
-            persona_sticker_id=settings.telegram_persona_sticker_id,
             chat_enabled=direct_chat_enabled,
         ),
         enabled=settings.telegram_common_enabled,
