@@ -483,13 +483,14 @@ def build_telegram_application(
             time_range: TimeRange | None,
             progress: ProgressCallback,
         ) -> ContentSource:
-            if audio_bitrate_kbps is None or video_height is not None or time_range is not None:
+            if audio_bitrate_kbps is None or video_height is not None:
                 raise ValidationError("audio download quality is invalid")
             return audio_service.download(
                 AudioDownloadCommand(
                     url,
                     settings.http_download_max_bytes,
                     bitrate_kbps=audio_bitrate_kbps,
+                    time_range=time_range,
                 ),
                 progress=progress,
             )

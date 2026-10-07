@@ -20,6 +20,7 @@ from diva.core.media import TimeRange
 from diva.intelligence.durable_url import UrlContentAction, UrlContentGateway
 from diva.interfaces.telegram.common_router import main_menu_keyboard
 from diva.interfaces.telegram.download_menus import (
+    audio_delivery_keyboard,
     audio_quality_keyboard,
     link_actions_keyboard,
     trim_cancel_keyboard,
@@ -39,6 +40,7 @@ from diva.interfaces.telegram.presenters import RussianPresenter, accepted_messa
 
 _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 _VIDEO_HEIGHTS = frozenset({480, 720, 1080})
+_AUDIO_BITRATES = frozenset({128, 192, 320})
 _MAX_TRIM_DURATION_MS = 2 * 60 * 60 * 1000
 
 
@@ -47,16 +49,17 @@ class MonotonicClock(Protocol):
 
 
 @dataclass(slots=True)
-class PendingVideoTrim:
+class PendingUrlTrim:
     url: str
-    height: int
+    module: str
+    quality: int
     source_message_id: int
     expires_at: float
     start_ms: int | None = None
 
 
-class VideoTrimSessions:
-    """Short-lived, bounded conversational state before a durable job exists."""
+class UrlTrimSessions:
+    """Short-lived, bounded trim state for URL video and audio downloads."""
 
     def __init__(
         self,
@@ -66,11 +69,11 @@ class VideoTrimSessions:
         monotonic: MonotonicClock = time.monotonic,
     ) -> None:
         if ttl_seconds <= 0 or max_sessions <= 0:
-            raise ValueError("video trim session limits must be positive")
+            raise ValueError("URL trim session limits must be positive")
         self._ttl_seconds = ttl_seconds
         self._max_sessions = max_sessions
         self._monotonic = monotonic
-        self._items: dict[tuple[int, int], PendingVideoTrim] = {}
+        self._items: dict[tuple[int, int], PendingUrlTrim] = {}
 
     def begin(
         self,
@@ -78,21 +81,25 @@ class VideoTrimSessions:
         chat_id: ChatId,
         *,
         url: str,
-        height: int,
+        module: str,
+        quality: int,
         source_message_id: int,
     ) -> None:
+        if module not in {"video", "audio"}:
+            raise ValueError("URL trim module must be video or audio")
         self._purge_expired()
         if len(self._items) >= self._max_sessions:
             oldest = min(self._items, key=lambda key: self._items[key].expires_at)
             self._items.pop(oldest)
-        self._items[(user_id.value, chat_id.value)] = PendingVideoTrim(
+        self._items[(user_id.value, chat_id.value)] = PendingUrlTrim(
             url,
-            height,
+            module,
+            quality,
             source_message_id,
             self._monotonic() + self._ttl_seconds,
         )
 
-    def get(self, user_id: UserId, chat_id: ChatId) -> PendingVideoTrim | None:
+    def get(self, user_id: UserId, chat_id: ChatId) -> PendingUrlTrim | None:
         self._purge_expired()
         return self._items.get((user_id.value, chat_id.value))
 
@@ -151,7 +158,7 @@ async def handle_link_callback(
     downloads: MediaDownloadGateway,
     user_id: UserId,
     chat_id: ChatId,
-    trim_sessions: VideoTrimSessions,
+    trim_sessions: UrlTrimSessions,
     url_content: UrlContentGateway | None = None,
     media_trim_sessions: MediaTrimSessions | None = None,
 ) -> None:
@@ -170,6 +177,12 @@ async def handle_link_callback(
         "l:a:128",
         "l:a:192",
         "l:a:320",
+        "l:a:128:f",
+        "l:a:192:f",
+        "l:a:320:f",
+        "l:a:128:t",
+        "l:a:192:t",
+        "l:a:320:t",
         "l:s",
         "l:m",
         "l:b",
@@ -242,26 +255,34 @@ async def handle_link_callback(
     _, module_code, raw_quality = parts[:3]
     module = "video" if module_code == "v" else "audio"
     quality = int(raw_quality)
-    if module == "video" and len(parts) == 3:
-        if quality not in _VIDEO_HEIGHTS:
+    if len(parts) == 3:
+        if module == "video" and quality not in _VIDEO_HEIGHTS:
             raise ValidationError("unknown video quality")
+        if module == "audio" and quality not in _AUDIO_BITRATES:
+            raise ValidationError("unknown audio quality")
         await callback.answer()
-        await callback.message.edit_text(
-            f"🎬 Отлично, {quality}p! Скачать видео целиком или вырезать фрагмент?",
-            reply_markup=video_delivery_keyboard(quality),
-        )
+        if module == "video":
+            text = f"🎬 Отлично, {quality}p! Скачать видео целиком или вырезать фрагмент?"
+            keyboard = video_delivery_keyboard(quality)
+        else:
+            text = f"🎧 Отлично, MP3 {quality} кбит/с! Скачать аудио целиком или вырезать фрагмент?"
+            keyboard = audio_delivery_keyboard(quality)
+        await callback.message.edit_text(text, reply_markup=keyboard)
         return
-    if module == "video" and parts[3] == "t":
+    if parts[3] == "t":
         trim_sessions.begin(
             user_id,
             chat_id,
             url=url,
-            height=quality,
+            module=module,
+            quality=quality,
             source_message_id=original.message_id,
         )
         await callback.answer()
+        kind = "видео" if module == "video" else "аудио"
         await callback.message.edit_text(
-            "✂️ Напишите, с какого момента начать фрагмент.\nНапример: 75, 1:15 или 01:02:03 💜",
+            f"✂️ Обрезаю {kind}. Напишите, с какого момента начать фрагмент.\n"
+            "Например: 75, 1:15 или 01:02:03 💜",
             reply_markup=trim_cancel_keyboard(),
         )
         return
@@ -306,7 +327,7 @@ def parse_time_input(value: str) -> int:
 async def handle_trim_time(
     message: Message,
     downloads: MediaDownloadGateway,
-    trim_sessions: VideoTrimSessions,
+    trim_sessions: UrlTrimSessions,
     user_id: UserId,
     chat_id: ChatId,
 ) -> bool:
@@ -342,12 +363,13 @@ async def handle_trim_time(
     await handle_media_download_url(
         message,
         downloads,
-        "video",
+        state.module,
         state.url,
         user_id,
         chat_id,
         source_message_id=state.source_message_id,
-        video_height=state.height,
+        video_height=state.quality if state.module == "video" else None,
+        audio_bitrate_kbps=state.quality if state.module == "audio" else None,
         time_range=time_range,
     )
     return True
@@ -420,7 +442,7 @@ def build_input_router(
     media_trim_sessions: MediaTrimSessions | None = None,
 ) -> Router:
     router = Router(name="friendly_input")
-    trim_sessions = VideoTrimSessions()
+    trim_sessions = UrlTrimSessions()
 
     async def text(message: Message, user_id: UserId, chat_id: ChatId) -> None:
         if (

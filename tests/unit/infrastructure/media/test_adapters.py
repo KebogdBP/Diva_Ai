@@ -456,6 +456,37 @@ def test_ytdlp_trims_downloaded_video_with_bounded_ffmpeg_command() -> None:
     assert "+faststart" in ffmpeg
 
 
+def test_ytdlp_trims_downloaded_audio_with_selected_bitrate() -> None:
+    runner = TrimDownloadRunner()
+    source = YtDlpAdapter(runner, resolver=Resolver()).download(
+        job(
+            kind=MediaKind.AUDIO,
+            output_filename="audio.mp3",
+            audio_bitrate_kbps=320,
+            max_bytes=100,
+            time_range=TimeRange(5_000, 12_000),
+        )
+    )
+
+    async def consume() -> tuple[str, str, bytes]:
+        async with source.open() as incoming:
+            return (
+                incoming.filename,
+                incoming.declared_mime_type or "",
+                b"".join([part async for part in incoming.chunks]),
+            )
+
+    assert asyncio.run(consume()) == (
+        "Original title [source]-trimmed.mp3",
+        "audio/mpeg",
+        b"trimmed",
+    )
+    ffmpeg = runner.calls[2].argv
+    assert "0:a:0" in ffmpeg
+    assert ffmpeg[ffmpeg.index("-b:a") + 1] == "320k"
+    assert "+faststart" not in ffmpeg
+
+
 @pytest.mark.parametrize(
     ("runner", "time_range", "error"),
     [

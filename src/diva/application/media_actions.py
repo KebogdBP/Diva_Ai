@@ -344,5 +344,5 @@ def normalized_download_quality(
 
 
 def _validate_download_time_range(module: str, time_range: TimeRange | None) -> None:
-    if time_range is not None and module != "video":
-        raise UnsupportedInputError("download trimming is only supported for video")
+    if time_range is not None and module not in {"video", "audio"}:
+        raise UnsupportedInputError("download trimming is only supported for media")

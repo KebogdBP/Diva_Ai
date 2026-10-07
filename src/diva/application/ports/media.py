@@ -65,8 +65,6 @@ class DownloadJob:
             if self.video_height not in {None, 480, 720, 1080}:
                 raise ValidationError("video height must be 480, 720 or 1080")
         elif self.kind is MediaKind.AUDIO:
-            if self.time_range is not None:
-                raise ValidationError("audio download trimming is not supported")
             if self.video_height is not None:
                 raise ValidationError("audio download must not define a video height")
             if self.audio_bitrate_kbps not in {None, 128, 192, 320}:

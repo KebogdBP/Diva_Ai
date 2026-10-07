@@ -18,7 +18,8 @@ from diva.intelligence.durable_url import (
     UrlContentActionResult,
 )
 from diva.interfaces.telegram.input_router import (
-    VideoTrimSessions,
+    UrlTrimSessions,
+    audio_delivery_keyboard,
     audio_quality_keyboard,
     build_input_router,
     extract_first_url,
@@ -159,7 +160,7 @@ def test_link_callback_starts_selected_download(monkeypatch) -> None:
         from_user=User(id=42, is_bot=False, first_name="Igor"),
         chat_instance="instance",
         message=prompt,
-        data="l:a:192",
+        data="l:a:192:f",
     )
     answer = AsyncMock()
     edit_reply_markup = AsyncMock()
@@ -177,7 +178,7 @@ def test_link_callback_starts_selected_download(monkeypatch) -> None:
             downloads,  # type: ignore[arg-type]
             UserId(42),
             ChatId(100),
-            VideoTrimSessions(),
+            UrlTrimSessions(),
         )
     )
 
@@ -243,7 +244,7 @@ def test_link_text_actions_enqueue_source_workflow(
             Downloads(),  # type: ignore[arg-type]
             UserId(42),
             ChatId(100),
-            VideoTrimSessions(),
+            UrlTrimSessions(),
             source,
         )
     )
@@ -282,7 +283,7 @@ def test_video_choice_opens_quality_menu_before_download(monkeypatch) -> None:
             downloads,  # type: ignore[arg-type]
             UserId(42),
             ChatId(100),
-            VideoTrimSessions(),
+            UrlTrimSessions(),
         )
     )
 
@@ -325,7 +326,7 @@ def test_video_quality_opens_full_or_trim_choice(monkeypatch) -> None:
             downloads,  # type: ignore[arg-type]
             UserId(42),
             ChatId(100),
-            VideoTrimSessions(),
+            UrlTrimSessions(),
         )
     )
 
@@ -333,6 +334,50 @@ def test_video_quality_opens_full_or_trim_choice(monkeypatch) -> None:
     keyboard = edit_text.await_args.kwargs["reply_markup"]
     assert keyboard.inline_keyboard[0][0].callback_data == "l:v:720:f"
     assert keyboard.inline_keyboard[1][0].callback_data == "l:v:720:t"
+
+
+def test_audio_quality_opens_full_or_trim_choice(monkeypatch) -> None:
+    original = Message(
+        message_id=10,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        text="https://example.com/video",
+    )
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Качество?",
+        reply_to_message=original,
+    )
+    callback = CallbackQuery(
+        id="callback-audio-quality",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:a:192",
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    edit_text = AsyncMock()
+    monkeypatch.setattr(Message, "edit_text", edit_text)
+    downloads = Downloads()
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            downloads,  # type: ignore[arg-type]
+            UserId(42),
+            ChatId(100),
+            UrlTrimSessions(),
+        )
+    )
+
+    assert not downloads.calls
+    keyboard = edit_text.await_args.kwargs["reply_markup"]
+    assert keyboard.inline_keyboard[0][0].callback_data == "l:a:192:f"
+    assert keyboard.inline_keyboard[1][0].callback_data == "l:a:192:t"
 
 
 def test_video_trim_collects_times_and_enqueues_range(monkeypatch) -> None:
@@ -360,7 +405,7 @@ def test_video_trim_collects_times_and_enqueues_range(monkeypatch) -> None:
     )
     monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
     monkeypatch.setattr(Message, "edit_text", AsyncMock())
-    sessions = VideoTrimSessions()
+    sessions = UrlTrimSessions()
     downloads = Downloads()
     user_id = UserId(42)
     chat_id = ChatId(100)
@@ -392,6 +437,59 @@ def test_video_trim_collects_times_and_enqueues_range(monkeypatch) -> None:
     assert kwargs["time_range"].end_ms == 85_000  # type: ignore[union-attr]
     assert kwargs["idempotency_key"].endswith(":trim:65000:85000")  # type: ignore[union-attr]
     assert sessions.get(user_id, chat_id) is None
+
+
+def test_audio_trim_collects_times_and_enqueues_range(monkeypatch) -> None:
+    original = Message(
+        message_id=10,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        text="https://example.com/video",
+    )
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Как скачать?",
+        reply_to_message=original,
+    )
+    callback = CallbackQuery(
+        id="callback-audio-trim",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:a:192:t",
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    monkeypatch.setattr(Message, "edit_text", AsyncMock())
+    sessions = UrlTrimSessions()
+    downloads = Downloads()
+    user_id = UserId(42)
+    chat_id = ChatId(100)
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            downloads,  # type: ignore[arg-type]
+            user_id,
+            chat_id,
+            sessions,
+        )
+    )
+    first = SimpleNamespace(text="0:12", answer=AsyncMock())
+    progress = SimpleNamespace(edit_text=AsyncMock())
+    second = SimpleNamespace(text="1:03", answer=AsyncMock(return_value=progress))
+    asyncio.run(handle_trim_time(first, downloads, sessions, user_id, chat_id))  # type: ignore[arg-type]
+    asyncio.run(handle_trim_time(second, downloads, sessions, user_id, chat_id))  # type: ignore[arg-type]
+
+    module, _, kwargs = downloads.calls[0]
+    assert module == "audio"
+    assert kwargs["audio_bitrate_kbps"] == 192
+    assert kwargs["video_height"] is None
+    assert kwargs["time_range"] == TimeRange(12_000, 63_000)
+    assert kwargs["idempotency_key"].endswith(":trim:12000:63000")
 
 
 def test_uploaded_media_trim_collects_exact_range_and_enqueues_action() -> None:
@@ -480,19 +578,21 @@ def test_parse_time_input_rejects_invalid_values(raw: str) -> None:
 
 def test_trim_session_expires_and_is_bounded() -> None:
     now = [10.0]
-    sessions = VideoTrimSessions(ttl_seconds=5, max_sessions=1, monotonic=lambda: now[0])
+    sessions = UrlTrimSessions(ttl_seconds=5, max_sessions=1, monotonic=lambda: now[0])
     sessions.begin(
         UserId(1),
         ChatId(10),
         url="https://example.com/one",
-        height=480,
+        module="video",
+        quality=480,
         source_message_id=1,
     )
     sessions.begin(
         UserId(2),
         ChatId(20),
         url="https://example.com/two",
-        height=720,
+        module="audio",
+        quality=192,
         source_message_id=2,
     )
     assert sessions.get(UserId(1), ChatId(10)) is None
@@ -505,6 +605,12 @@ def test_video_delivery_keyboard_keeps_quality() -> None:
     keyboard = video_delivery_keyboard(1080)
     assert keyboard.inline_keyboard[0][0].callback_data == "l:v:1080:f"
     assert keyboard.inline_keyboard[1][0].callback_data == "l:v:1080:t"
+
+
+def test_audio_delivery_keyboard_keeps_quality() -> None:
+    keyboard = audio_delivery_keyboard(320)
+    assert keyboard.inline_keyboard[0][0].callback_data == "l:a:320:f"
+    assert keyboard.inline_keyboard[1][0].callback_data == "l:a:320:t"
 
 
 def test_input_router_registers_link_command_text_and_callbacks() -> None:

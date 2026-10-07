@@ -73,18 +73,19 @@ def test_audio_download_job_rejects_unsupported_bitrate(bitrate: int) -> None:
         )
 
 
-def test_audio_download_job_rejects_video_trim_range() -> None:
-    with pytest.raises(ValidationError):
-        DownloadJob(
-            "https://example.com/audio",
-            MediaKind.AUDIO,
-            "audio.mp3",
-            1,
-            10,
-            timedelta(seconds=1),
-            audio_bitrate_kbps=192,
-            time_range=TimeRange(0, 1_000),
-        )
+def test_audio_download_job_accepts_trim_range() -> None:
+    selected_range = TimeRange(0, 1_000)
+    current = DownloadJob(
+        "https://example.com/audio",
+        MediaKind.AUDIO,
+        "audio.mp3",
+        1,
+        10,
+        timedelta(seconds=1),
+        audio_bitrate_kbps=192,
+        time_range=selected_range,
+    )
+    assert current.time_range == selected_range
 
 
 def test_process_request_accepts_typed_cwd() -> None:

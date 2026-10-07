@@ -209,6 +209,16 @@ def test_audio_operations_build_independent_commands() -> None:
         audio.download(AudioDownloadCommand("https://example.com/a", 100)).job.kind
         is MediaKind.AUDIO
     )
+    audio_trimmed_download = audio.download(
+        AudioDownloadCommand(
+            "https://example.com/a",
+            100,
+            bitrate_kbps=320,
+            time_range=TimeRange(1_000, 3_000),
+        )
+    )
+    assert audio_trimmed_download.job.time_range == TimeRange(1_000, 3_000)
+    assert audio_trimmed_download.job.audio_bitrate_kbps == 320
     assert downloader.calls
     extracted = asyncio.run(
         audio.extract_from_video(AudioExtractCommand(artifact(ArtifactKind.VIDEO), 128))
@@ -227,6 +237,18 @@ def test_audio_download_enforces_playlist_limit(items: int) -> None:
     _, audio, *_ = services()
     with pytest.raises(LimitExceededError):
         audio.download(AudioDownloadCommand("https://example.com", 10, items))
+
+
+def test_audio_download_rejects_trim_longer_than_two_hours() -> None:
+    _, audio, *_ = services()
+    with pytest.raises(LimitExceededError):
+        audio.download(
+            AudioDownloadCommand(
+                "https://example.com",
+                10,
+                time_range=TimeRange(0, 2 * 60 * 60 * 1000 + 1),
+            )
+        )
 
 
 @pytest.mark.parametrize("bitrate", [31, 321, True])

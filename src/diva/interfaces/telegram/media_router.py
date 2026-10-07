@@ -364,8 +364,9 @@ async def handle_media_download_url(
     if module == "audio" and audio_bitrate_kbps is None:
         audio_bitrate_kbps = 192
     quality = video_height if module == "video" else audio_bitrate_kbps
+    kind = "видео" if module == "video" else "аудио"
     start_text = (
-        "✂️ Я загружаю и обрезаю видео…" if time_range is not None else "⏳ Я начинаю загрузку…"
+        f"✂️ Я загружаю и обрезаю {kind}…" if time_range is not None else "⏳ Я начинаю загрузку…"
     )
     progress_message = await message.answer(start_text)
     progress = TelegramProgressReporter(progress_message.edit_text)

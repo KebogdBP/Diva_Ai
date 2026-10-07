@@ -78,6 +78,7 @@ def setup_service(
     capabilities_enabled: bool = True,
     multi_enabled: bool = False,
     trim_enabled: bool = False,
+    download_module: str = "video",
     progress_notifier=None,
 ):
     database = tmp_path / "durable-media.sqlite3"
@@ -90,12 +91,16 @@ def setup_service(
     jobs = DurableJobService(lambda: SQLiteUnitOfWork(factory), clock, ids)
     workflow = Workflow()
     workflow.trim_ranges = []
+    workflow.download_calls = []
     source = object()
 
     async def action_handler(artifact, progress):
         return source
 
     async def download_handler(url, video_height, audio_bitrate_kbps, time_range, progress):
+        workflow.download_calls.append(
+            (url, video_height, audio_bitrate_kbps, time_range, progress)
+        )
         return source
 
     async def multi_handler(artifacts, progress):
@@ -111,7 +116,7 @@ def setup_service(
         + document_capabilities(enabled=capabilities_enabled)
     )
     action_handlers = {MediaAction.VIDEO_CONVERT: action_handler} if action_enabled else {}
-    download_handlers = {"video": download_handler} if download_enabled else {}
+    download_handlers = {download_module: download_handler} if download_enabled else {}
     service = DurableMediaService(
         lambda: SQLiteUnitOfWork(factory),
         jobs,
@@ -269,6 +274,33 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
     assert lease_payload["video_height"] == "720"
     assert lease_payload["trim_start_ms"] == "5000"
     assert lease_payload["trim_end_ms"] == "15000"
+
+
+def test_audio_download_trim_is_enqueued_and_restored(tmp_path: Path) -> None:
+    service, jobs, workflow, _, _, source = setup_service(tmp_path, download_module="audio")
+    selected_range = TimeRange(12_000, 63_000)
+
+    result = asyncio.run(
+        service.enqueue_download(
+            "audio",
+            "https://example.com/video",
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="audio-trim:1",
+            audio_bitrate_kbps=320,
+            time_range=selected_range,
+        )
+    )
+    lease = claim(jobs, "network")
+    assert lease is not None
+    asyncio.run(service.handle(lease.job))
+
+    assert result.queued
+    assert lease.job.payload["audio_bitrate_kbps"] == "320"
+    assert lease.job.payload["trim_start_ms"] == "12000"
+    assert lease.job.payload["trim_end_ms"] == "63000"
+    assert workflow.download_calls[0][1:4] == (None, 320, selected_range)
+    assert workflow.calls[0][0] is source
 
 
 def test_uploaded_trim_range_is_persisted_and_passed_to_handler(tmp_path: Path) -> None:

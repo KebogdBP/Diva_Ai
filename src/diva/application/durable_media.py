@@ -151,8 +151,6 @@ class DurableMediaService:
         video_height, audio_bitrate_kbps = normalized_download_quality(
             module, video_height, audio_bitrate_kbps
         )
-        if time_range is not None and module != "video":
-            raise UnsupportedInputError("download trimming is only supported for video")
         payload = {
             "handler": "media",
             "kind": "download",
@@ -340,8 +338,6 @@ class DurableMediaService:
             video_height, audio_bitrate_kbps = normalized_download_quality(
                 module, video_height, audio_bitrate_kbps
             )
-            if time_range is not None and module != "video":
-                raise ValidationError("durable media trim payload is invalid")
         except (KeyError, ValueError) as error:
             raise ValidationError("durable media download payload is invalid") from error
 

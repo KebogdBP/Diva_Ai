@@ -62,6 +62,7 @@ class AudioDownloadCommand:
     max_bytes: int
     max_items: int = 1
     bitrate_kbps: int = 192
+    time_range: TimeRange | None = None
 
 
 class AudioService:
@@ -89,6 +90,8 @@ class AudioService:
             raise LimitExceededError("audio playlist size must be between 1 and 10")
         if command.bitrate_kbps not in {128, 192, 320}:
             raise ValidationError("audio bitrate must be 128, 192 or 320")
+        if command.time_range is not None and command.time_range.duration_ms > 2 * 60 * 60 * 1000:
+            raise LimitExceededError("requested media segment is too long")
         return self._downloader.download(
             DownloadJob(
                 command.url,
@@ -98,6 +101,7 @@ class AudioService:
                 command.max_bytes,
                 timedelta(minutes=20),
                 audio_bitrate_kbps=command.bitrate_kbps,
+                time_range=command.time_range,
             ),
             progress=progress,
         )

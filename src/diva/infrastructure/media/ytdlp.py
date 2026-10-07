@@ -220,7 +220,7 @@ class _YtDlpContentSource:
             if embedded_title is not None:
                 output = _rename_with_title(output, embedded_title)
             if self._job.time_range is not None:
-                output = await self._trim_video(output, self._job.time_range, root)
+                output = await self._trim_media(output, self._job.time_range, root)
             size = output.stat().st_size
             if size <= 0:
                 raise TemporaryUnavailableError("yt-dlp produced an empty output")
@@ -337,11 +337,42 @@ class _YtDlpContentSource:
             return EmbeddedAudio(candidate, parser.title)
         return None
 
-    async def _trim_video(self, source: Path, time_range: TimeRange, root: Path) -> Path:
+    async def _trim_media(self, source: Path, time_range: TimeRange, root: Path) -> Path:
         duration_ms = await self._probe_duration_ms(source)
         if time_range.end_ms > duration_ms:
             raise ValidationError("requested media segment exceeds input duration")
-        output = root / f"{source.stem}-trimmed.mp4"
+        is_audio = self._job.kind is MediaKind.AUDIO
+        output = root / f"{source.stem}-trimmed.{('mp3' if is_audio else 'mp4')}"
+        output_arguments = (
+            (
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                f"{self._job.audio_bitrate_kbps or 192}k",
+            )
+            if is_audio
+            else (
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+            )
+        )
         result = await self._runner.run(
             ProcessRequest(
                 (
@@ -357,22 +388,7 @@ class _YtDlpContentSource:
                     str(source),
                     "-t",
                     _timestamp(time_range.duration_ms),
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "0:a?",
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "23",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "128k",
-                    "-movflags",
-                    "+faststart",
+                    *output_arguments,
                     str(output),
                 ),
                 self._job.timeout,
@@ -380,7 +396,7 @@ class _YtDlpContentSource:
             )
         )
         if result.returncode != 0 or not output.is_file() or output.stat().st_size <= 0:
-            raise UnsupportedInputError("FFmpeg could not trim downloaded video")
+            raise UnsupportedInputError("FFmpeg could not trim downloaded media")
         source.unlink(missing_ok=True)
         return output
 
@@ -401,14 +417,14 @@ class _YtDlpContentSource:
             )
         )
         if result.returncode != 0:
-            raise UnsupportedInputError("FFprobe could not inspect downloaded video")
+            raise UnsupportedInputError("FFprobe could not inspect downloaded media")
         try:
             payload = json.loads(result.stdout)
             duration_ms = round(float(payload["format"]["duration"]) * 1000)
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-            raise UnsupportedInputError("FFprobe returned invalid video duration") from error
+            raise UnsupportedInputError("FFprobe returned invalid media duration") from error
         if duration_ms <= 0:
-            raise UnsupportedInputError("downloaded video duration is unavailable")
+            raise UnsupportedInputError("downloaded media duration is unavailable")
         return duration_ms
 
     async def _handle_progress(self, line: bytes) -> None:
