@@ -9,8 +9,10 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 
 from diva.application.durable_media import MediaProgressSession
+from diva.core.identifiers import OperationId
 from diva.core.jobs import Job
 from diva.core.media import MediaProgress, ProgressUnit
+from diva.interfaces.telegram.download_menus import completed_download_keyboard
 
 
 class TelegramMediaProgressNotifier:
@@ -44,6 +46,11 @@ class TelegramMediaProgressNotifier:
             message.message_id,
             job.attempt,
             job.max_attempts,
+            return_operation_id=(
+                job.operation_id
+                if job.payload.get("kind") == "download" and job.payload.get("url")
+                else None
+            ),
             on_terminal=lambda: self._sessions.pop(key, None),
         )
         self._sessions[key] = session
@@ -59,6 +66,7 @@ class TelegramMediaProgressSession:
         attempt: int,
         max_attempts: int,
         *,
+        return_operation_id: OperationId | None = None,
         on_terminal: Callable[[], object],
         monotonic: Callable[[], float] = time.monotonic,
         minimum_interval_seconds: float = 2.0,
@@ -69,6 +77,7 @@ class TelegramMediaProgressSession:
         self._message_id = message_id
         self._attempt = attempt
         self._max_attempts = max_attempts
+        self._return_operation_id = return_operation_id
         self._on_terminal = on_terminal
         self._monotonic = monotonic
         self._minimum_interval_seconds = minimum_interval_seconds
@@ -107,7 +116,17 @@ class TelegramMediaProgressSession:
 
     async def succeeded(self) -> None:
         await self._edit("✅ Готово! Я уже отправила файл выше 💜")
-        self._on_terminal()
+        try:
+            if self._return_operation_id is not None:
+                await self._bot.send_message(
+                    self._chat_id,
+                    "✨ Бросай новую ссылку.",
+                    reply_markup=completed_download_keyboard(self._return_operation_id),
+                )
+        except TelegramAPIError:
+            pass
+        finally:
+            self._on_terminal()
 
     async def failed(self) -> None:
         if self._attempt < self._max_attempts:

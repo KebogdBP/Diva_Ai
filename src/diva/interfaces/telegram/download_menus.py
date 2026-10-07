@@ -2,6 +2,8 @@
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from diva.core.identifiers import OperationId
+
 
 def link_actions_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
@@ -18,6 +20,19 @@ def link_actions_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="💬 Комментарии", callback_data="l:m"),
             ],
             [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
+        ]
+    )
+
+
+def completed_download_keyboard(operation_id: OperationId) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="↩️ Вернуться к этой ссылке",
+                    callback_data=f"l:r:{operation_id}",
+                )
+            ]
         ]
     )
 

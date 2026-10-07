@@ -40,6 +40,14 @@ from diva.interfaces.telegram.presenters import RussianPresenter
 class Downloads:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict[str, object]]] = []
+        self.urls = {
+            OperationId(UUID("00000000-0000-4000-8000-000000000004")): (
+                "https://example.com/video"
+            )
+        }
+
+    async def source_url(self, operation_id: OperationId, **kwargs):
+        return self.urls.get(operation_id)
 
     async def execute(self, module: str, url: str, **kwargs):
         self.calls.append((module, url, kwargs))
@@ -186,6 +194,43 @@ def test_link_callback_starts_selected_download(monkeypatch) -> None:
     assert downloads.calls[0][2]["audio_bitrate_kbps"] == 192
     assert downloads.calls[0][2]["idempotency_key"] == "telegram:100:10:audio.download:192"
     edit_reply_markup.assert_awaited_once_with(reply_markup=None)
+
+
+def test_completed_download_can_return_to_the_original_link(monkeypatch) -> None:
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="✨ Бросай новую ссылку.",
+    )
+    callback = CallbackQuery(
+        id="callback-return",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:r:00000000-0000-4000-8000-000000000004",
+    )
+    answer = AsyncMock()
+    edit_text = AsyncMock()
+    reply = AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", answer)
+    monkeypatch.setattr(Message, "edit_text", edit_text)
+    monkeypatch.setattr(Message, "reply", reply)
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            Downloads(),  # type: ignore[arg-type]
+            UserId(42),
+            ChatId(100),
+            UrlTrimSessions(),
+        )
+    )
+
+    answer.assert_awaited_once_with("Возвращаюсь к ссылке ✨")
+    assert "https://example.com/video" in edit_text.await_args.args[0]
+    assert reply.await_args.kwargs["reply_markup"] == link_actions_keyboard()
 
 
 def test_quality_keyboards_offer_video_resolution_and_audio_bitrate() -> None:

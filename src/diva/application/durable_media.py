@@ -91,6 +91,27 @@ class DurableMediaService:
             if action in self._action_handlers or action in self._trim_action_handlers
         )
 
+    def source_url(
+        self,
+        operation_id: OperationId,
+        *,
+        owner_user_id: UserId,
+    ) -> str | None:
+        """Return the persisted URL for an owned download operation."""
+
+        with self._unit_of_work_factory() as unit_of_work:
+            operation = unit_of_work.operations.get(operation_id)
+            if operation is None or operation.owner_user_id != owner_user_id:
+                return None
+            jobs = unit_of_work.jobs.list_for_operation(operation_id)
+        for job in jobs:
+            if job.payload.get("handler") != "media" or job.payload.get("kind") != "download":
+                continue
+            url = job.payload.get("url", "").strip()
+            if url:
+                return url
+        return None
+
     async def enqueue_action(
         self,
         action: MediaAction,
@@ -414,6 +435,14 @@ class QueuedMediaActions:
 class QueuedMediaDownloads:
     def __init__(self, service: DurableMediaService) -> None:
         self._service = service
+
+    async def source_url(
+        self,
+        operation_id: OperationId,
+        *,
+        owner_user_id: UserId,
+    ) -> str | None:
+        return self._service.source_url(operation_id, owner_user_id=owner_user_id)
 
     async def execute(
         self,

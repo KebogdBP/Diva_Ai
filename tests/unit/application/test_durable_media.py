@@ -276,6 +276,26 @@ def test_download_is_enqueued_and_handled(tmp_path: Path) -> None:
     assert lease_payload["trim_end_ms"] == "15000"
 
 
+def test_download_source_url_is_restored_only_for_its_owner(tmp_path: Path) -> None:
+    service, _, _, _, _, _ = setup_service(tmp_path)
+    gateway = QueuedMediaDownloads(service)
+    result = asyncio.run(
+        gateway.execute(
+            "video",
+            "https://example.com/video",
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="download:return",
+        )
+    )
+
+    assert (
+        asyncio.run(gateway.source_url(result.operation_id, owner_user_id=UserId(42)))
+        == "https://example.com/video"
+    )
+    assert asyncio.run(gateway.source_url(result.operation_id, owner_user_id=UserId(43))) is None
+
+
 def test_audio_download_trim_is_enqueued_and_restored(tmp_path: Path) -> None:
     service, jobs, workflow, _, _, source = setup_service(tmp_path, download_module="audio")
     selected_range = TimeRange(12_000, 63_000)

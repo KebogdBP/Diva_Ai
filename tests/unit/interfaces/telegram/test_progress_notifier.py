@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -20,8 +21,8 @@ class Bot:
         self.sent = []
         self.edited = []
 
-    async def send_message(self, chat_id: int, text: str):
-        self.sent.append((chat_id, text))
+    async def send_message(self, chat_id: int, text: str, **kwargs):
+        self.sent.append((chat_id, text, kwargs))
         return SimpleNamespace(message_id=77)
 
     async def edit_message_text(self, text: str, **kwargs):
@@ -49,6 +50,19 @@ def job(*, attempt: int = 1) -> Job:
                 available_at=now,
             )
     return item
+
+
+def download_job() -> Job:
+    item = job()
+    return replace(
+        item,
+        payload={
+            "chat_id": "100",
+            "handler": "media",
+            "kind": "download",
+            "url": "https://example.com/video",
+        },
+    )
 
 
 def test_notifier_sends_one_message_and_reuses_it_for_retry() -> None:
@@ -118,3 +132,18 @@ def test_progress_session_marks_final_failure_and_cancellation() -> None:
     assert "нескольких попыток" in bot.edited[0][0]
     assert "остановила" in bot.edited[1][0]
     assert terminal == [True, True]
+
+
+def test_download_success_offers_return_to_the_same_link() -> None:
+    bot = Bot()
+    notifier = TelegramMediaProgressNotifier(cast(Any, bot))
+
+    session = asyncio.run(notifier.begin(download_job()))
+    assert session is not None
+    asyncio.run(session.succeeded())
+
+    assert bot.sent[-1][1] == "✨ Бросай новую ссылку."
+    keyboard = bot.sent[-1][2]["reply_markup"]
+    button = keyboard.inline_keyboard[0][0]
+    assert button.text == "↩️ Вернуться к этой ссылке"
+    assert button.callback_data == "l:r:20000000-0000-4000-8000-000000000001"

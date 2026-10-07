@@ -161,6 +161,13 @@ class MediaActionGateway(Protocol):
 
 
 class MediaDownloadGateway(Protocol):
+    async def source_url(
+        self,
+        operation_id: OperationId,
+        *,
+        owner_user_id: UserId,
+    ) -> str | None: ...
+
     async def execute(
         self,
         module: str,

@@ -15,7 +15,7 @@ from aiogram.types import CallbackQuery, ForceReply, Message
 
 from diva.application.media_actions import MediaAction, MediaActionGateway, MediaDownloadGateway
 from diva.core.errors import ValidationError
-from diva.core.identifiers import ChatId, UserId
+from diva.core.identifiers import ChatId, OperationId, UserId
 from diva.core.media import TimeRange
 from diva.intelligence.durable_url import UrlContentAction, UrlContentGateway
 from diva.interfaces.telegram.common_router import main_menu_keyboard
@@ -162,6 +162,20 @@ async def handle_link_callback(
     url_content: UrlContentGateway | None = None,
     media_trim_sessions: MediaTrimSessions | None = None,
 ) -> None:
+    if callback.data is not None and callback.data.startswith("l:r:"):
+        if not isinstance(callback.message, Message):
+            raise ValidationError("link action message is unavailable")
+        operation_id = OperationId.parse(callback.data.removeprefix("l:r:"))
+        url = await downloads.source_url(operation_id, owner_user_id=user_id)
+        if url is None:
+            raise ValidationError("source link is unavailable")
+        await callback.answer("Возвращаюсь к ссылке ✨")
+        await callback.message.edit_text(f"🔗 Исходная ссылка:\n{url}")
+        await callback.message.reply(
+            "💜 Я вернулась к этому материалу. Что хотите сделать?",
+            reply_markup=link_actions_keyboard(),
+        )
+        return
     allowed = {
         "l:v",
         "l:a",
