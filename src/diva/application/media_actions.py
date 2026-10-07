@@ -35,6 +35,8 @@ type MediaDownloadHandler = Callable[
     [str, int | None, int | None, TimeRange | None, ProgressCallback], Awaitable[ContentSource]
 ]
 
+_AUDIO_DOWNLOAD_MODULES = frozenset({"audio", "audio_playlist"})
+
 
 class MediaAction(StrEnum):
     VIDEO_CONVERT = "vc"
@@ -303,7 +305,7 @@ class MediaDownloadService:
         time_range: TimeRange | None = None,
         progress: ProgressCallback | None = None,
     ) -> MediaActionResult:
-        capability_id = f"{module}.download"
+        capability_id = _download_capability_id(module)
         try:
             handler = self._handlers[module]
         except KeyError as error:
@@ -337,17 +339,21 @@ def normalized_download_quality(
     if video_height is None and audio_bitrate_kbps is None:
         if module == "video":
             video_height = 720
-        elif module == "audio":
+        elif module in _AUDIO_DOWNLOAD_MODULES:
             audio_bitrate_kbps = 192
     if module == "video" and (
         video_height not in {480, 720, 1080} or audio_bitrate_kbps is not None
     ):
         raise UnsupportedInputError("video download quality is invalid")
-    if module == "audio" and (
+    if module in _AUDIO_DOWNLOAD_MODULES and (
         audio_bitrate_kbps not in {128, 192, 320} or video_height is not None
     ):
         raise UnsupportedInputError("audio download quality is invalid")
     return video_height, audio_bitrate_kbps
+
+
+def _download_capability_id(module: str) -> str:
+    return "audio.download" if module == "audio_playlist" else f"{module}.download"
 
 
 def _validate_download_time_range(module: str, time_range: TimeRange | None) -> None:

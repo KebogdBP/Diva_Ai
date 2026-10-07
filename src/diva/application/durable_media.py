@@ -187,8 +187,9 @@ class DurableMediaService:
         if time_range is not None:
             payload["trim_start_ms"] = str(time_range.start_ms)
             payload["trim_end_ms"] = str(time_range.end_ms)
+        capability_id = "audio.download" if module == "audio_playlist" else f"{module}.download"
         return self._enqueue(
-            f"{module}.download",
+            capability_id,
             owner_user_id,
             chat_id,
             idempotency_key,

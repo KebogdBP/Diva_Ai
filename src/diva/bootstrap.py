@@ -497,6 +497,27 @@ def build_telegram_application(
 
         download_handlers["audio"] = audio_download
 
+        async def audio_playlist_download(
+            url: str,
+            video_height: int | None,
+            audio_bitrate_kbps: int | None,
+            time_range: TimeRange | None,
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            if audio_bitrate_kbps is None or video_height is not None or time_range is not None:
+                raise ValidationError("audio playlist download options are invalid")
+            return audio_service.download(
+                AudioDownloadCommand(
+                    url,
+                    settings.http_download_max_bytes,
+                    max_items=10,
+                    bitrate_kbps=audio_bitrate_kbps,
+                ),
+                progress=progress,
+            )
+
+        download_handlers["audio_playlist"] = audio_playlist_download
+
     if settings.image_enabled:
 
         async def image_inspect(

@@ -257,7 +257,7 @@ def test_media_download_runs_selected_handler_through_workflow() -> None:
     policy = IntakePolicy(100, 0, timedelta(hours=1), frozenset({"video/mp4"}))
     downloads = MediaDownloadService(  # type: ignore[arg-type]
         workflow,
-        {"video": handler, "audio": handler},
+        {"video": handler, "audio": handler, "audio_playlist": handler},
         policy,
     )
     result = asyncio.run(
@@ -293,6 +293,19 @@ def test_media_download_runs_selected_handler_through_workflow() -> None:
     assert not audio_result.duplicate
     assert calls[1][1:4] == (None, 320, audio_range)
     assert workflow.calls[1][1]["capability_id"] == "audio.download"
+
+    playlist_result = asyncio.run(
+        downloads.execute(
+            "audio_playlist",
+            "https://example.com/playlist",
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="audio-playlist:1",
+        )
+    )
+    assert not playlist_result.duplicate
+    assert calls[2][1:4] == (None, 192, None)
+    assert workflow.calls[2][1]["capability_id"] == "audio.download"
 
 
 def test_media_download_rejects_disabled_module() -> None:

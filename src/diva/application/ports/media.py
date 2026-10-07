@@ -57,6 +57,8 @@ class DownloadJob:
             raise ValidationError("download output filename must be a plain filename")
         if self.max_items <= 0 or self.max_bytes <= 0:
             raise ValidationError("download limits must be positive")
+        if self.max_items > 1 and self.time_range is not None:
+            raise ValidationError("playlist downloads cannot define a time range")
         if self.timeout <= timedelta(0):
             raise ValidationError("download timeout must be positive")
         if self.kind is MediaKind.VIDEO:

@@ -39,6 +39,7 @@ from diva.interfaces.telegram.callback_codec import (
 )
 from diva.interfaces.telegram.download_menus import (
     audio_quality_keyboard,
+    contains_playlist_reference,
     trim_cancel_keyboard,
     video_quality_keyboard,
 )
@@ -339,7 +340,11 @@ async def handle_media_download(
         if module == "video"
         else "🎧 В каком качестве подготовить MP3?"
     )
-    keyboard = video_quality_keyboard() if module == "video" else audio_quality_keyboard()
+    keyboard = (
+        video_quality_keyboard()
+        if module == "video"
+        else audio_quality_keyboard(playlist_available=contains_playlist_reference(url.strip()))
+    )
     await message.reply(
         prompt,
         reply_markup=keyboard,

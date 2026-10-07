@@ -1,8 +1,24 @@
 """Shared button-first menus for URL media downloads."""
 
+from urllib.parse import parse_qs, urlsplit
+
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from diva.core.identifiers import OperationId
+
+_PLAYLIST_QUERY_KEYS = frozenset({"album", "list", "playlist", "playlist_id", "set"})
+_PLAYLIST_PATH_SEGMENTS = frozenset({"album", "albums", "playlist", "playlists", "sets"})
+
+
+def contains_playlist_reference(url: str) -> bool:
+    """Detect explicit playlist context without making a network request."""
+
+    parsed = urlsplit(url)
+    query = parse_qs(parsed.query, keep_blank_values=False)
+    if any(query.get(key) for key in _PLAYLIST_QUERY_KEYS):
+        return True
+    path_segments = {segment.casefold() for segment in parsed.path.split("/") if segment}
+    return bool(path_segments & _PLAYLIST_PATH_SEGMENTS)
 
 
 def link_actions_keyboard() -> InlineKeyboardMarkup:
@@ -99,15 +115,27 @@ def trim_cancel_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def audio_quality_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+def audio_quality_keyboard(*, playlist_available: bool = False) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(text="🎵 MP3 128", callback_data="l:a:128"),
+            InlineKeyboardButton(text="🎵 MP3 192", callback_data="l:a:192"),
+        ],
+        [InlineKeyboardButton(text="💿 MP3 320", callback_data="l:a:320")],
+    ]
+    if playlist_available:
+        rows.append(
             [
-                InlineKeyboardButton(text="🎵 MP3 128", callback_data="l:a:128"),
-                InlineKeyboardButton(text="🎵 MP3 192", callback_data="l:a:192"),
-            ],
-            [InlineKeyboardButton(text="💿 MP3 320", callback_data="l:a:320")],
+                InlineKeyboardButton(
+                    text="🎶 Скачать плейлист целиком",
+                    callback_data="l:ap",
+                )
+            ]
+        )
+    rows.extend(
+        [
             [InlineKeyboardButton(text="⬅️ Назад", callback_data="l:b")],
             [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")],
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)

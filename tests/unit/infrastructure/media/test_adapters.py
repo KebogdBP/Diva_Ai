@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -231,6 +233,26 @@ class EmbeddedAudioDownloadRunner:
         return ProcessResult(request.argv, 0, b"", b"")
 
 
+class PlaylistDownloadRunner:
+    def __init__(self, entries: tuple[tuple[str, bytes], ...]) -> None:
+        self.entries = entries
+        self.calls = []
+
+    async def run(self, request):
+        self.calls.append(request)
+        if "--dump-single-json" in request.argv:
+            payload = {
+                "title": "Road Trip / 2026",
+                "entries": [{"id": str(index)} for index, _ in enumerate(self.entries, 1)],
+            }
+            return ProcessResult(request.argv, 0, json.dumps(payload).encode(), b"")
+        template = Path(request.argv[request.argv.index("--output") + 1])
+        for index, (title, content) in enumerate(self.entries, 1):
+            output = template.parent / f"{index:03d} - {title} [id{index}].mp3"
+            output.write_bytes(content)
+        return ProcessResult(request.argv, 0, b"", b"")
+
+
 class TrimDownloadRunner:
     def __init__(
         self,
@@ -319,6 +341,60 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
         b"audio",
     )
     assert "--extract-audio" in audio_runner.calls[0].argv
+
+
+def test_ytdlp_downloads_complete_audio_playlist_as_ordered_zip() -> None:
+    runner = PlaylistDownloadRunner((("First", b"one"), ("Second", b"two")))
+    source = YtDlpAdapter(runner, resolver=Resolver()).download(
+        job(
+            kind=MediaKind.AUDIO,
+            output_filename="playlist.zip",
+            max_items=10,
+            max_bytes=1_000,
+            audio_bitrate_kbps=192,
+        )
+    )
+
+    async def consume() -> tuple[str, str, bytes]:
+        async with source.open() as incoming:
+            return (
+                incoming.filename,
+                incoming.declared_mime_type or "",
+                b"".join([part async for part in incoming.chunks]),
+            )
+
+    filename, mime_type, content = asyncio.run(consume())
+    assert filename == "Road Trip 2026 - playlist.zip"
+    assert mime_type == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        assert archive.namelist() == [
+            "001 - First [id1].mp3",
+            "002 - Second [id2].mp3",
+        ]
+        assert archive.read("001 - First [id1].mp3") == b"one"
+    assert "--flat-playlist" in runner.calls[0].argv
+    assert "--yes-playlist" in runner.calls[1].argv
+
+
+def test_ytdlp_rejects_playlist_larger_than_supported_boundary() -> None:
+    runner = PlaylistDownloadRunner(tuple((f"Track {index}", b"x") for index in range(11)))
+    source = YtDlpAdapter(runner, resolver=Resolver()).download(
+        job(
+            kind=MediaKind.AUDIO,
+            output_filename="playlist.zip",
+            max_items=10,
+            max_bytes=1_000,
+            audio_bitrate_kbps=192,
+        )
+    )
+
+    async def open_source() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(LimitExceededError, match="more than 10"):
+        asyncio.run(open_source())
+    assert len(runner.calls) == 1
 
 
 def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
@@ -545,7 +621,7 @@ def test_ytdlp_enforces_playlist_and_output_limits() -> None:
         (job(), (), 0, LimitExceededError),
         (job(), (("mp4", b""),), 0, TemporaryUnavailableError),
         (job(max_bytes=2), (("mp4", b"large"),), 0, LimitExceededError),
-        (job(max_items=2), (("mp4", b"one"), ("webm", b"two")), 0, LimitExceededError),
+        (job(), (("mp4", b"one"), ("webm", b"two")), 0, LimitExceededError),
     ],
 )
 def test_ytdlp_rejects_unsafe_or_invalid_results(current_job, outputs, returncode, error) -> None:

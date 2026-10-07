@@ -22,6 +22,7 @@ from diva.interfaces.telegram.common_router import main_menu_keyboard
 from diva.interfaces.telegram.download_menus import (
     audio_delivery_keyboard,
     audio_quality_keyboard,
+    contains_playlist_reference,
     link_actions_keyboard,
     trim_cancel_keyboard,
     video_delivery_keyboard,
@@ -179,6 +180,7 @@ async def handle_link_callback(
     allowed = {
         "l:v",
         "l:a",
+        "l:ap",
         "l:v:480",
         "l:v:720",
         "l:v:1080",
@@ -223,10 +225,18 @@ async def handle_link_callback(
         )
         return
     if callback.data == "l:a":
+        original = callback.message.reply_to_message
+        source_url = extract_first_url(
+            None if original is None else (original.text or original.caption)
+        )
         await callback.answer()
         await callback.message.edit_text(
             "🎧 В каком качестве подготовить MP3?",
-            reply_markup=audio_quality_keyboard(),
+            reply_markup=audio_quality_keyboard(
+                playlist_available=(
+                    source_url is not None and contains_playlist_reference(source_url)
+                )
+            ),
         )
         return
     if callback.data == "l:b":
@@ -263,6 +273,20 @@ async def handle_link_callback(
         )
         await callback.message.edit_text(
             accepted_message(duplicate=True) if result.duplicate else text
+        )
+        return
+    if callback.data == "l:ap":
+        await callback.answer("Я загружаю весь плейлист ✨")
+        await callback.message.edit_reply_markup(reply_markup=None)
+        await handle_media_download_url(
+            callback.message,
+            downloads,
+            "audio_playlist",
+            url,
+            user_id,
+            chat_id,
+            source_message_id=original.message_id,
+            audio_bitrate_kbps=192,
         )
         return
     parts = callback.data.split(":")

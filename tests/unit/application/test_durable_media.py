@@ -323,6 +323,28 @@ def test_audio_download_trim_is_enqueued_and_restored(tmp_path: Path) -> None:
     assert workflow.calls[0][0] is source
 
 
+def test_audio_playlist_uses_audio_capability_and_persists_module(tmp_path: Path) -> None:
+    service, jobs, _, _, _, _ = setup_service(
+        tmp_path,
+        download_module="audio_playlist",
+    )
+    result = asyncio.run(
+        service.enqueue_download(
+            "audio_playlist",
+            "https://example.com/playlist",
+            owner_user_id=UserId(42),
+            chat_id=100,
+            idempotency_key="audio-playlist:1",
+        )
+    )
+    lease = claim(jobs, "network")
+
+    assert result.queued
+    assert lease is not None
+    assert lease.job.payload["module"] == "audio_playlist"
+    assert lease.job.payload["audio_bitrate_kbps"] == "192"
+
+
 def test_uploaded_trim_range_is_persisted_and_passed_to_handler(tmp_path: Path) -> None:
     service, jobs, workflow, _, item, source = setup_service(tmp_path, trim_enabled=True)
     selected_range = TimeRange(12_000, 63_000)

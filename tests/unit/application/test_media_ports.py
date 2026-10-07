@@ -88,6 +88,20 @@ def test_audio_download_job_accepts_trim_range() -> None:
     assert current.time_range == selected_range
 
 
+def test_playlist_download_rejects_a_trim_range() -> None:
+    with pytest.raises(ValidationError, match="playlist downloads"):
+        DownloadJob(
+            "https://example.com/playlist",
+            MediaKind.AUDIO,
+            "playlist.zip",
+            10,
+            100,
+            timedelta(seconds=1),
+            audio_bitrate_kbps=192,
+            time_range=TimeRange(0, 1_000),
+        )
+
+
 def test_process_request_accepts_typed_cwd() -> None:
     request = ProcessRequest(("tool", "arg"), timedelta(seconds=1), Path("work"))
     assert request.cwd == Path("work")

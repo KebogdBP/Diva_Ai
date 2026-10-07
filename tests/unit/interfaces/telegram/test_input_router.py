@@ -22,6 +22,7 @@ from diva.interfaces.telegram.input_router import (
     audio_delivery_keyboard,
     audio_quality_keyboard,
     build_input_router,
+    contains_playlist_reference,
     extract_first_url,
     handle_friendly_text,
     handle_link_callback,
@@ -41,9 +42,7 @@ class Downloads:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict[str, object]]] = []
         self.urls = {
-            OperationId(UUID("00000000-0000-4000-8000-000000000004")): (
-                "https://example.com/video"
-            )
+            OperationId(UUID("00000000-0000-4000-8000-000000000004")): ("https://example.com/video")
         }
 
     async def source_url(self, operation_id: OperationId, **kwargs):
@@ -147,6 +146,22 @@ def test_url_extraction_rejects_credentials_and_trims_punctuation() -> None:
     assert extract_first_url("просто текст") is None
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/watch?v=video&list=PL123",
+        "https://www.youtube.com/playlist?list=PL123",
+        "https://soundcloud.com/artist/sets/favorites",
+    ],
+)
+def test_playlist_reference_is_detected_from_explicit_url_context(url: str) -> None:
+    assert contains_playlist_reference(url)
+
+
+def test_regular_video_url_is_not_treated_as_a_playlist() -> None:
+    assert not contains_playlist_reference("https://www.youtube.com/watch?v=video")
+
+
 def test_link_callback_starts_selected_download(monkeypatch) -> None:
     original = Message(
         message_id=10,
@@ -242,6 +257,99 @@ def test_quality_keyboards_offer_video_resolution_and_audio_bitrate() -> None:
     assert [button.text for row in audio_quality_keyboard().inline_keyboard for button in row][
         :3
     ] == ["🎵 MP3 128", "🎵 MP3 192", "💿 MP3 320"]
+    playlist = audio_quality_keyboard(playlist_available=True)
+    assert any(
+        button.callback_data == "l:ap" and button.text == "🎶 Скачать плейлист целиком"
+        for row in playlist.inline_keyboard
+        for button in row
+    )
+
+
+def test_audio_menu_offers_playlist_only_for_playlist_link(monkeypatch) -> None:
+    original = Message(
+        message_id=10,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        text="https://youtube.com/watch?v=video&list=PL123",
+    )
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Что сделать?",
+        reply_to_message=original,
+    )
+    callback = CallbackQuery(
+        id="callback-audio-playlist-menu",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:a",
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    edit_text = AsyncMock()
+    monkeypatch.setattr(Message, "edit_text", edit_text)
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            Downloads(),  # type: ignore[arg-type]
+            UserId(42),
+            ChatId(100),
+            UrlTrimSessions(),
+        )
+    )
+
+    keyboard = edit_text.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == "l:ap" for row in keyboard.inline_keyboard for button in row)
+
+
+def test_playlist_button_enqueues_complete_audio_playlist(monkeypatch) -> None:
+    original = Message(
+        message_id=10,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        text="https://youtube.com/watch?v=video&list=PL123",
+    )
+    prompt = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Качество?",
+        reply_to_message=original,
+    )
+    callback = CallbackQuery(
+        id="callback-audio-playlist",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=prompt,
+        data="l:ap",
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    monkeypatch.setattr(Message, "edit_reply_markup", AsyncMock())
+    progress_message = SimpleNamespace(edit_text=AsyncMock())
+    monkeypatch.setattr(Message, "answer", AsyncMock(return_value=progress_message))
+    downloads = Downloads()
+
+    asyncio.run(
+        handle_link_callback(
+            callback,
+            downloads,  # type: ignore[arg-type]
+            UserId(42),
+            ChatId(100),
+            UrlTrimSessions(),
+        )
+    )
+
+    module, url, kwargs = downloads.calls[0]
+    assert module == "audio_playlist"
+    assert url.endswith("list=PL123")
+    assert kwargs["audio_bitrate_kbps"] == 192
+    assert kwargs["idempotency_key"] == ("telegram:100:10:audio_playlist.download:192")
 
 
 @pytest.mark.parametrize(

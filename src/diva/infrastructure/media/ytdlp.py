@@ -8,6 +8,7 @@ import json
 import re
 import tempfile
 import unicodedata
+import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ _MIME_TYPES = {
     ".ogg": "audio/ogg",
     ".opus": "audio/ogg",
     ".webm": "video/webm",
+    ".zip": "application/zip",
 }
 _AUDIO_SUFFIXES = (".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav")
 _ALLOWED_PUBLIC_PORTS = frozenset({80, 443})
@@ -51,6 +53,12 @@ _ALLOWED_PUBLIC_PORTS = frozenset({80, 443})
 class EmbeddedAudio:
     url: str
     title: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistMetadata:
+    title: str
+    item_count: int
 
 
 type EmbeddedAudioResolver = Callable[[str], Awaitable[EmbeddedAudio | str | None]]
@@ -169,7 +177,18 @@ class _YtDlpContentSource:
         )
         with tempfile.TemporaryDirectory(prefix="diva-download-") as directory:
             root = Path(directory)
-            template = root / "%(title,fulltitle,id|media).180B [%(id|source).40B].%(ext)s"
+            playlist = (
+                await self._playlist_metadata(self._job.url) if self._job.max_items > 1 else None
+            )
+            template = (
+                root
+                / (
+                    "%(playlist_index)03d - %(title,fulltitle,id|media).160B "
+                    "[%(id|source).40B].%(ext)s"
+                )
+                if playlist is not None
+                else root / "%(title,fulltitle,id|media).180B [%(id|source).40B].%(ext)s"
+            )
             embedded_title: str | None = None
             argv = self._download_argv(template, self._job.url)
             result = await self._runner.run(
@@ -180,7 +199,7 @@ class _YtDlpContentSource:
                     stdout_line_handler=self._handle_progress,
                 )
             )
-            if result.returncode != 0 and self._job.kind is MediaKind.AUDIO:
+            if result.returncode != 0 and self._job.kind is MediaKind.AUDIO and playlist is None:
                 embedded_audio = await self._embedded_audio_resolver(self._job.url)
                 if embedded_audio is not None:
                     if isinstance(embedded_audio, str):
@@ -211,12 +230,17 @@ class _YtDlpContentSource:
                 raise TemporaryUnavailableError("yt-dlp download failed")
             outputs = tuple(
                 path
-                for path in root.iterdir()
-                if path.is_file() and not path.name.endswith((".part", ".ytdl"))
+                for path in sorted(root.rglob("*"))
+                if path.is_file()
+                and not path.is_symlink()
+                and not path.name.endswith((".part", ".ytdl"))
             )
-            if len(outputs) != 1:
+            if playlist is not None:
+                output = await self._archive_playlist(root, outputs, playlist)
+            elif len(outputs) != 1:
                 raise LimitExceededError("download must produce exactly one media file")
-            output = outputs[0]
+            else:
+                output = outputs[0]
             if embedded_title is not None:
                 output = _rename_with_title(output, embedded_title)
             if self._job.time_range is not None:
@@ -270,6 +294,8 @@ class _YtDlpContentSource:
         ]
         if self._job.max_items == 1:
             argv.append("--no-playlist")
+        else:
+            argv.append("--yes-playlist")
         if self._proxy_url is not None:
             argv.extend(("--proxy", self._proxy_url))
         if self._external_downloader is not None:
@@ -298,6 +324,66 @@ class _YtDlpContentSource:
             )
         argv.append(url)
         return argv
+
+    async def _playlist_metadata(self, url: str) -> PlaylistMetadata:
+        argv = [
+            self._executable,
+            "--no-config",
+            "--no-update",
+            "--no-warnings",
+            "--flat-playlist",
+            "--playlist-end",
+            str(self._job.max_items + 1),
+            "--dump-single-json",
+            "--yes-playlist",
+            "--js-runtimes",
+            self._javascript_runtime,
+        ]
+        if self._proxy_url is not None:
+            argv.extend(("--proxy", self._proxy_url))
+        argv.append(url)
+        result = await self._runner.run(ProcessRequest(tuple(argv), self._job.timeout))
+        if result.returncode != 0:
+            raise TemporaryUnavailableError("yt-dlp playlist lookup failed")
+        try:
+            payload = json.loads(result.stdout)
+            entries = payload["entries"]
+        except (KeyError, TypeError, json.JSONDecodeError) as error:
+            raise UnsupportedInputError("URL does not contain a readable playlist") from error
+        if not isinstance(entries, list) or not entries:
+            raise UnsupportedInputError("URL does not contain a readable playlist")
+        if len(entries) > self._job.max_items:
+            raise LimitExceededError(
+                f"playlist contains more than {self._job.max_items} supported tracks"
+            )
+        raw_title = payload.get("title")
+        title = _clean_title(raw_title) if isinstance(raw_title, str) else None
+        return PlaylistMetadata(title or "playlist", len(entries))
+
+    async def _archive_playlist(
+        self,
+        root: Path,
+        outputs: tuple[Path, ...],
+        playlist: PlaylistMetadata,
+    ) -> Path:
+        if len(outputs) != playlist.item_count or any(path.stat().st_size <= 0 for path in outputs):
+            raise TemporaryUnavailableError("yt-dlp produced an incomplete playlist")
+        if sum(path.stat().st_size for path in outputs) > self._job.max_bytes:
+            raise LimitExceededError("downloaded playlist exceeded its byte limit")
+        archive_path = root / _playlist_archive_name(playlist.title)
+
+        def build() -> None:
+            with zipfile.ZipFile(
+                archive_path,
+                "w",
+                compression=zipfile.ZIP_STORED,
+                strict_timestamps=False,
+            ) as archive:
+                for path in outputs:
+                    archive.write(path, arcname=path.relative_to(root).as_posix())
+
+        await asyncio.to_thread(build)
+        return archive_path
 
     async def _resolve_embedded_audio(self, page_url: str) -> EmbeddedAudio | None:
         guarded_resolver = GuardedAiohttpResolver(
@@ -522,6 +608,14 @@ def _rename_with_title(source: Path, title: str) -> Path:
     destination = source.with_name(f"{cleaned}{source.suffix.lower()}")
     source.replace(destination)
     return destination
+
+
+def _playlist_archive_name(title: str) -> str:
+    suffix = " - playlist.zip"
+    encoded_limit = 180 - len(suffix.encode("utf-8"))
+    encoded = title.encode("utf-8")[:encoded_limit]
+    safe_title = encoded.decode("utf-8", errors="ignore").rstrip(" .") or "playlist"
+    return f"{safe_title}{suffix}"
 
 
 def _discard_partial_outputs(root: Path) -> None:
