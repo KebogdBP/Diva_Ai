@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.32.4"]
 build-backend = "hatchling.build"
 
 [project]
@@ -30,12 +30,12 @@ diva = "diva.cli:main"
 [dependency-groups]
 dev = [
   "build>=1.3.0",
-  "hypothesis>=6.138.0",
-  "mypy>=1.17.0",
+  "hypothesis>=6.169.0",
+  "mypy>=2.4.0",
   "pytest>=8.4.0",
   "pytest-cov>=6.2.0",
-  "ruff>=0.12.0",
-  "types-reportlab>=5.0.0.20260911",
+  "ruff>=0.17.0",
+  "types-reportlab>=5.0.0.20261008",
 ]
 
 [tool.hatch.build.targets.wheel]
