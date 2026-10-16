@@ -16,6 +16,7 @@ from diva.application.ports.processes import ProcessResult
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.errors import (
     LimitExceededError,
+    MediaUnavailableError,
     TemporaryUnavailableError,
     UnsupportedInputError,
     ValidationError,
@@ -204,10 +205,12 @@ class DownloadRunner(Runner):
         outputs: tuple[tuple[str, bytes], ...],
         returncode: int = 0,
         lines: tuple[bytes, ...] = (),
+        stderr: bytes = b"",
     ) -> None:
         super().__init__(returncode=returncode)
         self.outputs = outputs
         self.lines = lines
+        self.stderr = stderr
 
     async def run(self, request):
         self.calls.append(request)
@@ -217,7 +220,7 @@ class DownloadRunner(Runner):
         if request.stdout_line_handler is not None:
             for line in self.lines:
                 await request.stdout_line_handler(line)
-        return ProcessResult(request.argv, self.returncode, b"", b"")
+        return ProcessResult(request.argv, self.returncode, b"", self.stderr)
 
 
 class EmbeddedAudioDownloadRunner:
@@ -634,6 +637,30 @@ def test_ytdlp_rejects_unsafe_or_invalid_results(current_job, outputs, returncod
             pass
 
     with pytest.raises(error):
+        asyncio.run(open_source())
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        b"ERROR: [youtube] id: Video unavailable",
+        b"ERROR: This video is not available in your country",
+        b"ERROR: It was blocked due to the claimed content by SME",
+        b"ERROR: Private video",
+    ],
+)
+def test_ytdlp_treats_source_unavailable_as_permanent(stderr: bytes) -> None:
+    source = YtDlpAdapter(
+        DownloadRunner((), returncode=1, stderr=stderr),
+        resolver=Resolver(),
+        embedded_audio_resolver=lambda _url: asyncio.sleep(0, result=None),
+    ).download(job(kind=MediaKind.AUDIO))
+
+    async def open_source() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(MediaUnavailableError):
         asyncio.run(open_source())
 
 

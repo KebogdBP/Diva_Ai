@@ -23,6 +23,7 @@ from diva.application.ports.media import DownloadJob, ProgressCallback
 from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.errors import (
     LimitExceededError,
+    MediaUnavailableError,
     TemporaryUnavailableError,
     UnsupportedInputError,
     ValidationError,
@@ -227,7 +228,7 @@ class _YtDlpContentSource:
                         )
                     )
             if result.returncode != 0:
-                raise TemporaryUnavailableError("yt-dlp download failed")
+                _raise_ytdlp_failure(result.stderr, "yt-dlp download failed")
             outputs = tuple(
                 path
                 for path in sorted(root.rglob("*"))
@@ -344,7 +345,7 @@ class _YtDlpContentSource:
         argv.append(url)
         result = await self._runner.run(ProcessRequest(tuple(argv), self._job.timeout))
         if result.returncode != 0:
-            raise TemporaryUnavailableError("yt-dlp playlist lookup failed")
+            _raise_ytdlp_failure(result.stderr, "yt-dlp playlist lookup failed")
         try:
             payload = json.loads(result.stdout)
             entries = payload["entries"]
@@ -616,6 +617,23 @@ def _playlist_archive_name(title: str) -> str:
     encoded = title.encode("utf-8")[:encoded_limit]
     safe_title = encoded.decode("utf-8", errors="ignore").rstrip(" .") or "playlist"
     return f"{safe_title}{suffix}"
+
+
+def _raise_ytdlp_failure(stderr: bytes, temporary_detail: str) -> None:
+    message = stderr.decode("utf-8", errors="replace").casefold()
+    permanent_markers = (
+        "video unavailable",
+        "private video",
+        "members-only content",
+        "not available in your country",
+        "blocked due to the claimed content",
+        "blocked by the copyright owner",
+        "has been removed",
+        "account associated with this video has been terminated",
+    )
+    if any(marker in message for marker in permanent_markers):
+        raise MediaUnavailableError("source reports that media is unavailable")
+    raise TemporaryUnavailableError(temporary_detail)
 
 
 def _discard_partial_outputs(root: Path) -> None:

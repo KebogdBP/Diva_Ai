@@ -9,6 +9,7 @@ from aiogram.exceptions import TelegramAPIError
 
 from diva.core.errors import (
     LimitExceededError,
+    MediaUnavailableError,
     UnsupportedInputError,
     ValidationError,
 )
@@ -27,7 +28,12 @@ class TelegramJobFailureNotifier:
             return
         if chat_id == 0:
             return
-        if isinstance(error, LimitExceededError):
+        if isinstance(error, MediaUnavailableError):
+            reason = (
+                "Материал недоступен на исходном сайте: возможно, он удалён, закрыт "
+                "или заблокирован правообладателем 🚫"
+            )
+        elif isinstance(error, LimitExceededError):
             reason = "Файл оказался больше допустимого размера 📦"
         elif isinstance(error, (UnsupportedInputError, ValidationError)):
             reason = "Эту ссылку или формат я пока не умею обрабатывать 🙈"

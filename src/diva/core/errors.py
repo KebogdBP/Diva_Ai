@@ -97,6 +97,12 @@ class UnsupportedInputError(ValidationError):
     public_message = "This input format is not supported."
 
 
+class MediaUnavailableError(UnsupportedInputError):
+    """The source site reports that the requested media cannot be accessed."""
+
+    public_message = "The requested media is unavailable at its source."
+
+
 class LimitExceededError(ValidationError):
     code = ErrorCode.LIMIT_EXCEEDED
     public_message = "The operation exceeds an allowed limit."

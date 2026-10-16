@@ -13,6 +13,7 @@ from diva.core.errors import (
     ErrorCode,
     ForbiddenError,
     InvalidOperationTransitionError,
+    MediaUnavailableError,
     NotFoundError,
     TemporaryUnavailableError,
     ValidationError,
@@ -35,6 +36,7 @@ from diva.core.errors import (
         (CapabilityNotFoundError(), ErrorCode.CAPABILITY_NOT_FOUND, False),
         (DuplicateCapabilityError(), ErrorCode.DUPLICATE_CAPABILITY, False),
         (TemporaryUnavailableError(), ErrorCode.TEMPORARY_UNAVAILABLE, True),
+        (MediaUnavailableError(), ErrorCode.UNSUPPORTED_INPUT, False),
         (DeliveryReconciliationRequiredError(), ErrorCode.DELIVERY, False),
     ],
 )

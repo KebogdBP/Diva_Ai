@@ -130,7 +130,10 @@ class TelegramMediaProgressSession:
 
     async def failed(self) -> None:
         if self._attempt < self._max_attempts:
-            await self._edit("🌐 Загрузка прервалась. Я автоматически попробую ещё раз… 🔄")
+            await self._edit(
+                "🌐 Загрузка прервалась. Если ошибка временная, "
+                "я автоматически попробую ещё раз… 🔄"
+            )
             return
         await self._edit("⚠️ Мне не удалось завершить загрузку после нескольких попыток 😔")
         self._on_terminal()
