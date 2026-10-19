@@ -113,6 +113,52 @@ def test_external_cancellation_stops_all_lifecycle_tasks() -> None:
     assert asyncio.run(scenario()) == (True, True)
 
 
+def test_health_check_failure_stops_silent_polling() -> None:
+    bot = Mock()
+    bot.session.close = AsyncMock()
+    bot.set_my_commands = AsyncMock()
+    bot.get_me = AsyncMock(side_effect=RuntimeError("AUTH_KEY_DUPLICATED"))
+    polling_cancelled = False
+
+    async def polling(current_bot: object, **kwargs: object) -> None:
+        nonlocal polling_cancelled
+        try:
+            await asyncio.Event().wait()
+        finally:
+            polling_cancelled = True
+
+    dispatcher = Mock()
+    dispatcher.start_polling = polling
+    dispatcher.resolve_used_update_types.return_value = ["message"]
+    application = TelegramApplication(
+        bot,
+        dispatcher,
+        health_check_interval_seconds=0.001,
+        health_check_failure_limit=2,
+    )
+
+    with pytest.raises(RuntimeError, match="2 consecutive attempts"):
+        asyncio.run(application.run())
+
+    assert polling_cancelled
+    assert bot.get_me.await_count == 2
+    bot.session.close.assert_awaited_once()
+
+
 def test_application_rejects_invalid_update_concurrency() -> None:
     with pytest.raises(ValueError, match="concurrency"):
         TelegramApplication(Mock(), Mock(), update_concurrency_limit=0)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"health_check_interval_seconds": 0}, "interval"),
+        ({"health_check_failure_limit": 0}, "failure limit"),
+    ],
+)
+def test_application_rejects_invalid_health_check_settings(
+    kwargs: dict[str, int], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        TelegramApplication(Mock(), Mock(), **kwargs)  # type: ignore[arg-type]
