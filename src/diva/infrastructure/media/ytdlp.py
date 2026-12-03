@@ -71,7 +71,7 @@ class YtDlpAdapter:
         runner: ProcessRunner,
         *,
         resolver: AddressResolver | None = None,
-        executable: str = "yt-dlp",
+        executable: str = "diva-ytdlp",
         max_playlist_items: int = 10,
         chunk_size: int = 64 * 1024,
         proxy_url: str | None = None,

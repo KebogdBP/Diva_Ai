@@ -26,6 +26,7 @@ dependencies = [
 
 [project.scripts]
 diva = "diva.cli:main"
+diva-ytdlp = "diva.infrastructure.media.ytdlp_runtime:main"
 
 [dependency-groups]
 dev = [

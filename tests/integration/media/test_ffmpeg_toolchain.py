@@ -110,7 +110,9 @@ def test_small_golden_video_can_be_probed_and_extracts_audio(tmp_path: Path) -> 
 
 def test_pinned_ytdlp_cli_is_available() -> None:
     result = asyncio.run(
-        AsyncioProcessRunner().run(ProcessRequest(("yt-dlp", "--version"), timedelta(seconds=10)))
+        AsyncioProcessRunner().run(
+            ProcessRequest(("diva-ytdlp", "--version"), timedelta(seconds=10))
+        )
     )
     assert result.returncode == 0
     assert result.stdout.strip() == b"2026.08.19"

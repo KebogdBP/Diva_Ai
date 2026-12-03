@@ -45,7 +45,7 @@ MIGRATIONS_DIR = PROJECT_ROOT / "migrations" / "versions"
 NOW = datetime(2026, 9, 24, 12, tzinfo=UTC)
 
 pytestmark = pytest.mark.skipif(
-    any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe", "yt-dlp")),
+    any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe", "diva-ytdlp")),
     reason="media toolchain is not installed",
 )
 

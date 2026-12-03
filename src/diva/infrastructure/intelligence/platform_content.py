@@ -22,7 +22,7 @@ class YtDlpPlatformContentProvider:
         runner: ProcessRunner,
         *,
         resolver: AddressResolver | None = None,
-        executable: str = "yt-dlp",
+        executable: str = "diva-ytdlp",
         proxy_url: str | None = None,
         max_comments: int = 100,
         max_output_bytes: int = 8 * 1024 * 1024,

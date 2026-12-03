@@ -274,7 +274,7 @@ class TrimDownloadRunner:
     async def run(self, request):
         self.calls.append(request)
         executable = request.argv[0]
-        if executable == "yt-dlp":
+        if executable == "diva-ytdlp":
             template = Path(request.argv[request.argv.index("--output") + 1])
             template.with_name("Original title [source].mp4").write_bytes(b"source")
             return ProcessResult(request.argv, 0, b"", b"")
@@ -528,7 +528,7 @@ def test_ytdlp_trims_downloaded_video_with_bounded_ffmpeg_command() -> None:
         "video/mp4",
         b"trimmed",
     )
-    assert [call.argv[0] for call in runner.calls] == ["yt-dlp", "ffprobe", "ffmpeg"]
+    assert [call.argv[0] for call in runner.calls] == ["diva-ytdlp", "ffprobe", "ffmpeg"]
     ffmpeg = runner.calls[2].argv
     assert ffmpeg[ffmpeg.index("-ss") + 1] == "5.000"
     assert ffmpeg[ffmpeg.index("-t") + 1] == "7.000"

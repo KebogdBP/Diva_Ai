@@ -62,13 +62,13 @@ def test_health_finds_console_script_next_to_runtime(tmp_path: Path, monkeypatch
     runtime = tmp_path / "venv" / "bin" / "python"
     runtime.parent.mkdir(parents=True)
     runtime.touch()
-    (runtime.parent / "yt-dlp").touch()
+    (runtime.parent / "diva-ytdlp").touch()
     monkeypatch.setattr("diva.infrastructure.health.sys.executable", str(runtime))
     monkeypatch.setattr("diva.infrastructure.health.shutil.which", lambda name: None)
 
     from diva.infrastructure.health import _binary_check
 
-    assert _binary_check("yt-dlp").healthy
+    assert _binary_check("diva-ytdlp").healthy
 
 
 def test_media_health_requires_deno_runtime(tmp_path: Path, monkeypatch: object) -> None:

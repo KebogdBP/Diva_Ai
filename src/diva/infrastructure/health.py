@@ -43,7 +43,7 @@ def check_runtime_health(settings: Settings, *, expected_schema_version: int) ->
     if settings.video_enabled or settings.audio_enabled or settings.transcription_enabled:
         required_binaries.update({"ffmpeg", "ffprobe"})
     if settings.video_enabled or settings.audio_enabled:
-        required_binaries.update({"deno", "yt-dlp"})
+        required_binaries.update({"deno", "diva-ytdlp"})
         if settings.media_use_aria2c:
             required_binaries.add("aria2c")
     if settings.document_enabled:
