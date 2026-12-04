@@ -15,6 +15,7 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.backup_dir.as_posix() == "backups"
     assert settings.log_level == "INFO"
     assert settings.telegram_bot_token is None
+    assert settings.telegram_support_chat_id is None
     assert settings.telegram_api_base_url is None
     assert settings.telegram_local_files_root is None
     assert settings.telegram_persona_sticker_id is None
@@ -75,6 +76,7 @@ def test_load_settings_normalizes_values() -> None:
             "DIVA_BACKUP_DIR": "/srv/apps/diva-ai/backups",
             "DIVA_LOG_LEVEL": "warning",
             "TELEGRAM_BOT_TOKEN": " secret-value ",
+            "DIVA_TELEGRAM_SUPPORT_CHAT_ID": " 777 ",
             "TELEGRAM_API_BASE_URL": " http://127.0.0.1:8081/ ",
             "TELEGRAM_LOCAL_FILES_ROOT": " /srv/telegram-files ",
             "DIVA_PERSONA_STICKER_ID": " diva-sticker-file-id ",
@@ -133,6 +135,7 @@ def test_load_settings_normalizes_values() -> None:
     assert settings.backup_dir.as_posix() == "/srv/apps/diva-ai/backups"
     assert settings.log_level == "WARNING"
     assert settings.telegram_bot_token == "secret-value"  # noqa: S105 - inert test fixture
+    assert settings.telegram_support_chat_id == 777
     assert settings.telegram_api_base_url == "http://127.0.0.1:8081"
     assert settings.telegram_local_files_root is not None
     assert settings.telegram_local_files_root.as_posix() == "/srv/telegram-files"
@@ -262,6 +265,18 @@ def test_load_settings_requires_telegram_token_only_when_requested() -> None:
 
     settings = load_settings({"TELEGRAM_BOT_TOKEN": "token"}, require_telegram=True)
     assert settings.telegram_bot_token == "token"  # noqa: S105 - inert test fixture
+
+
+@pytest.mark.parametrize("value", ["0", "not-a-number"])
+def test_support_chat_id_must_be_a_nonzero_integer(value: str) -> None:
+    with pytest.raises(ConfigurationError, match="DIVA_TELEGRAM_SUPPORT_CHAT_ID"):
+        load_settings({"DIVA_TELEGRAM_SUPPORT_CHAT_ID": value})
+
+
+def test_support_chat_id_accepts_group_ids() -> None:
+    settings = load_settings({"DIVA_TELEGRAM_SUPPORT_CHAT_ID": "-100123"})
+
+    assert settings.telegram_support_chat_id == -100123
 
 
 def test_local_file_root_requires_local_api() -> None:

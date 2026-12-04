@@ -28,6 +28,7 @@ class Settings:
     data_dir: Path
     log_level: LogLevel
     telegram_bot_token: str | None
+    telegram_support_chat_id: int | None = None
     backup_dir: Path = Path("backups")
     telegram_api_base_url: str | None = None
     telegram_local_files_root: Path | None = None
@@ -113,6 +114,8 @@ class Settings:
             f"data_dir={self.data_dir!r}, "
             f"log_level={self.log_level!r}, "
             f"telegram_bot_token=<{token_state}>, "
+            "telegram_support_chat_id="
+            f"<{('configured' if self.telegram_support_chat_id else 'not configured')}>, "
             f"backup_dir={self.backup_dir!r}, "
             f"telegram_api_base_url=<{api_state}>, "
             "telegram_local_files_root="
@@ -199,6 +202,19 @@ def _parse_positive_integer(source: Mapping[str, str], key: str, *, default: int
         raise ConfigurationError(f"{key} must be a positive integer") from error
     if value <= 0:
         raise ConfigurationError(f"{key} must be a positive integer")
+    return value
+
+
+def _parse_optional_nonzero_integer(source: Mapping[str, str], key: str) -> int | None:
+    raw = source.get(key, "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ConfigurationError(f"{key} must be a non-zero integer") from error
+    if value == 0:
+        raise ConfigurationError(f"{key} must be a non-zero integer")
     return value
 
 
@@ -441,6 +457,10 @@ def load_settings(
         data_dir=Path(raw_data_dir),
         log_level=cast(LogLevel, raw_log_level),
         telegram_bot_token=raw_token or None,
+        telegram_support_chat_id=_parse_optional_nonzero_integer(
+            source,
+            "DIVA_TELEGRAM_SUPPORT_CHAT_ID",
+        ),
         backup_dir=Path(raw_backup_dir),
         telegram_api_base_url=raw_api_base_url.rstrip("/") or None,
         telegram_local_files_root=Path(raw_local_files_root) if raw_local_files_root else None,

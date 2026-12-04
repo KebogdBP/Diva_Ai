@@ -1,4 +1,4 @@
-"""Best-effort user notification for terminal background job failures."""
+"""Best-effort user and support notification for terminal background failures."""
 
 # ruff: noqa: RUF001 - user-facing text is intentionally Russian.
 
@@ -17,33 +17,87 @@ from diva.core.jobs import Job
 
 
 class TelegramJobFailureNotifier:
-    def __init__(self, bot: Bot) -> None:
+    def __init__(self, bot: Bot, *, support_chat_id: int | None = None) -> None:
         self._bot = bot
+        self._support_chat_id = support_chat_id
 
     async def __call__(self, job: Job, error: BaseException) -> None:
-        raw_chat_id = job.payload.get("chat_id")
-        try:
-            chat_id = int(raw_chat_id or "")
-        except ValueError:
+        chat_id = _parse_chat_id(job.payload.get("chat_id"))
+        if chat_id is not None:
+            await self._send(chat_id, _user_message(job))
+
+        if self._support_chat_id is None or job.payload.get("kind") != "download":
             return
-        if chat_id == 0:
+        url = job.payload.get("url", "").strip()
+        if not url:
             return
-        if isinstance(error, MediaUnavailableError):
-            reason = (
-                "Материал недоступен на исходном сайте: возможно, он удалён, закрыт "
-                "или заблокирован правообладателем 🚫"
-            )
-        elif isinstance(error, LimitExceededError):
-            reason = "Файл оказался больше допустимого размера 📦"
-        elif isinstance(error, (UnsupportedInputError, ValidationError)):
-            reason = "Эту ссылку или формат я пока не умею обрабатывать 🙈"
-        else:
-            reason = "Мне не удалось обработать материал после нескольких попыток 😔"
+        module = job.payload.get("module", "неизвестно")
+        owner_user_id = job.payload.get("owner_user_id", "неизвестно")
+        diagnostic = _diagnostic(error)
+        await self._send(
+            self._support_chat_id,
+            "🚨 Не удалось скачать материал\n\n"
+            f"Ссылка: {_truncate(_one_line(url), 1800)}\n"
+            f"Тип: {_truncate(_one_line(module), 80)}\n"
+            f"Пользователь ID: {_truncate(_one_line(owner_user_id), 80)}\n"
+            f"Чат ID: {chat_id if chat_id is not None else 'неизвестно'}\n"
+            f"Попыток: {job.attempt}/{job.max_attempts}\n"
+            f"Операция: {job.operation_id}\n"
+            f"Причина: {diagnostic}",
+            disable_web_page_preview=True,
+        )
+
+    async def _send(
+        self,
+        chat_id: int,
+        text: str,
+        *,
+        disable_web_page_preview: bool = False,
+    ) -> None:
         try:
             await self._bot.send_message(
                 chat_id,
-                f"⚠️ {reason}\nПопробуйте другую ссылку или файл, пожалуйста. "
-                "Я буду готова попробовать снова 💜\nПроверить задачу: /status",
+                text,
+                disable_web_page_preview=disable_web_page_preview,
             )
         except TelegramAPIError:
             return
+
+
+def _diagnostic(error: BaseException) -> str:
+    if isinstance(error, MediaUnavailableError):
+        category = "материал недоступен, удалён, закрыт или заблокирован"
+    elif isinstance(error, LimitExceededError):
+        category = "превышен допустимый размер файла"
+    elif isinstance(error, (UnsupportedInputError, ValidationError)):
+        category = "ссылка или формат не поддерживается"
+    else:
+        category = "ошибка загрузки после повторных попыток"
+    return f"{category} ({type(error).__name__})"
+
+
+def _user_message(job: Job) -> str:
+    subject = "ссылку" if job.payload.get("url", "").strip() else "информацию об ошибке"
+    return (
+        "🥺 Прости, пожалуйста, в этот раз у меня не получилось подготовить файл.\n"
+        f"Я уже передала {subject} техподдержке — мы всё проверим 💜\n"
+        "Попробуй скачать его немного позже. Мы уже работаем над исправлением 🌷"
+    )
+
+
+def _parse_chat_id(raw: str | None) -> int | None:
+    try:
+        chat_id = int(raw or "")
+    except ValueError:
+        return None
+    return chat_id or None
+
+
+def _one_line(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _truncate(value: str, limit: int) -> str:
+    if len(value) <= limit:
+        return value
+    return f"{value[: limit - 1]}…"

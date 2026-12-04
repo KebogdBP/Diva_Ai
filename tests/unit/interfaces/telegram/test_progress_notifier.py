@@ -129,7 +129,7 @@ def test_progress_session_marks_final_failure_and_cancellation() -> None:
     )
     asyncio.run(cancelled.cancelled())
 
-    assert "нескольких попыток" in bot.edited[0][0]
+    assert "передаю детали в техподдержку" in bot.edited[0][0]
     assert "остановила" in bot.edited[1][0]
     assert terminal == [True, True]
 

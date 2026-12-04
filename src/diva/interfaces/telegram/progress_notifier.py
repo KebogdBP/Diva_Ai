@@ -135,7 +135,7 @@ class TelegramMediaProgressSession:
                 "я автоматически попробую ещё раз… 🔄"
             )
             return
-        await self._edit("⚠️ Мне не удалось завершить загрузку после нескольких попыток 😔")
+        await self._edit("🌷 Я остановила загрузку и уже передаю детали в техподдержку…")
         self._on_terminal()
 
     async def cancelled(self) -> None:

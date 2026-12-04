@@ -188,7 +188,10 @@ def build_telegram_application(
             local_files_root=settings.telegram_local_files_root,
         ),
     )
-    failure_notifier = TelegramJobFailureNotifier(bot)
+    failure_notifier = TelegramJobFailureNotifier(
+        bot,
+        support_chat_id=settings.telegram_support_chat_id,
+    )
     capabilities = CapabilityRegistry(
         video_capabilities(enabled=settings.video_enabled)
         + audio_capabilities(enabled=settings.audio_enabled)
