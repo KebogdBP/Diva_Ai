@@ -14,7 +14,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import aiohttp
 
@@ -59,7 +59,11 @@ class EmbeddedAudio:
 @dataclass(frozen=True, slots=True)
 class PlaylistMetadata:
     title: str
-    item_count: int
+    item_titles: tuple[str, ...]
+
+    @property
+    def item_count(self) -> int:
+        return len(self.item_titles)
 
 
 type EmbeddedAudioResolver = Callable[[str], Awaitable[EmbeddedAudio | str | None]]
@@ -181,14 +185,19 @@ class _YtDlpContentSource:
             playlist = (
                 await self._playlist_metadata(self._job.url) if self._job.max_items > 1 else None
             )
+            title_template = (
+                "%(track,title,fulltitle,id|media)"
+                if self._job.kind is MediaKind.AUDIO
+                else "%(title,fulltitle,id|media)"
+            )
             template = (
                 root
                 / (
-                    "%(playlist_index)03d - %(title,fulltitle,id|media).160B "
+                    f"%(playlist_index)03d - {title_template}.160B "
                     "[%(id|source).40B].%(ext)s"
                 )
                 if playlist is not None
-                else root / "%(title,fulltitle,id|media).180B [%(id|source).40B].%(ext)s"
+                else root / f"{title_template}.180B [%(id|source).40B].%(ext)s"
             )
             embedded_title: str | None = None
             argv = self._download_argv(template, self._job.url)
@@ -312,6 +321,7 @@ class _YtDlpContentSource:
                     "mp3",
                     "--audio-quality",
                     f"{bitrate}K",
+                    "--embed-metadata",
                 )
             )
         else:
@@ -359,7 +369,10 @@ class _YtDlpContentSource:
             )
         raw_title = payload.get("title")
         title = _clean_title(raw_title) if isinstance(raw_title, str) else None
-        return PlaylistMetadata(title or "playlist", len(entries))
+        item_titles = tuple(
+            _playlist_item_title(entry, index) for index, entry in enumerate(entries, 1)
+        )
+        return PlaylistMetadata(title or "playlist", item_titles)
 
     async def _archive_playlist(
         self,
@@ -380,8 +393,14 @@ class _YtDlpContentSource:
                 compression=zipfile.ZIP_STORED,
                 strict_timestamps=False,
             ) as archive:
-                for path in outputs:
-                    archive.write(path, arcname=path.relative_to(root).as_posix())
+                for index, (path, title) in enumerate(
+                    zip(outputs, playlist.item_titles, strict=True),
+                    1,
+                ):
+                    archive.write(
+                        path,
+                        arcname=f"{index:03d} - {_bounded_title(title, 150)}{path.suffix.lower()}",
+                    )
 
         await asyncio.to_thread(build)
         return archive_path
@@ -594,6 +613,49 @@ def _clean_title(value: str) -> str | None:
     normalized = re.sub(r"[\x00-\x1f\x7f/\\:*?\"<>|]+", " ", normalized)
     normalized = " ".join(normalized.split()).strip(" .")
     return normalized or None
+
+
+def _playlist_item_title(entry: object, index: int) -> str:
+    if not isinstance(entry, dict):
+        return f"Дорожка {index}"
+    candidates: list[str] = []
+    for key in ("track", "alt_title", "title", "fulltitle"):
+        value = entry.get(key)
+        if isinstance(value, str) and (cleaned := _clean_title(value)) is not None:
+            candidates.append(cleaned)
+    for key in ("url", "webpage_url", "original_url"):
+        value = entry.get(key)
+        if isinstance(value, str) and (filename_title := _url_filename_title(value)) is not None:
+            candidates.append(filename_title)
+    for candidate in candidates:
+        if not _is_generic_track_title(candidate):
+            return candidate
+    if candidates:
+        return candidates[0]
+    raw_id = entry.get("id")
+    if isinstance(raw_id, str) and (cleaned_id := _clean_title(raw_id)) is not None:
+        return cleaned_id
+    return f"Дорожка {index}"
+
+
+def _url_filename_title(value: str) -> str | None:
+    filename = Path(unquote(urlsplit(value).path)).name
+    if not filename:
+        return None
+    return _clean_title(Path(filename).stem)
+
+
+def _is_generic_track_title(value: str) -> bool:
+    return re.fullmatch(
+        r"(?:audio|song|track|аудио|дорожка)\s*[-_#№.]?\s*0*\d+",
+        value,
+        flags=re.IGNORECASE,
+    ) is not None
+
+
+def _bounded_title(value: str, byte_limit: int) -> str:
+    encoded = value.encode("utf-8")[:byte_limit]
+    return encoded.decode("utf-8", errors="ignore").rstrip(" .") or "Дорожка"
 
 
 def _rename_with_title(source: Path, title: str) -> Path:

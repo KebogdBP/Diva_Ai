@@ -246,7 +246,10 @@ class PlaylistDownloadRunner:
         if "--dump-single-json" in request.argv:
             payload = {
                 "title": "Road Trip / 2026",
-                "entries": [{"id": str(index)} for index, _ in enumerate(self.entries, 1)],
+                "entries": [
+                    {"id": str(index), "title": title}
+                    for index, (title, _) in enumerate(self.entries, 1)
+                ],
             }
             return ProcessResult(request.argv, 0, json.dumps(payload).encode(), b"")
         template = Path(request.argv[request.argv.index("--output") + 1])
@@ -344,6 +347,11 @@ def test_ytdlp_builds_bounded_video_and_audio_commands() -> None:
         b"audio",
     )
     assert "--extract-audio" in audio_runner.calls[0].argv
+    assert "--embed-metadata" in audio_runner.calls[0].argv
+    assert (
+        "%(track,title,fulltitle,id|media)"
+        in audio_runner.calls[0].argv[audio_runner.calls[0].argv.index("--output") + 1]
+    )
 
 
 def test_ytdlp_downloads_complete_audio_playlist_as_ordered_zip() -> None:
@@ -371,12 +379,59 @@ def test_ytdlp_downloads_complete_audio_playlist_as_ordered_zip() -> None:
     assert mime_type == "application/zip"
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         assert archive.namelist() == [
-            "001 - First [id1].mp3",
-            "002 - Second [id2].mp3",
+            "001 - First.mp3",
+            "002 - Second.mp3",
         ]
-        assert archive.read("001 - First [id1].mp3") == b"one"
+        assert archive.read("001 - First.mp3") == b"one"
     assert "--flat-playlist" in runner.calls[0].argv
     assert "--yes-playlist" in runner.calls[1].argv
+    playlist_template = runner.calls[1].argv[runner.calls[1].argv.index("--output") + 1]
+    assert "%(track,title,fulltitle,id|media)" in playlist_template
+
+
+def test_ytdlp_playlist_prefers_original_track_names_over_generic_titles() -> None:
+    class OriginalNamesRunner(PlaylistDownloadRunner):
+        async def run(self, request):
+            if "--dump-single-json" in request.argv:
+                payload = {
+                    "title": "Album",
+                    "entries": [
+                        {
+                            "id": "1",
+                            "title": "Дорожка 1",
+                            "track": "Настоящее название",
+                        },
+                        {
+                            "id": "2",
+                            "title": "Track 2",
+                            "url": "https://cdn.example.com/music/Second%20Song.mp3",
+                        },
+                    ],
+                }
+                self.calls.append(request)
+                return ProcessResult(request.argv, 0, json.dumps(payload).encode(), b"")
+            return await super().run(request)
+
+    runner = OriginalNamesRunner((("Дорожка 1", b"one"), ("Track 2", b"two")))
+    source = YtDlpAdapter(runner, resolver=Resolver()).download(
+        job(
+            kind=MediaKind.AUDIO,
+            output_filename="playlist.zip",
+            max_items=10,
+            max_bytes=1_000,
+            audio_bitrate_kbps=192,
+        )
+    )
+
+    async def consume() -> bytes:
+        async with source.open() as incoming:
+            return b"".join([part async for part in incoming.chunks])
+
+    with zipfile.ZipFile(io.BytesIO(asyncio.run(consume()))) as archive:
+        assert archive.namelist() == [
+            "001 - Настоящее название.mp3",
+            "002 - Second Song.mp3",
+        ]
 
 
 def test_ytdlp_rejects_playlist_larger_than_supported_boundary() -> None:
