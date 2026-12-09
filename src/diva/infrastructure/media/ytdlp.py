@@ -23,7 +23,9 @@ from diva.application.ports.media import DownloadJob, ProgressCallback
 from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.errors import (
     LimitExceededError,
+    MediaRegionRestrictedError,
     MediaUnavailableError,
+    MediaVerificationRequiredError,
     TemporaryUnavailableError,
     UnsupportedInputError,
     ValidationError,
@@ -683,11 +685,22 @@ def _playlist_archive_name(title: str) -> str:
 
 def _raise_ytdlp_failure(stderr: bytes, temporary_detail: str) -> None:
     message = stderr.decode("utf-8", errors="replace").casefold()
+    verification_markers = (
+        "sign in to confirm",
+        "confirm you're not a bot",
+    )
+    if any(marker in message for marker in verification_markers):
+        raise MediaVerificationRequiredError("youtube anti-bot verification is required")
+    region_markers = (
+        "not available in your country",
+        "geo-restricted",
+    )
+    if any(marker in message for marker in region_markers):
+        raise MediaRegionRestrictedError("source is unavailable in the current region")
     permanent_markers = (
         "video unavailable",
         "private video",
         "members-only content",
-        "not available in your country",
         "blocked due to the claimed content",
         "blocked by the copyright owner",
         "has been removed",

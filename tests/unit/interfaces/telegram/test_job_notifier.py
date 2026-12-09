@@ -6,7 +6,13 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 from diva.core.capabilities import ResourceClass
-from diva.core.errors import LimitExceededError, MediaUnavailableError, ValidationError
+from diva.core.errors import (
+    LimitExceededError,
+    MediaRegionRestrictedError,
+    MediaUnavailableError,
+    MediaVerificationRequiredError,
+    ValidationError,
+)
 from diva.core.identifiers import JobId, OperationId
 from diva.core.jobs import Job
 from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
@@ -69,6 +75,30 @@ def test_notifier_sends_download_url_and_diagnostics_to_support() -> None:
     assert "private diagnostic" not in support_call.args[1]
     assert support_call.kwargs["disable_web_page_preview"] is True
     assert "передала ссылку техподдержке" in bot.send_message.await_args_list[0].args[1]
+
+
+def test_notifier_distinguishes_youtube_verification_from_region() -> None:
+    bot = type("Bot", (), {"send_message": AsyncMock()})()
+    notifier = TelegramJobFailureNotifier(bot, support_chat_id=777)  # type: ignore[arg-type]
+
+    asyncio.run(
+        notifier(job(download=True), MediaVerificationRequiredError("private verification"))
+    )
+    verification_user = bot.send_message.await_args_list[0].args[1]
+    verification_support = bot.send_message.await_args_list[1].args[1]
+    assert "временно проверяет запросы" in verification_user
+    assert "повторила загрузку через VPN" in verification_user
+    assert "антибот-проверку" in verification_support
+    assert "private verification" not in verification_support
+
+    bot.send_message.reset_mock()
+    asyncio.run(notifier(job(download=True), MediaRegionRestrictedError("private region")))
+    region_user = bot.send_message.await_args_list[0].args[1]
+    region_support = bot.send_message.await_args_list[1].args[1]
+    assert "недоступен в текущем VPN-регионе" in region_user
+    assert "другой регион" in region_user
+    assert "VPN-регионе" in region_support
+    assert "private region" not in region_support
 
 
 def test_notifier_does_not_alert_support_for_non_download_jobs() -> None:

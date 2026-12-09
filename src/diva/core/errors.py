@@ -103,6 +103,14 @@ class MediaUnavailableError(UnsupportedInputError):
     public_message = "The requested media is unavailable at its source."
 
 
+class MediaRegionRestrictedError(MediaUnavailableError):
+    """The source media is unavailable from the configured network region."""
+
+
+class MediaVerificationRequiredError(TemporaryUnavailableError):
+    """The source temporarily requires an anti-bot or browser verification."""
+
+
 class LimitExceededError(ValidationError):
     code = ErrorCode.LIMIT_EXCEEDED
     public_message = "The operation exceeds an allowed limit."

@@ -16,7 +16,9 @@ from diva.application.ports.processes import ProcessResult
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
 from diva.core.errors import (
     LimitExceededError,
+    MediaRegionRestrictedError,
     MediaUnavailableError,
+    MediaVerificationRequiredError,
     TemporaryUnavailableError,
     UnsupportedInputError,
     ValidationError,
@@ -716,6 +718,37 @@ def test_ytdlp_treats_source_unavailable_as_permanent(stderr: bytes) -> None:
             pass
 
     with pytest.raises(MediaUnavailableError):
+        asyncio.run(open_source())
+
+
+@pytest.mark.parametrize(
+    ("stderr", "error"),
+    [
+        (
+            b"ERROR: [youtube] id: Sign in to confirm you're not a bot",
+            MediaVerificationRequiredError,
+        ),
+        (
+            b"ERROR: [youtube] id: This video is not available in your country",
+            MediaRegionRestrictedError,
+        ),
+    ],
+)
+def test_ytdlp_distinguishes_youtube_verification_from_region(
+    stderr: bytes,
+    error: type[Exception],
+) -> None:
+    source = YtDlpAdapter(
+        DownloadRunner((), returncode=1, stderr=stderr),
+        resolver=Resolver(),
+        embedded_audio_resolver=lambda _url: asyncio.sleep(0, result=None),
+    ).download(job(kind=MediaKind.AUDIO))
+
+    async def open_source() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(error):
         asyncio.run(open_source())
 
 
