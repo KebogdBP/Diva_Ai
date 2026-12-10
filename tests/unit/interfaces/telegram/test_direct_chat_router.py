@@ -39,6 +39,15 @@ class Chat:
         return ChatModelResponse(f"Ответ на: {prompt} 💜", 10, 4)
 
 
+class PendingInput:
+    def __init__(self, *, active: bool) -> None:
+        self.active = active
+
+    def get(self, user_id: UserId, chat_id: ChatId) -> object | None:
+        del user_id, chat_id
+        return object() if self.active else None
+
+
 def _message(text: str, *, chat_type: str = "private", reply_to_message=None):
     return SimpleNamespace(
         text=text,
@@ -123,6 +132,18 @@ def test_private_text_filter_ignores_urls_commands_and_material_context() -> Non
         UUID("00000000-0000-4000-8000-000000000001"),
     )
     assert asyncio.run(filter_(_message("Что там?"), user_id, chat_id)) is False
+
+
+def test_pending_trim_input_preempts_private_ai_chat() -> None:
+    modes = AIConversationSessions()
+    sessions = DirectChatSessions(modes)
+    sessions.begin(UserId(42), ChatId(100))
+    blocked = DirectChatTextFilter(sessions, (PendingInput(active=True),))
+    available = DirectChatTextFilter(sessions, (PendingInput(active=False),))
+    message = _message("1:05")
+
+    assert asyncio.run(blocked(message, UserId(42), ChatId(100))) is False
+    assert asyncio.run(available(message, UserId(42), ChatId(100))) is True
 
 
 def test_group_plain_text_requires_active_direct_chat() -> None:

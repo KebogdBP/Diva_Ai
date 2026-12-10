@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
@@ -36,6 +37,20 @@ _TELEGRAM_CHUNK = 3_900
 
 class MonotonicClock(Protocol):
     def __call__(self) -> float: ...
+
+
+class PendingTextInput(Protocol):
+    """Stateful flow that must receive the user's next text before general AI chat."""
+
+    def get(self, user_id: UserId, chat_id: ChatId) -> object | None: ...
+
+
+def _has_pending_text_input(
+    pending_inputs: Sequence[PendingTextInput],
+    user_id: UserId,
+    chat_id: ChatId,
+) -> bool:
+    return any(item.get(user_id, chat_id) is not None for item in pending_inputs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,12 +180,19 @@ class DirectChatSessions:
 
 
 class DirectChatTextFilter(BaseFilter):
-    def __init__(self, sessions: DirectChatSessions) -> None:
+    def __init__(
+        self,
+        sessions: DirectChatSessions,
+        pending_inputs: Sequence[PendingTextInput] = (),
+    ) -> None:
         self._sessions = sessions
+        self._pending_inputs = tuple(pending_inputs)
 
     async def __call__(self, message: Message, user_id: UserId, chat_id: ChatId) -> bool:
         text = (message.text or "").strip()
         if not text or text.startswith("/") or _URL.search(text):
+            return False
+        if _has_pending_text_input(self._pending_inputs, user_id, chat_id):
             return False
         current = self._sessions.mode(user_id, chat_id)
         if current is not None and current is not ConversationKind.GENERAL:
@@ -200,8 +222,13 @@ class BotMentionFilter(BaseFilter):
 class GroupReplyToDivaFilter(BaseFilter):
     """Accept a reply to Diva without requiring a command or username."""
 
-    def __init__(self, sessions: DirectChatSessions) -> None:
+    def __init__(
+        self,
+        sessions: DirectChatSessions,
+        pending_inputs: Sequence[PendingTextInput] = (),
+    ) -> None:
         self._sessions = sessions
+        self._pending_inputs = tuple(pending_inputs)
 
     async def __call__(
         self,
@@ -212,6 +239,8 @@ class GroupReplyToDivaFilter(BaseFilter):
     ) -> bool:
         text = (message.text or "").strip()
         if not text or text.startswith("/") or _URL.search(text) or message.chat.type == "private":
+            return False
+        if _has_pending_text_input(self._pending_inputs, user_id, chat_id):
             return False
         current = self._sessions.mode(user_id, chat_id)
         if current is not None and current is not ConversationKind.GENERAL:
@@ -324,6 +353,8 @@ def build_direct_chat_router(
     chat: DirectChatService,
     presenter: RussianPresenter,
     modes: AIConversationSessions,
+    *,
+    pending_inputs: Sequence[PendingTextInput] = (),
 ) -> Router:
     router = Router(name="direct_chat")
     sessions = DirectChatSessions(modes)
@@ -361,8 +392,8 @@ def build_direct_chat_router(
     router.message.register(end_chat, Command("endchat"))
     router.message.register(command, F.text == MENU_CHAT)
     router.message.register(mention, F.text, mention_filter)
-    router.message.register(text, F.text, GroupReplyToDivaFilter(sessions))
-    router.message.register(text, F.text, DirectChatTextFilter(sessions))
+    router.message.register(text, F.text, GroupReplyToDivaFilter(sessions, pending_inputs))
+    router.message.register(text, F.text, DirectChatTextFilter(sessions, pending_inputs))
     router.message.outer_middleware(ErrorBoundaryMiddleware(presenter))
     router.message.outer_middleware(CorrelationMiddleware())
     router.message.outer_middleware(UserContextMiddleware())

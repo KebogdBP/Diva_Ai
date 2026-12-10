@@ -478,9 +478,10 @@ def build_input_router(
     *,
     actions: MediaActionGateway | None = None,
     media_trim_sessions: MediaTrimSessions | None = None,
+    trim_sessions: UrlTrimSessions | None = None,
 ) -> Router:
     router = Router(name="friendly_input")
-    trim_sessions = UrlTrimSessions()
+    trim_sessions = trim_sessions or UrlTrimSessions()
 
     async def text(message: Message, user_id: UserId, chat_id: ChatId) -> None:
         if (

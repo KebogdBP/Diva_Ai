@@ -109,7 +109,7 @@ from diva.interfaces.telegram.common_router import build_common_router
 from diva.interfaces.telegram.conversation_sessions import AIConversationSessions
 from diva.interfaces.telegram.direct_chat_router import build_direct_chat_router
 from diva.interfaces.telegram.file_router import build_file_router
-from diva.interfaces.telegram.input_router import build_input_router
+from diva.interfaces.telegram.input_router import UrlTrimSessions, build_input_router
 from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
 from diva.interfaces.telegram.knowledge_router import build_knowledge_router
 from diva.interfaces.telegram.media_router import MediaTrimSessions, build_media_router
@@ -952,6 +952,7 @@ def build_telegram_application(
             failure_observer=failure_notifier,
         )
     media_trim_sessions = MediaTrimSessions()
+    url_trim_sessions = UrlTrimSessions()
     registry.register(
         "file_intake",
         build_file_router(
@@ -1003,6 +1004,7 @@ def build_telegram_application(
             url_content_gateway,
             actions=media_actions,
             media_trim_sessions=media_trim_sessions,
+            trim_sessions=url_trim_sessions,
         ),
         enabled=settings.telegram_common_enabled,
     )
@@ -1032,6 +1034,7 @@ def build_telegram_application(
                 DirectChatService(VersionedChatModelRouter("direct-chat-v1", direct_chat_routes)),
                 presenter,
                 ai_conversation_sessions,
+                pending_inputs=(url_trim_sessions, media_trim_sessions),
             ),
             enabled=True,
         )
