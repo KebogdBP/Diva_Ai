@@ -115,4 +115,4 @@ def test_pinned_ytdlp_cli_is_available() -> None:
         )
     )
     assert result.returncode == 0
-    assert result.stdout.strip() == b"2026.08.19"
+    assert result.stdout.strip() == b"2026.12.06"
