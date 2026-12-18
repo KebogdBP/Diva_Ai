@@ -114,6 +114,7 @@ def test_platform_comments_are_bounded_and_rendered_as_separate_text() -> None:
     assert "Bob · 👍 0\nThanks" in text
     assert "Ignored" not in text
     assert "youtube:max_comments=2,2,0,0" in runner.calls[0].argv
+    assert "--ignore-no-formats-error" in runner.calls[0].argv
 
 
 def test_platform_content_reports_missing_comments_and_bad_metadata() -> None:

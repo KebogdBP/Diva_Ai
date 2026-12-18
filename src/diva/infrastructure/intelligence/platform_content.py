@@ -130,6 +130,12 @@ class YtDlpPlatformContentProvider:
             argv.extend(
                 (
                     "--write-comments",
+                    # Public comment threads can still be available when YouTube refuses
+                    # to expose playable formats to a datacenter IP.  Comment extraction
+                    # only needs the watch page and continuation API, so do not abort the
+                    # metadata request solely because the player returned an anti-bot
+                    # response with no formats.
+                    "--ignore-no-formats-error",
                     "--extractor-args",
                     f"youtube:max_comments={self._max_comments},{self._max_comments},0,0",
                 )
