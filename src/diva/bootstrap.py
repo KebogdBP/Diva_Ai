@@ -112,7 +112,11 @@ from diva.interfaces.telegram.file_router import build_file_router
 from diva.interfaces.telegram.input_router import UrlTrimSessions, build_input_router
 from diva.interfaces.telegram.job_notifier import TelegramJobFailureNotifier
 from diva.interfaces.telegram.knowledge_router import build_knowledge_router
-from diva.interfaces.telegram.media_router import MediaTrimSessions, build_media_router
+from diva.interfaces.telegram.media_router import (
+    MediaCoverSessions,
+    MediaTrimSessions,
+    build_media_router,
+)
 from diva.interfaces.telegram.middleware import TelegramFloodProtectionMiddleware
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.progress_notifier import TelegramMediaProgressNotifier
@@ -126,6 +130,7 @@ from diva.modules.advanced.manifest import advanced_capabilities
 from diva.modules.audio.manifest import audio_capabilities
 from diva.modules.audio.service import (
     AudioConvertCommand,
+    AudioCoverCommand,
     AudioDownloadCommand,
     AudioExtractCommand,
     AudioService,
@@ -148,6 +153,7 @@ from diva.modules.transcript.manifest import transcript_capabilities
 from diva.modules.video.manifest import video_capabilities
 from diva.modules.video.service import (
     VideoConvertCommand,
+    VideoCoverCommand,
     VideoDownloadCommand,
     VideoGifCommand,
     VideoService,
@@ -279,7 +285,9 @@ def build_telegram_application(
                 "application/pdf",
                 "application/zip",
                 "audio/flac",
+                "audio/mp4",
                 "audio/mpeg",
+                "audio/ogg",
                 "audio/wav",
                 "image/gif",
                 "image/jpeg",
@@ -287,6 +295,8 @@ def build_telegram_application(
                 "image/webp",
                 "text/plain",
                 "video/mp4",
+                "video/quicktime",
+                "video/webm",
                 "video/x-matroska",
                 "video/x-msvideo",
             }
@@ -319,8 +329,8 @@ def build_telegram_application(
         proxy_url=settings.media_proxy_url,
         external_downloader="aria2c" if settings.media_use_aria2c else None,
     )
-    video_service = VideoService(probe, processor, downloader)
-    audio_service = AudioService(probe, processor, downloader)
+    video_service = VideoService(probe, processor, downloader, processor)
+    audio_service = AudioService(probe, processor, downloader, processor)
     telegram_delivery = TelegramArtifactDelivery(
         bot,
         store,
@@ -373,6 +383,7 @@ def build_telegram_application(
                 "image/webp",
                 "text/plain",
                 "video/mp4",
+                "video/quicktime",
                 "video/webm",
                 "video/x-matroska",
             }
@@ -388,6 +399,29 @@ def build_telegram_application(
         async def video_convert(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
             return await video_service.convert(
                 VideoConvertCommand(artifact, MediaFormat.MP4),
+                progress=progress,
+            )
+
+        def video_format_handler(target: MediaFormat) -> MediaActionHandler:
+            async def handler(
+                artifact: Artifact,
+                progress: ProgressCallback,
+            ) -> ContentSource:
+                return await video_service.convert(
+                    VideoConvertCommand(artifact, target),
+                    progress=progress,
+                )
+
+            return handler
+
+        async def video_cover(
+            artifacts: tuple[Artifact, ...],
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            if len(artifacts) != 2:
+                raise ValidationError("video cover requires a video and an image")
+            return await video_service.add_cover(
+                VideoCoverCommand(artifacts[0], artifacts[1]),
                 progress=progress,
             )
 
@@ -414,9 +448,14 @@ def build_telegram_application(
         action_handlers.update(
             {
                 MediaAction.VIDEO_CONVERT: video_convert,
+                MediaAction.VIDEO_TO_MP4: video_format_handler(MediaFormat.MP4),
+                MediaAction.VIDEO_TO_WEBM: video_format_handler(MediaFormat.WEBM),
+                MediaAction.VIDEO_TO_MOV: video_format_handler(MediaFormat.MOV),
+                MediaAction.VIDEO_TO_MKV: video_format_handler(MediaFormat.MKV),
                 MediaAction.VIDEO_GIF: video_gif,
             }
         )
+        multi_action_handlers[MediaAction.VIDEO_COVER] = video_cover
         trim_action_handlers[MediaAction.VIDEO_TRIM] = video_trim
 
         async def video_download(
@@ -454,6 +493,29 @@ def build_telegram_application(
                 progress=progress,
             )
 
+        def audio_format_handler(target: MediaFormat) -> MediaActionHandler:
+            async def handler(
+                artifact: Artifact,
+                progress: ProgressCallback,
+            ) -> ContentSource:
+                return await audio_service.convert(
+                    AudioConvertCommand(artifact, target),
+                    progress=progress,
+                )
+
+            return handler
+
+        async def audio_cover(
+            artifacts: tuple[Artifact, ...],
+            progress: ProgressCallback,
+        ) -> ContentSource:
+            if len(artifacts) != 2:
+                raise ValidationError("audio cover requires audio and an image")
+            return await audio_service.add_cover(
+                AudioCoverCommand(artifacts[0], artifacts[1]),
+                progress=progress,
+            )
+
         async def audio_compress(artifact: Artifact, progress: ProgressCallback) -> ContentSource:
             return await audio_service.compress(
                 AudioConvertCommand(artifact, MediaFormat.MP3, 128),
@@ -474,9 +536,16 @@ def build_telegram_application(
             {
                 MediaAction.AUDIO_EXTRACT: audio_extract,
                 MediaAction.AUDIO_CONVERT: audio_convert,
+                MediaAction.AUDIO_TO_MP3: audio_format_handler(MediaFormat.MP3),
+                MediaAction.AUDIO_TO_WAV: audio_format_handler(MediaFormat.WAV),
+                MediaAction.AUDIO_TO_M4A: audio_format_handler(MediaFormat.M4A),
+                MediaAction.AUDIO_TO_FLAC: audio_format_handler(MediaFormat.FLAC),
+                MediaAction.AUDIO_TO_OGG: audio_format_handler(MediaFormat.OGG),
+                MediaAction.AUDIO_TO_OPUS: audio_format_handler(MediaFormat.OPUS),
                 MediaAction.AUDIO_COMPRESS: audio_compress,
             }
         )
+        multi_action_handlers[MediaAction.AUDIO_COVER] = audio_cover
         trim_action_handlers[MediaAction.AUDIO_TRIM] = audio_trim
 
         async def audio_download(
@@ -952,6 +1021,7 @@ def build_telegram_application(
             failure_observer=failure_notifier,
         )
     media_trim_sessions = MediaTrimSessions()
+    media_cover_sessions = MediaCoverSessions()
     url_trim_sessions = UrlTrimSessions()
     registry.register(
         "file_intake",
@@ -969,20 +1039,31 @@ def build_telegram_application(
             media_actions,
             transcription_gateway,
             advanced_gateway,
+            media_cover_sessions,
         ),
         enabled=settings.telegram_file_intake_enabled,
     )
     registry.register(
         "video",
         build_media_router(
-            "video", shell, media_actions, presenter, trim_sessions=media_trim_sessions
+            "video",
+            shell,
+            media_actions,
+            presenter,
+            trim_sessions=media_trim_sessions,
+            cover_sessions=media_cover_sessions,
         ),
         enabled=settings.video_enabled,
     )
     registry.register(
         "audio",
         build_media_router(
-            "audio", shell, media_actions, presenter, trim_sessions=media_trim_sessions
+            "audio",
+            shell,
+            media_actions,
+            presenter,
+            trim_sessions=media_trim_sessions,
+            cover_sessions=media_cover_sessions,
         ),
         enabled=settings.audio_enabled,
     )
@@ -1004,6 +1085,7 @@ def build_telegram_application(
             url_content_gateway,
             actions=media_actions,
             media_trim_sessions=media_trim_sessions,
+            media_cover_sessions=media_cover_sessions,
             trim_sessions=url_trim_sessions,
         ),
         enabled=settings.telegram_common_enabled,

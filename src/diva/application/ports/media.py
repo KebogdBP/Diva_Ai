@@ -87,6 +87,17 @@ class MediaProcessor(Protocol):
     ) -> ContentSource: ...
 
 
+class MediaCoverProcessor(Protocol):
+    def attach_cover(
+        self,
+        media: Artifact,
+        cover: Artifact,
+        job: FFmpegJob,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource: ...
+
+
 class MediaDownloader(Protocol):
     def download(
         self,

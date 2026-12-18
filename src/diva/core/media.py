@@ -21,6 +21,7 @@ class MediaFormat(StrEnum):
     MP3 = "mp3"
     M4A = "m4a"
     OGG = "ogg"
+    OPUS = "opus"
     WAV = "wav"
     FLAC = "flac"
     GIF = "gif"

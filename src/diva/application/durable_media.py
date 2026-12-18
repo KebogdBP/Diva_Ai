@@ -88,7 +88,9 @@ class DurableMediaService:
         return tuple(
             action
             for action in supported_media_actions(artifact)
-            if action in self._action_handlers or action in self._trim_action_handlers
+            if action in self._action_handlers
+            or action in self._trim_action_handlers
+            or action in self._multi_action_handlers
         )
 
     def source_url(

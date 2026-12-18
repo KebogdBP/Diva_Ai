@@ -19,9 +19,11 @@ from diva.intelligence.durable_advanced import AdvancedTask
 from diva.intelligence.exports import TranscriptExportFormat
 from diva.interfaces.telegram.callback_codec import MediaCallback, encode_media_callback
 from diva.interfaces.telegram.media_router import (
+    MediaCoverSessions,
     MediaTrimSessions,
     TelegramProgressReporter,
     build_media_router,
+    conversion_formats_keyboard,
     handle_media_callback,
     handle_media_download,
     handle_multi_media_action,
@@ -133,7 +135,7 @@ def test_media_keyboard_contains_compact_artifact_callback() -> None:
     keyboard = media_actions_keyboard(artifact(), Actions())
     assert keyboard is not None
     button = keyboard.inline_keyboard[0][0]
-    assert button.text == "🎬 Конвертировать в MP4"
+    assert button.text == "🔄 Конвертировать видео"
     assert button.callback_data is not None and button.callback_data.startswith("m:1:vc:")
 
 
@@ -189,7 +191,7 @@ def test_media_callback_starts_typed_action() -> None:
     item = artifact()
     callback = SimpleNamespace(
         id="callback-1",
-        data=encode_media_callback(MediaCallback(MediaAction.VIDEO_CONVERT, item.id)),
+        data=encode_media_callback(MediaCallback(MediaAction.VIDEO_TO_MP4, item.id)),
         answer=AsyncMock(),
         message=None,
     )
@@ -197,8 +199,160 @@ def test_media_callback_starts_typed_action() -> None:
         handle_media_callback(callback, actions, UserId(42), ChatId(100))  # type: ignore[arg-type]
     )
     callback.answer.assert_awaited_once_with("Я начала обработку ✨")
-    assert actions.calls[0][0] is MediaAction.VIDEO_CONVERT
-    assert actions.calls[0][2]["idempotency_key"] == "telegram:100:callback-1:vc"
+    assert actions.calls[0][0] is MediaAction.VIDEO_TO_MP4
+    assert actions.calls[0][2]["idempotency_key"] == "telegram:100:callback-1:v4"
+
+
+def test_convert_callback_opens_format_menu_without_enqueuing(monkeypatch) -> None:
+    item = artifact()
+    message = Message(
+        message_id=11,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Что сделать?",
+    )
+    callback = CallbackQuery(
+        id="callback-convert",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=message,
+        data=encode_media_callback(MediaCallback(MediaAction.VIDEO_CONVERT, item.id)),
+    )
+    answer = AsyncMock()
+    send = AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", answer)
+    monkeypatch.setattr(Message, "answer", send)
+    actions = Actions()
+
+    asyncio.run(handle_media_callback(callback, actions, UserId(42), ChatId(100)))
+
+    assert not actions.calls
+    assert "формат" in send.await_args.args[0]
+    keyboard = send.await_args.kwargs["reply_markup"]
+    assert [button.text for row in keyboard.inline_keyboard for button in row][:4] == [
+        "🎬 MP4",
+        "🎬 WebM",
+        "🎬 MOV",
+        "🎬 MKV",
+    ]
+
+
+def test_cover_callback_waits_for_image_without_enqueuing(monkeypatch) -> None:
+    item = artifact(ArtifactKind.AUDIO)
+    message = Message(
+        message_id=12,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Что сделать?",
+    )
+    callback = CallbackQuery(
+        id="callback-cover",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=message,
+        data=encode_media_callback(MediaCallback(MediaAction.AUDIO_COVER, item.id)),
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    send = AsyncMock()
+    monkeypatch.setattr(Message, "answer", send)
+    sessions = MediaCoverSessions()
+    actions = Actions()
+
+    asyncio.run(
+        handle_media_callback(
+            callback,
+            actions,
+            UserId(42),
+            ChatId(100),
+            cover_sessions=sessions,
+        )
+    )
+
+    assert not actions.calls
+    state = sessions.get(UserId(42), ChatId(100))
+    assert state is not None and state.artifact_id == item.id
+    assert "Пришлите обложку" in send.await_args.args[0]
+
+
+def test_conversion_format_keyboard_offers_audio_formats_and_back() -> None:
+    keyboard = conversion_formats_keyboard(artifact(ArtifactKind.AUDIO).id, audio=True)
+    buttons = [button for row in keyboard.inline_keyboard for button in row]
+
+    assert [button.text for button in buttons[:-1]] == [
+        "🎵 MP3",
+        "🎵 WAV",
+        "🎵 M4A",
+        "🎵 FLAC",
+        "🎵 OGG",
+        "🎵 OPUS",
+    ]
+    assert buttons[-1].text == "⬅️ Назад"
+    assert buttons[-1].callback_data is not None and ":mb:" in buttons[-1].callback_data
+
+
+def test_media_cover_sessions_are_bounded_and_expire() -> None:
+    now = [10.0]
+    with pytest.raises(ValueError, match="positive"):
+        MediaCoverSessions(ttl_seconds=0)
+    sessions = MediaCoverSessions(ttl_seconds=5, max_sessions=1, monotonic=lambda: now[0])
+    with pytest.raises(ValueError, match="cover action"):
+        sessions.begin(
+            UserId(1),
+            ChatId(10),
+            action=MediaAction.AUDIO_TRIM,
+            artifact_id=artifact(ArtifactKind.AUDIO).id,
+        )
+    sessions.begin(
+        UserId(1),
+        ChatId(10),
+        action=MediaAction.AUDIO_COVER,
+        artifact_id=artifact(ArtifactKind.AUDIO).id,
+    )
+    assert sessions.get(UserId(1), ChatId(10)) is not None
+    sessions.begin(
+        UserId(2),
+        ChatId(20),
+        action=MediaAction.VIDEO_COVER,
+        artifact_id=artifact().id,
+    )
+    assert sessions.get(UserId(1), ChatId(10)) is None
+    sessions.clear(UserId(2), ChatId(20))
+    assert sessions.get(UserId(2), ChatId(20)) is None
+    sessions.begin(
+        UserId(2),
+        ChatId(20),
+        action=MediaAction.VIDEO_COVER,
+        artifact_id=artifact().id,
+    )
+    now[0] = 16.0
+    assert sessions.get(UserId(2), ChatId(20)) is None
+
+
+def test_media_menu_back_returns_to_original_file(monkeypatch) -> None:
+    item = artifact()
+    message = Message(
+        message_id=15,
+        date=datetime(2026, 9, 25, tzinfo=UTC),
+        chat=Chat(id=100, type="private"),
+        from_user=User(id=1, is_bot=True, first_name="Diva"),
+        text="Форматы",
+    )
+    callback = CallbackQuery(
+        id="callback-back",
+        from_user=User(id=42, is_bot=False, first_name="Igor"),
+        chat_instance="instance",
+        message=message,
+        data=encode_media_callback(MediaCallback(MediaAction.MENU_BACK, item.id)),
+    )
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    edit = AsyncMock()
+    monkeypatch.setattr(Message, "edit_text", edit)
+
+    asyncio.run(handle_media_callback(callback, Actions(), UserId(42), ChatId(100)))
+
+    assert "исходному файлу" in edit.await_args.args[0]
 
 
 def test_media_trim_callback_starts_time_dialog_without_enqueuing(monkeypatch) -> None:

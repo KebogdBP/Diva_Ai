@@ -166,6 +166,7 @@ class FileIntakeService:
             return
         normalized_declared = declared.partition(";")[0].strip().lower()
         normalized_declared = {
+            "application/ogg": "audio/ogg" if detected == "audio/ogg" else "application/ogg",
             "audio/x-wav": "audio/wav",
             "image/jpg": "image/jpeg",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document": (

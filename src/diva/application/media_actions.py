@@ -40,10 +40,22 @@ _AUDIO_DOWNLOAD_MODULES = frozenset({"audio", "audio_playlist"})
 
 class MediaAction(StrEnum):
     VIDEO_CONVERT = "vc"
+    VIDEO_TO_MP4 = "v4"
+    VIDEO_TO_WEBM = "vw"
+    VIDEO_TO_MOV = "vo"
+    VIDEO_TO_MKV = "vk"
+    VIDEO_COVER = "vx"
     VIDEO_TRIM = "vt"
     VIDEO_GIF = "vg"
     AUDIO_EXTRACT = "ae"
     AUDIO_CONVERT = "ac"
+    AUDIO_TO_MP3 = "a3"
+    AUDIO_TO_WAV = "aw"
+    AUDIO_TO_M4A = "a4"
+    AUDIO_TO_FLAC = "af"
+    AUDIO_TO_OGG = "ao"
+    AUDIO_TO_OPUS = "ap"
+    AUDIO_COVER = "ax"
     AUDIO_COMPRESS = "az"
     AUDIO_TRIM = "at"
     IMAGE_INSPECT = "ii"
@@ -63,14 +75,27 @@ class MediaAction(StrEnum):
     DOCUMENT_TO_PDF = "dt"
     PDF_SIGN = "dg"
     PDF_MERGE = "mg"
+    MENU_BACK = "mb"
 
 
 MEDIA_ACTION_CAPABILITIES = {
     MediaAction.VIDEO_CONVERT: "video.convert",
+    MediaAction.VIDEO_TO_MP4: "video.convert",
+    MediaAction.VIDEO_TO_WEBM: "video.convert",
+    MediaAction.VIDEO_TO_MOV: "video.convert",
+    MediaAction.VIDEO_TO_MKV: "video.convert",
+    MediaAction.VIDEO_COVER: "video.convert",
     MediaAction.VIDEO_TRIM: "video.trim",
     MediaAction.VIDEO_GIF: "video.gif",
     MediaAction.AUDIO_EXTRACT: "audio.extract_from_video",
     MediaAction.AUDIO_CONVERT: "audio.convert",
+    MediaAction.AUDIO_TO_MP3: "audio.convert",
+    MediaAction.AUDIO_TO_WAV: "audio.convert",
+    MediaAction.AUDIO_TO_M4A: "audio.convert",
+    MediaAction.AUDIO_TO_FLAC: "audio.convert",
+    MediaAction.AUDIO_TO_OGG: "audio.convert",
+    MediaAction.AUDIO_TO_OPUS: "audio.convert",
+    MediaAction.AUDIO_COVER: "audio.convert",
     MediaAction.AUDIO_COMPRESS: "audio.compress",
     MediaAction.AUDIO_TRIM: "audio.trim",
     MediaAction.IMAGE_INSPECT: "image.inspect",
@@ -93,16 +118,29 @@ MEDIA_ACTION_CAPABILITIES = {
 }
 _VIDEO_ACTIONS = (
     MediaAction.VIDEO_CONVERT,
+    MediaAction.VIDEO_TO_MP4,
+    MediaAction.VIDEO_TO_WEBM,
+    MediaAction.VIDEO_TO_MOV,
+    MediaAction.VIDEO_TO_MKV,
+    MediaAction.VIDEO_COVER,
     MediaAction.VIDEO_TRIM,
     MediaAction.VIDEO_GIF,
     MediaAction.AUDIO_EXTRACT,
 )
 _AUDIO_ACTIONS = (
     MediaAction.AUDIO_CONVERT,
+    MediaAction.AUDIO_TO_MP3,
+    MediaAction.AUDIO_TO_WAV,
+    MediaAction.AUDIO_TO_M4A,
+    MediaAction.AUDIO_TO_FLAC,
+    MediaAction.AUDIO_TO_OGG,
+    MediaAction.AUDIO_TO_OPUS,
+    MediaAction.AUDIO_COVER,
     MediaAction.AUDIO_COMPRESS,
     MediaAction.AUDIO_TRIM,
 )
 TRIM_MEDIA_ACTIONS = frozenset({MediaAction.VIDEO_TRIM, MediaAction.AUDIO_TRIM})
+COVER_MEDIA_ACTIONS = frozenset({MediaAction.VIDEO_COVER, MediaAction.AUDIO_COVER})
 _IMAGE_ACTIONS = (
     MediaAction.IMAGE_INSPECT,
     MediaAction.IMAGE_RESIZE,

@@ -29,6 +29,7 @@ from diva.interfaces.telegram.download_menus import (
     video_quality_keyboard,
 )
 from diva.interfaces.telegram.media_router import (
+    MediaCoverSessions,
     MediaTrimSessions,
     handle_media_download_url,
 )
@@ -162,6 +163,7 @@ async def handle_link_callback(
     trim_sessions: UrlTrimSessions,
     url_content: UrlContentGateway | None = None,
     media_trim_sessions: MediaTrimSessions | None = None,
+    media_cover_sessions: MediaCoverSessions | None = None,
 ) -> None:
     if callback.data is not None and callback.data.startswith("l:r:"):
         if not isinstance(callback.message, Message):
@@ -212,6 +214,8 @@ async def handle_link_callback(
         trim_sessions.clear(user_id, chat_id)
         if media_trim_sessions is not None:
             media_trim_sessions.clear(user_id, chat_id)
+        if media_cover_sessions is not None:
+            media_cover_sessions.clear(user_id, chat_id)
         await callback.answer("Я всё отменила")
         await callback.message.edit_text(
             "❌ Я отменила действие. Можно выбрать что-нибудь другое 💜"
@@ -478,6 +482,7 @@ def build_input_router(
     *,
     actions: MediaActionGateway | None = None,
     media_trim_sessions: MediaTrimSessions | None = None,
+    media_cover_sessions: MediaCoverSessions | None = None,
     trim_sessions: UrlTrimSessions | None = None,
 ) -> Router:
     router = Router(name="friendly_input")
@@ -508,6 +513,7 @@ def build_input_router(
             trim_sessions,
             url_content,
             media_trim_sessions,
+            media_cover_sessions,
         )
 
     router.message.register(link_command, Command("link"))

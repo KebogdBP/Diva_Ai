@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 
 from diva.application.ports.files import ContentSource
 from diva.application.ports.media import (
     DownloadJob,
     FFmpegJob,
+    MediaCoverProcessor,
     MediaDownloader,
     MediaProbe,
     MediaProcessor,
@@ -18,11 +20,14 @@ from diva.core.artifacts import Artifact, ArtifactKind
 from diva.core.errors import LimitExceededError, UnsupportedInputError, ValidationError
 from diva.core.media import MediaFormat, MediaInfo, MediaKind, TimeRange
 
-_VIDEO_FORMATS = frozenset({MediaFormat.MP4, MediaFormat.WEBM, MediaFormat.MKV})
+_VIDEO_FORMATS = frozenset(
+    {MediaFormat.MP4, MediaFormat.WEBM, MediaFormat.MOV, MediaFormat.MKV}
+)
 _MIME_TYPES = {
     MediaFormat.MP4: "video/mp4",
     MediaFormat.WEBM: "video/webm",
     MediaFormat.MKV: "video/x-matroska",
+    MediaFormat.MOV: "video/quicktime",
 }
 
 
@@ -38,6 +43,12 @@ class VideoConvertCommand:
 class VideoTrimCommand:
     artifact: Artifact
     time_range: TimeRange
+
+
+@dataclass(frozen=True, slots=True)
+class VideoCoverCommand:
+    artifact: Artifact
+    cover: Artifact
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +74,12 @@ class VideoService:
         probe: MediaProbe,
         processor: MediaProcessor,
         downloader: MediaDownloader,
+        cover_processor: MediaCoverProcessor | None = None,
     ) -> None:
         self._probe = probe
         self._processor = processor
         self._downloader = downloader
+        self._cover_processor = cover_processor
 
     async def inspect(self, artifact: Artifact) -> MediaInfo:
         _require_video(artifact)
@@ -123,7 +136,7 @@ class VideoService:
         return self._processor.process(
             command.artifact,
             FFmpegJob(
-                f"video.{command.target_format}",
+                _output_filename(command.artifact, command.target_format.value),
                 _MIME_TYPES[command.target_format],
                 tuple(arguments),
                 timedelta(minutes=20),
@@ -161,6 +174,52 @@ class VideoService:
                 ),
                 timedelta(minutes=20),
                 command.time_range.duration_ms,
+            ),
+            progress=progress,
+        )
+
+    async def add_cover(
+        self,
+        command: VideoCoverCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
+        _require_video(command.artifact)
+        if command.cover.kind is not ArtifactKind.IMAGE:
+            raise UnsupportedInputError("video cover must be an image")
+        if self._cover_processor is None:
+            raise UnsupportedInputError("video cover processing is unavailable")
+        info = await self._probe.inspect(command.artifact)
+        return self._cover_processor.attach_cover(
+            command.artifact,
+            command.cover,
+            FFmpegJob(
+                _output_filename(command.artifact, "mp4", suffix="-cover"),
+                "video/mp4",
+                (
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a?",
+                    "-map",
+                    "1:v:0",
+                    "-c:v:0",
+                    "libx264",
+                    "-crf",
+                    "23",
+                    "-c:a",
+                    "aac",
+                    "-c:v:1",
+                    "mjpeg",
+                    "-disposition:v:1",
+                    "attached_pic",
+                    "-metadata:s:v:1",
+                    "title=Cover",
+                    "-movflags",
+                    "+faststart",
+                ),
+                timedelta(minutes=20),
+                info.duration_ms or None,
             ),
             progress=progress,
         )
@@ -217,3 +276,8 @@ def _validate_range(time_range: TimeRange, info: MediaInfo, *, max_duration_ms: 
 
 def _timestamp(milliseconds: int) -> str:
     return f"{milliseconds / 1000:.3f}"
+
+
+def _output_filename(artifact: Artifact, extension: str, *, suffix: str = "") -> str:
+    stem = (Path(artifact.filename).stem.strip() or "video")[:180].rstrip()
+    return f"{stem}{suffix}.{extension}"

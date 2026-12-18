@@ -24,6 +24,8 @@ class MagicMimeDetector:
         if header.startswith(b"fLaC"):
             return "audio/flac"
         if header.startswith(b"OggS"):
+            if b"OpusHead" in header or b"\x01vorbis" in header:
+                return "audio/ogg"
             return "application/ogg"
         if header.startswith(b"ID3") or _has_mp3_frame_sync(header):
             return "audio/mpeg"
@@ -36,8 +38,15 @@ class MagicMimeDetector:
             if kind == b"AVI ":
                 return "video/x-msvideo"
         if len(header) >= 12 and header[4:8] == b"ftyp":
+            brand = header[8:12]
+            if brand in {b"M4A ", b"M4B ", b"M4P "}:
+                return "audio/mp4"
+            if brand == b"qt  ":
+                return "video/quicktime"
             return "video/mp4"
         if header.startswith(b"\x1aE\xdf\xa3"):
+            if b"webm" in header[:512].lower():
+                return "video/webm"
             return "video/x-matroska"
         if _looks_like_text(header):
             return "text/plain"

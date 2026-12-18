@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 
 from diva.application.ports.files import ContentSource
 from diva.application.ports.media import (
     DownloadJob,
     FFmpegJob,
+    MediaCoverProcessor,
     MediaDownloader,
     MediaProbe,
     MediaProcessor,
@@ -19,12 +21,20 @@ from diva.core.errors import LimitExceededError, UnsupportedInputError, Validati
 from diva.core.media import MediaFormat, MediaInfo, MediaKind, TimeRange
 
 _AUDIO_FORMATS = frozenset(
-    {MediaFormat.MP3, MediaFormat.M4A, MediaFormat.OGG, MediaFormat.WAV, MediaFormat.FLAC}
+    {
+        MediaFormat.MP3,
+        MediaFormat.M4A,
+        MediaFormat.OGG,
+        MediaFormat.OPUS,
+        MediaFormat.WAV,
+        MediaFormat.FLAC,
+    }
 )
 _MIME_TYPES = {
     MediaFormat.MP3: "audio/mpeg",
     MediaFormat.M4A: "audio/mp4",
     MediaFormat.OGG: "audio/ogg",
+    MediaFormat.OPUS: "audio/ogg",
     MediaFormat.WAV: "audio/wav",
     MediaFormat.FLAC: "audio/flac",
 }
@@ -32,6 +42,7 @@ _CODECS = {
     MediaFormat.MP3: "libmp3lame",
     MediaFormat.M4A: "aac",
     MediaFormat.OGG: "libopus",
+    MediaFormat.OPUS: "libopus",
     MediaFormat.WAV: "pcm_s16le",
     MediaFormat.FLAC: "flac",
 }
@@ -48,6 +59,12 @@ class AudioConvertCommand:
 class AudioTrimCommand:
     artifact: Artifact
     time_range: TimeRange
+
+
+@dataclass(frozen=True, slots=True)
+class AudioCoverCommand:
+    artifact: Artifact
+    cover: Artifact
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,10 +88,12 @@ class AudioService:
         probe: MediaProbe,
         processor: MediaProcessor,
         downloader: MediaDownloader,
+        cover_processor: MediaCoverProcessor | None = None,
     ) -> None:
         self._probe = probe
         self._processor = processor
         self._downloader = downloader
+        self._cover_processor = cover_processor
 
     async def inspect(self, artifact: Artifact) -> MediaInfo:
         _require_audio(artifact)
@@ -142,7 +161,7 @@ class AudioService:
         return self._processor.process(
             command.artifact,
             _audio_job(
-                f"audio.{command.target_format}",
+                _output_filename(command.artifact, command.target_format.value),
                 command.target_format,
                 command.bitrate_kbps,
                 timedelta(minutes=15),
@@ -194,6 +213,48 @@ class AudioService:
             progress=progress,
         )
 
+    async def add_cover(
+        self,
+        command: AudioCoverCommand,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> ContentSource:
+        _require_audio(command.artifact)
+        if command.cover.kind is not ArtifactKind.IMAGE:
+            raise UnsupportedInputError("audio cover must be an image")
+        if self._cover_processor is None:
+            raise UnsupportedInputError("audio cover processing is unavailable")
+        info = await self._probe.inspect(command.artifact)
+        return self._cover_processor.attach_cover(
+            command.artifact,
+            command.cover,
+            FFmpegJob(
+                _output_filename(command.artifact, "mp3", suffix="-cover"),
+                "audio/mpeg",
+                (
+                    "-map",
+                    "0:a:0",
+                    "-map",
+                    "1:v:0",
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "192k",
+                    "-c:v",
+                    "mjpeg",
+                    "-disposition:v:0",
+                    "attached_pic",
+                    "-metadata:s:v:0",
+                    "title=Cover",
+                    "-metadata:s:v:0",
+                    "comment=Cover",
+                ),
+                timedelta(minutes=15),
+                info.duration_ms or None,
+            ),
+            progress=progress,
+        )
+
 
 def _audio_job(
     filename: str,
@@ -226,3 +287,8 @@ def _validate_bitrate(bitrate_kbps: int) -> None:
 
 def _timestamp(milliseconds: int) -> str:
     return f"{milliseconds / 1000:.3f}"
+
+
+def _output_filename(artifact: Artifact, extension: str, *, suffix: str = "") -> str:
+    stem = (Path(artifact.filename).stem.strip() or "audio")[:180].rstrip()
+    return f"{stem}{suffix}.{extension}"

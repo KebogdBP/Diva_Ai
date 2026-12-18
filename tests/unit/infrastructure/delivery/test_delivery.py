@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pytest
 from aiogram.exceptions import TelegramNetworkError
-from aiogram.methods import SendDocument, SendMessage
+from aiogram.methods import SendAudio, SendDocument, SendMessage, SendVideo
 
 from diva.application.ports.files import DeliveryTarget
 from diva.core.artifacts import Artifact, ArtifactKind, ArtifactRole
@@ -250,6 +250,97 @@ def test_telegram_delivery_sends_mp3_with_audio_player_and_title(tmp_path: Path)
     assert kwargs["caption"] == "🎧 Original song"
     assert kwargs["title"] == "Original song"
     bot.send_document.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("kind", "filename", "mime_type", "method"),
+    [
+        (ArtifactKind.VIDEO, "movie.webm", "video/webm", "send_video"),
+        (ArtifactKind.VIDEO, "movie.mov", "video/quicktime", "send_video"),
+        (ArtifactKind.VIDEO, "movie.mkv", "video/x-matroska", "send_video"),
+        (ArtifactKind.AUDIO, "song.wav", "audio/wav", "send_audio"),
+        (ArtifactKind.AUDIO, "song.flac", "audio/flac", "send_audio"),
+        (ArtifactKind.AUDIO, "song.ogg", "audio/ogg", "send_audio"),
+        (ArtifactKind.AUDIO, "song.opus", "audio/ogg", "send_audio"),
+    ],
+)
+def test_telegram_delivery_uses_players_for_every_media_format(
+    tmp_path: Path,
+    kind: ArtifactKind,
+    filename: str,
+    mime_type: str,
+    method: str,
+) -> None:
+    path = tmp_path / filename
+    path.write_bytes(b"media")
+    bot = SimpleNamespace(
+        send_video=AsyncMock(return_value=SimpleNamespace(message_id=20)),
+        send_audio=AsyncMock(return_value=SimpleNamespace(message_id=20)),
+        send_document=AsyncMock(),
+        send_message=AsyncMock(),
+    )
+    delivery = TelegramArtifactDelivery(bot, Store(path), Links(), max_upload_bytes=100)
+
+    receipt = asyncio.run(
+        delivery.deliver(
+            artifact(kind=kind, filename=filename, mime_type=mime_type),
+            DeliveryTarget(42),
+        )
+    )
+
+    assert receipt.external_id == "20"
+    getattr(bot, method).assert_awaited_once()
+    bot.send_document.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("kind", "filename", "mime_type", "method", "error_method"),
+    [
+        (
+            ArtifactKind.VIDEO,
+            "movie.mkv",
+            "video/x-matroska",
+            "send_video",
+            SendVideo(chat_id=42, video="file-id"),
+        ),
+        (
+            ArtifactKind.AUDIO,
+            "song.flac",
+            "audio/flac",
+            "send_audio",
+            SendAudio(chat_id=42, audio="file-id"),
+        ),
+    ],
+)
+def test_telegram_player_rejection_falls_back_to_document(
+    tmp_path: Path,
+    kind: ArtifactKind,
+    filename: str,
+    mime_type: str,
+    method: str,
+    error_method,
+) -> None:
+    path = tmp_path / filename
+    path.write_bytes(b"media")
+    bot = SimpleNamespace(
+        send_video=AsyncMock(),
+        send_audio=AsyncMock(),
+        send_document=AsyncMock(return_value=SimpleNamespace(message_id=21)),
+        send_message=AsyncMock(),
+    )
+    getattr(bot, method).side_effect = TelegramNetworkError(error_method, "rejected")
+    delivery = TelegramArtifactDelivery(bot, Store(path), Links(), max_upload_bytes=100)
+
+    receipt = asyncio.run(
+        delivery.deliver(
+            artifact(kind=kind, filename=filename, mime_type=mime_type),
+            DeliveryTarget(42),
+        )
+    )
+
+    assert receipt.external_id == "21"
+    bot.send_document.assert_awaited_once()
+    assert bot.send_document.await_args.args[1].filename == filename
 
 
 def test_telegram_delivery_shortens_long_audio_caption_and_title(tmp_path: Path) -> None:

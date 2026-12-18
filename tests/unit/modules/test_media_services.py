@@ -14,6 +14,7 @@ from diva.core.media import MediaFormat, MediaInfo, MediaKind, TimeRange
 from diva.modules.audio.manifest import audio_capabilities
 from diva.modules.audio.service import (
     AudioConvertCommand,
+    AudioCoverCommand,
     AudioDownloadCommand,
     AudioExtractCommand,
     AudioService,
@@ -22,6 +23,7 @@ from diva.modules.audio.service import (
 from diva.modules.video.manifest import video_capabilities
 from diva.modules.video.service import (
     VideoConvertCommand,
+    VideoCoverCommand,
     VideoDownloadCommand,
     VideoGifCommand,
     VideoService,
@@ -66,6 +68,10 @@ class Processor:
         self.calls.append((item, job, progress))
         return SimpleNamespace(job=job)
 
+    def attach_cover(self, media, cover, job, *, progress=None):
+        self.calls.append((media, cover, job, progress))
+        return SimpleNamespace(job=job)
+
 
 class Downloader:
     def __init__(self) -> None:
@@ -81,8 +87,8 @@ def services(duration_ms: int = 60_000):
     processor = Processor()
     downloader = Downloader()
     return (
-        VideoService(probe, processor, downloader),
-        AudioService(probe, processor, downloader),
+        VideoService(probe, processor, downloader, processor),
+        AudioService(probe, processor, downloader, processor),
         probe,
         processor,
         downloader,
@@ -148,13 +154,15 @@ def test_video_download_rejects_trim_longer_than_two_hours() -> None:
         )
 
 
-@pytest.mark.parametrize("target", [MediaFormat.MP4, MediaFormat.WEBM, MediaFormat.MKV])
+@pytest.mark.parametrize(
+    "target", [MediaFormat.MP4, MediaFormat.WEBM, MediaFormat.MOV, MediaFormat.MKV]
+)
 def test_video_convert_builds_explicit_command(target: MediaFormat) -> None:
     video, _, _, processor, _ = services()
     source = asyncio.run(
         video.convert(VideoConvertCommand(artifact(ArtifactKind.VIDEO), target, 720, 30))
     )
-    assert source.job.output_filename == f"video.{target}"
+    assert source.job.output_filename == f"input.{target}"
     assert "scale=-2:720" in source.job.output_arguments
     assert processor.calls
 
@@ -230,6 +238,45 @@ def test_audio_operations_build_independent_commands() -> None:
     assert "-b:a" not in converted.job.output_arguments
     assert "64k" in compressed.job.output_arguments
     assert trimmed.job.output_filename == "audio-trim.mp3"
+
+
+def test_audio_and_video_embed_image_covers() -> None:
+    video, audio, _, processor, _ = services()
+    cover = artifact(ArtifactKind.IMAGE)
+    audio_source = asyncio.run(
+        audio.add_cover(AudioCoverCommand(artifact(ArtifactKind.AUDIO), cover))
+    )
+    video_source = asyncio.run(
+        video.add_cover(VideoCoverCommand(artifact(ArtifactKind.VIDEO), cover))
+    )
+
+    assert audio_source.job.output_filename == "input-cover.mp3"
+    assert "attached_pic" in audio_source.job.output_arguments
+    assert video_source.job.output_filename == "input-cover.mp4"
+    assert "attached_pic" in video_source.job.output_arguments
+    assert len(processor.calls) == 2
+
+
+def test_cover_processing_validates_image_and_configured_processor() -> None:
+    probe = Probe()
+    processor = Processor()
+    downloader = Downloader()
+    audio_item = artifact(ArtifactKind.AUDIO)
+    video_item = artifact(ArtifactKind.VIDEO)
+    image = artifact(ArtifactKind.IMAGE)
+
+    with pytest.raises(UnsupportedInputError, match="image"):
+        asyncio.run(
+            AudioService(probe, processor, downloader, processor).add_cover(
+                AudioCoverCommand(audio_item, video_item)
+            )
+        )
+    with pytest.raises(UnsupportedInputError, match="unavailable"):
+        asyncio.run(
+            VideoService(probe, processor, downloader).add_cover(
+                VideoCoverCommand(video_item, image)
+            )
+        )
 
 
 @pytest.mark.parametrize("items", [0, 11])

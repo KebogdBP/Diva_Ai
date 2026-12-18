@@ -90,6 +90,25 @@ class FFmpegAdapter:
             progress,
         )
 
+    def attach_cover(
+        self,
+        media: Artifact,
+        cover: Artifact,
+        job: FFmpegJob,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> _FFmpegCoverContentSource:
+        return _FFmpegCoverContentSource(
+            self._store,
+            self._runner,
+            self._executable,
+            media,
+            cover,
+            job,
+            self._chunk_size,
+            progress,
+        )
+
 
 class _FFmpegContentSource:
     def __init__(
@@ -147,6 +166,77 @@ class _FFmpegContentSource:
             size = output_path.stat().st_size
             if size <= 0:
                 raise UnsupportedInputError("FFmpeg produced an empty output")
+            yield IncomingContent(
+                self._job.output_filename,
+                self._job.output_mime_type,
+                size,
+                _file_chunks(output_path, self._chunk_size),
+            )
+
+
+class _FFmpegCoverContentSource:
+    def __init__(
+        self,
+        store: ArtifactStore,
+        runner: ProcessRunner,
+        executable: str,
+        media: Artifact,
+        cover: Artifact,
+        job: FFmpegJob,
+        chunk_size: int,
+        progress: ProgressCallback | None,
+    ) -> None:
+        self._store = store
+        self._runner = runner
+        self._executable = executable
+        self._media = media
+        self._cover = cover
+        self._job = job
+        self._chunk_size = chunk_size
+        self._progress = progress
+
+    def open(self) -> AbstractAsyncContextManager[IncomingContent]:
+        return self._open()
+
+    @asynccontextmanager
+    async def _open(self) -> AsyncIterator[IncomingContent]:
+        with tempfile.TemporaryDirectory(prefix="diva-media-cover-") as directory:
+            output_path = Path(directory) / self._job.output_filename
+            async with (
+                self._store.local_path(self._media) as media_path,
+                self._store.local_path(self._cover) as cover_path,
+            ):
+                argv = (
+                    self._executable,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-y",
+                    "-i",
+                    str(media_path),
+                    "-i",
+                    str(cover_path),
+                    *self._job.output_arguments,
+                    "-progress",
+                    "pipe:1",
+                    "-nostats",
+                    str(output_path),
+                )
+                progress_parser = _FFmpegProgressParser(
+                    self._job.expected_duration_ms,
+                    self._progress,
+                )
+                result = await self._runner.run(
+                    ProcessRequest(
+                        argv,
+                        self._job.timeout,
+                        stdout_line_handler=progress_parser.handle,
+                    )
+                )
+            if result.returncode != 0 or not output_path.is_file():
+                raise UnsupportedInputError("FFmpeg could not attach media cover")
+            size = output_path.stat().st_size
+            if size <= 0:
+                raise UnsupportedInputError("FFmpeg produced an empty covered media file")
             yield IncomingContent(
                 self._job.output_filename,
                 self._job.output_mime_type,

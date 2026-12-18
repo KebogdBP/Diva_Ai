@@ -144,6 +144,31 @@ def test_ffmpeg_source_builds_no_shell_command_and_streams_output(tmp_path: Path
     assert "title=a;echo bad" in runner.calls[0].argv
 
 
+def test_ffmpeg_cover_source_uses_two_managed_inputs(tmp_path: Path) -> None:
+    source = tmp_path / "in.mp3"
+    source.write_bytes(b"source")
+    runner = Runner(output=b"covered")
+    adapter = FFmpegAdapter(Store(source), runner)
+    content = adapter.attach_cover(
+        artifact(source, ArtifactKind.AUDIO),
+        artifact(source, ArtifactKind.IMAGE),
+        FFmpegJob(
+            "covered.mp3",
+            "audio/mpeg",
+            ("-map", "0:a:0", "-map", "1:v:0", "-c:v", "mjpeg"),
+            timedelta(seconds=3),
+        ),
+    )
+
+    async def consume() -> bytes:
+        async with content.open() as incoming:
+            return b"".join([chunk async for chunk in incoming.chunks])
+
+    assert asyncio.run(consume()) == b"covered"
+    assert runner.calls[0].argv.count("-i") == 2
+    assert "1:v:0" in runner.calls[0].argv
+
+
 def test_ffmpeg_normalizes_machine_progress(tmp_path: Path) -> None:
     source = tmp_path / "in.mp4"
     source.write_bytes(b"source")

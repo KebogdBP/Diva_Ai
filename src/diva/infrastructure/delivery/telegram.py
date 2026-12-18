@@ -16,7 +16,7 @@ from diva.application.ports.files import (
     TemporaryLinkProvider,
 )
 from diva.application.ports.media import MediaProbe
-from diva.core.artifacts import Artifact
+from diva.core.artifacts import Artifact, ArtifactKind
 from diva.core.errors import ConflictError, DivaError, TemporaryUnavailableError, ValidationError
 
 _MEDIA_TITLE_MAX_CHARACTERS = 120
@@ -48,24 +48,38 @@ class TelegramArtifactDelivery:
             try:
                 async with self._store.local_path(artifact) as path:
                     upload = FSInputFile(path, filename=artifact.filename)
-                    if artifact.mime_type == "video/mp4":
+                    if artifact.kind is ArtifactKind.VIDEO:
                         width, height, duration = await self._video_metadata(artifact)
-                        message = await self._bot.send_video(
-                            target.chat_id,
-                            upload,
-                            caption=_media_caption(artifact.filename, emoji="🎬"),
-                            duration=duration,
-                            width=width,
-                            height=height,
-                            supports_streaming=True,
-                        )
-                    elif artifact.mime_type in {"audio/mpeg", "audio/mp4"}:
-                        message = await self._bot.send_audio(
-                            target.chat_id,
-                            upload,
-                            caption=_media_caption(artifact.filename, emoji="🎧"),
-                            title=_media_title(artifact.filename),
-                        )
+                        try:
+                            message = await self._bot.send_video(
+                                target.chat_id,
+                                upload,
+                                caption=_media_caption(artifact.filename, emoji="🎬"),
+                                duration=duration,
+                                width=width,
+                                height=height,
+                                supports_streaming=True,
+                            )
+                        except TelegramAPIError:
+                            message = await self._bot.send_document(
+                                target.chat_id,
+                                FSInputFile(path, filename=artifact.filename),
+                                caption=_media_caption(artifact.filename, emoji="🎬"),
+                            )
+                    elif artifact.kind is ArtifactKind.AUDIO:
+                        try:
+                            message = await self._bot.send_audio(
+                                target.chat_id,
+                                upload,
+                                caption=_media_caption(artifact.filename, emoji="🎧"),
+                                title=_media_title(artifact.filename),
+                            )
+                        except TelegramAPIError:
+                            message = await self._bot.send_document(
+                                target.chat_id,
+                                FSInputFile(path, filename=artifact.filename),
+                                caption=_media_caption(artifact.filename, emoji="🎧"),
+                            )
                     else:
                         message = await self._bot.send_document(target.chat_id, upload)
                 return DeliveryReceipt(str(message.message_id), used_temporary_link=False)

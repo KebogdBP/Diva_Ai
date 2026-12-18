@@ -14,6 +14,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from diva.application.media_actions import (
+    COVER_MEDIA_ACTIONS,
     TRIM_MEDIA_ACTIONS,
     MediaAction,
     MediaActionGateway,
@@ -81,11 +82,13 @@ _LABELS = {
     "document.sign_pdf": "визуальная подпись",
 }
 _ACTION_LABELS = {
-    MediaAction.VIDEO_CONVERT: "🎬 Конвертировать в MP4",
+    MediaAction.VIDEO_CONVERT: "🔄 Конвертировать видео",
+    MediaAction.VIDEO_COVER: "🖼 Добавить обложку",
     MediaAction.VIDEO_TRIM: "✂️ Обрезать видео",
     MediaAction.VIDEO_GIF: "🎞 Сделать GIF (5 секунд)",
     MediaAction.AUDIO_EXTRACT: "🎧 Извлечь MP3",
-    MediaAction.AUDIO_CONVERT: "🎵 Конвертировать в MP3",
+    MediaAction.AUDIO_CONVERT: "🔄 Конвертировать аудио",
+    MediaAction.AUDIO_COVER: "🖼 Добавить обложку",
     MediaAction.AUDIO_COMPRESS: "🗜 Сжать MP3",
     MediaAction.AUDIO_TRIM: "✂️ Обрезать аудио",
     MediaAction.IMAGE_INSPECT: "ℹ️ Показать свойства",
@@ -105,6 +108,20 @@ _ACTION_LABELS = {
     MediaAction.DOCUMENT_TO_PDF: "📄 Конвертировать в PDF",
     MediaAction.PDF_SIGN: "✍️ Добавить подпись Diva_Ai",
 }
+_VIDEO_FORMAT_ACTIONS = (
+    (MediaAction.VIDEO_TO_MP4, "MP4"),
+    (MediaAction.VIDEO_TO_WEBM, "WebM"),
+    (MediaAction.VIDEO_TO_MOV, "MOV"),
+    (MediaAction.VIDEO_TO_MKV, "MKV"),
+)
+_AUDIO_FORMAT_ACTIONS = (
+    (MediaAction.AUDIO_TO_MP3, "MP3"),
+    (MediaAction.AUDIO_TO_WAV, "WAV"),
+    (MediaAction.AUDIO_TO_M4A, "M4A"),
+    (MediaAction.AUDIO_TO_FLAC, "FLAC"),
+    (MediaAction.AUDIO_TO_OGG, "OGG"),
+    (MediaAction.AUDIO_TO_OPUS, "OPUS"),
+)
 _ADVANCED_ACTION_LABELS = {
     AdvancedTask.OCR: "🔤 Распознать текст (OCR)",
     AdvancedTask.UNDERSTAND: "🧠 Понять документ",
@@ -125,6 +142,13 @@ class PendingMediaTrim:
     source_message_id: int
     expires_at: float
     start_ms: int | None = None
+
+
+@dataclass(slots=True)
+class PendingMediaCover:
+    action: MediaAction
+    artifact_id: ArtifactId
+    expires_at: float
 
 
 class MediaTrimSessions:
@@ -179,6 +203,56 @@ class MediaTrimSessions:
             self._items.pop(key)
 
 
+class MediaCoverSessions:
+    """Bounded state while Diva waits for an artwork image."""
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = 30 * 60,
+        max_sessions: int = 1_000,
+        monotonic: MonotonicClock = time.monotonic,
+    ) -> None:
+        if ttl_seconds <= 0 or max_sessions <= 0:
+            raise ValueError("media cover session limits must be positive")
+        self._ttl_seconds = ttl_seconds
+        self._max_sessions = max_sessions
+        self._monotonic = monotonic
+        self._items: dict[tuple[int, int], PendingMediaCover] = {}
+
+    def begin(
+        self,
+        user_id: UserId,
+        chat_id: ChatId,
+        *,
+        action: MediaAction,
+        artifact_id: ArtifactId,
+    ) -> None:
+        if action not in COVER_MEDIA_ACTIONS:
+            raise ValueError("media cover session requires a cover action")
+        self._purge_expired()
+        if len(self._items) >= self._max_sessions:
+            oldest = min(self._items, key=lambda key: self._items[key].expires_at)
+            self._items.pop(oldest)
+        self._items[(user_id.value, chat_id.value)] = PendingMediaCover(
+            action,
+            artifact_id,
+            self._monotonic() + self._ttl_seconds,
+        )
+
+    def get(self, user_id: UserId, chat_id: ChatId) -> PendingMediaCover | None:
+        self._purge_expired()
+        return self._items.get((user_id.value, chat_id.value))
+
+    def clear(self, user_id: UserId, chat_id: ChatId) -> None:
+        self._items.pop((user_id.value, chat_id.value), None)
+
+    def _purge_expired(self) -> None:
+        now = self._monotonic()
+        for key in [key for key, item in self._items.items() if item.expires_at <= now]:
+            self._items.pop(key)
+
+
 class TelegramProgressReporter:
     """Throttle Telegram message edits while always publishing completion."""
 
@@ -217,7 +291,9 @@ def media_actions_keyboard(
     transcriptions: TranscriptionGateway | None = None,
     advanced: AdvancedGateway | None = None,
 ) -> InlineKeyboardMarkup | None:
-    available = service.available_actions(artifact)
+    available = tuple(
+        action for action in service.available_actions(artifact) if action in _ACTION_LABELS
+    )
     transcription_available = transcriptions is not None and transcriptions.available(artifact)
     advanced_tasks = (
         ()
@@ -270,16 +346,93 @@ def media_actions_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def conversion_formats_keyboard(
+    artifact_id: ArtifactId,
+    *,
+    audio: bool,
+) -> InlineKeyboardMarkup:
+    formats = _AUDIO_FORMAT_ACTIONS if audio else _VIDEO_FORMAT_ACTIONS
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=f"{('🎵' if audio else '🎬')} {label}",
+                callback_data=encode_media_callback(MediaCallback(action, artifact_id)),
+            )
+            for action, label in formats[index : index + 2]
+        ]
+        for index in range(0, len(formats), 2)
+    ]
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data=encode_media_callback(
+                    MediaCallback(MediaAction.MENU_BACK, artifact_id)
+                ),
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 async def handle_media_callback(
     callback: CallbackQuery,
     actions: MediaActionGateway,
     user_id: UserId,
     chat_id: ChatId,
     trim_sessions: MediaTrimSessions | None = None,
+    cover_sessions: MediaCoverSessions | None = None,
 ) -> None:
     if callback.data is None:
         raise ValidationError("media callback has no data")
     payload = decode_media_callback(callback.data)
+    if payload.action is MediaAction.MENU_BACK:
+        if not isinstance(callback.message, Message):
+            raise ValidationError("media action message is unavailable")
+        await callback.answer("Вернулась к файлу 💜")
+        await callback.message.edit_text(
+            "↩️ Я вернулась к исходному файлу. Основные кнопки остались в сообщении выше ✨"
+        )
+        return
+    if payload.action in {MediaAction.VIDEO_CONVERT, MediaAction.AUDIO_CONVERT}:
+        if not isinstance(callback.message, Message):
+            raise ValidationError("media action message is unavailable")
+        audio = payload.action is MediaAction.AUDIO_CONVERT
+        await callback.answer("Выберите формат ✨")
+        await callback.message.answer(
+            (
+                "🎧 В какой формат конвертировать аудио?"
+                if audio
+                else "🎬 В какой формат конвертировать видео? Пропорции сохранятся."
+            ),
+            reply_markup=conversion_formats_keyboard(
+                payload.artifact_id,
+                audio=audio,
+            ),
+        )
+        return
+    if payload.action in COVER_MEDIA_ACTIONS:
+        if cover_sessions is None:
+            raise ValidationError("media cover dialog is unavailable")
+        if not isinstance(callback.message, Message):
+            raise ValidationError("media action message is unavailable")
+        cover_sessions.begin(
+            user_id,
+            chat_id,
+            action=payload.action,
+            artifact_id=payload.artifact_id,
+        )
+        await callback.answer("Жду картинку 🖼")
+        await callback.message.answer(
+            "🖼 Пришлите обложку как фото или файл JPEG, PNG или WebP.\n"
+            "Я встрою её в метаданные и отправлю готовый файл 💜",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="❌ Отмена", callback_data="l:c")]
+                ]
+            ),
+        )
+        return
     if payload.action in TRIM_MEDIA_ACTIONS:
         if trim_sessions is None:
             raise ValidationError("media trim dialog is unavailable")
@@ -437,6 +590,7 @@ def build_media_router(
     presenter: RussianPresenter,
     *,
     trim_sessions: MediaTrimSessions | None = None,
+    cover_sessions: MediaCoverSessions | None = None,
 ) -> Router:
     if module not in {"video", "audio", "image", "document"}:
         raise ValueError("media router module must be video, audio, image or document")
@@ -462,7 +616,14 @@ def build_media_router(
         user_id: UserId,
         chat_id: ChatId,
     ) -> None:
-        await handle_media_callback(callback, actions, user_id, chat_id, trim_sessions)
+        await handle_media_callback(
+            callback,
+            actions,
+            user_id,
+            chat_id,
+            trim_sessions,
+            cover_sessions,
+        )
 
     async def download(message: Message) -> None:
         await handle_media_download(message, module)
