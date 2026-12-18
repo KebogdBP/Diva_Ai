@@ -33,14 +33,17 @@ def test_openrouter_deepseek_is_the_primary_language_route(tmp_path: Path) -> No
         openrouter_api_key="openrouter-test-key",
         gemini_api_key="gemini-test-key",
         groq_api_key="groq-test-key",
+        cloudflare_api_token="cloudflare-test-token",  # noqa: S106 - inert fixture
+        cloudflare_account_id="cloudflare-account",
     )
 
     routes = _language_model_routes(configured, frozenset({"document.understand"}))
 
-    assert [route.id for route in routes[:3]] == [
+    assert [route.id for route in routes[:4]] == [
         "openrouter-deepseek-v1",
-        "gemini-v1",
         "groq-v1",
+        "cloudflare-v1",
+        "gemini-v1",
     ]
     assert routes[0].provider.provider_id == "openrouter-deepseek"
 

@@ -1258,22 +1258,6 @@ def _language_model_routes(
                 tasks,
             )
         )
-    if settings.gemini_api_key is not None:
-        routes.append(
-            LanguageModelRoute(
-                "gemini-v1",
-                OpenAICompatibleStructuredLanguageModel(
-                    settings.gemini_api_key,
-                    provider_id="gemini",
-                    endpoint=settings.gemini_chat_endpoint,
-                    model=settings.gemini_language_model,
-                    proxy_url=settings.gemini_proxy_url,
-                    input_microunits_per_million_tokens=300_000,
-                    output_microunits_per_million_tokens=2_500_000,
-                ),
-                tasks,
-            )
-        )
     if settings.groq_api_key is not None:
         routes.append(
             LanguageModelRoute(
@@ -1302,6 +1286,22 @@ def _language_model_routes(
                         f"{settings.cloudflare_account_id}/ai/v1/chat/completions"
                     ),
                     model=settings.cloudflare_language_model,
+                ),
+                tasks,
+            )
+        )
+    if settings.gemini_api_key is not None:
+        routes.append(
+            LanguageModelRoute(
+                "gemini-v1",
+                OpenAICompatibleStructuredLanguageModel(
+                    settings.gemini_api_key,
+                    provider_id="gemini",
+                    endpoint=settings.gemini_chat_endpoint,
+                    model=settings.gemini_language_model,
+                    proxy_url=settings.gemini_proxy_url,
+                    input_microunits_per_million_tokens=300_000,
+                    output_microunits_per_million_tokens=2_500_000,
                 ),
                 tasks,
             )
