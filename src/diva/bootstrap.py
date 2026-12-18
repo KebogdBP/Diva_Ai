@@ -85,6 +85,7 @@ from diva.intelligence.document_ai import DocumentIntelligenceService
 from diva.intelligence.durable import DurableTranscriptionService, QueuedTranscriptions
 from diva.intelligence.durable_advanced import DurableAdvancedService, QueuedAdvanced
 from diva.intelligence.durable_knowledge import DurableKnowledgeService, QueuedKnowledge
+from diva.intelligence.durable_text_export import DurableTextExportService, TextExportGateway
 from diva.intelligence.durable_url import DurableUrlContentService, QueuedUrlContent
 from diva.intelligence.exports import TranscriptExporter
 from diva.intelligence.image_ai import (
@@ -101,6 +102,7 @@ from diva.intelligence.routing import (
     VersionedChatModelRouter,
     VersionedLanguageModelRouter,
 )
+from diva.intelligence.text_exports import TextDocumentExporter
 from diva.intelligence.transcription import TranscriptionService
 from diva.interfaces.telegram.advanced_router import build_advanced_router
 from diva.interfaces.telegram.app import BackgroundService, TelegramApplication
@@ -149,6 +151,7 @@ from diva.modules.images.service import (
 )
 from diva.modules.knowledge.manifest import knowledge_capabilities
 from diva.modules.source.manifest import source_capabilities
+from diva.modules.text.manifest import text_capabilities
 from diva.modules.transcript.manifest import transcript_capabilities
 from diva.modules.video.manifest import video_capabilities
 from diva.modules.video.service import (
@@ -207,6 +210,7 @@ def build_telegram_application(
             comments_enabled=settings.video_enabled,
             comments_translation_enabled=settings.advanced_document_ai_enabled,
         )
+        + text_capabilities(enabled=True)
         + knowledge_capabilities(enabled=settings.knowledge_enabled)
         + image_capabilities(enabled=settings.image_enabled)
         + document_capabilities(enabled=settings.document_enabled)
@@ -875,6 +879,20 @@ def build_telegram_application(
     if settings.transcription_enabled or comments_translator is not None:
         external_ai_handlers["url_content"] = url_content_service.handle
 
+    text_export_service = DurableTextExportService(
+        lambda: SQLiteUnitOfWork(factory),
+        durable_jobs,
+        store,
+        TextDocumentExporter(),
+        intake,
+        delivery,
+        capabilities,
+        text_result_policy,
+        clock,
+        uuid4,
+    )
+    text_export_gateway = TextExportGateway(text_export_service)
+
     knowledge_gateway: QueuedKnowledge | None = None
     if settings.knowledge_enabled:
         knowledge_service = DurableKnowledgeService(
@@ -1093,7 +1111,11 @@ def build_telegram_application(
     if transcription_gateway is not None:
         registry.register(
             "transcription",
-            build_transcription_router(transcription_gateway, presenter),
+            build_transcription_router(
+                transcription_gateway,
+                presenter,
+                text_export_gateway,
+            ),
             enabled=True,
         )
     ai_conversation_sessions = AIConversationSessions()
@@ -1178,7 +1200,10 @@ def build_telegram_application(
         ),
         DurableJobWorker(
             durable_jobs,
-            {"media": durable_media.handle},
+            {
+                "media": durable_media.handle,
+                "text_export": text_export_service.handle,
+            },
             queue="documents_cpu",
             worker_id=f"{worker_prefix}:documents",
             claim_policy=claim_policy,

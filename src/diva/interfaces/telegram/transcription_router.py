@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from aiogram import Bot, F, Router
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -10,13 +12,19 @@ from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, TranscriptId, UserId
 from diva.intelligence.durable import TranscriptionGateway
 from diva.intelligence.durable_advanced import AdvancedTask
+from diva.intelligence.durable_text_export import TextExportGateway, TextExportSubject
+from diva.intelligence.text_exports import TextExportFormat
 from diva.interfaces.telegram.callback_codec import (
     AdvancedCallback,
     KnowledgeCallback,
     KnowledgeCallbackAction,
+    TextExportCallback,
+    TextExportCallbackAction,
+    decode_text_export_callback,
     decode_transcription_callback,
     encode_advanced_callback,
     encode_knowledge_callback,
+    encode_text_export_callback,
 )
 from diva.interfaces.telegram.middleware import (
     CorrelationMiddleware,
@@ -28,12 +36,10 @@ from diva.interfaces.telegram.presenters import RussianPresenter, accepted_messa
 
 def knowledge_actions_keyboard(transcript_id: TranscriptId) -> InlineKeyboardMarkup:
     actions = (
-        ("📝 Краткое содержание", KnowledgeCallbackAction.SUMMARY),
-        ("🧭 Главы и таймкоды", KnowledgeCallbackAction.CHAPTERS),
+        ("🧠 Проанализировать с AI", KnowledgeCallbackAction.SUMMARY),
         ("❓ Задать вопрос", KnowledgeCallbackAction.QUESTION),
     )
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
+    rows = [
             [
                 InlineKeyboardButton(
                     text=label,
@@ -44,7 +50,43 @@ def knowledge_actions_keyboard(transcript_id: TranscriptId) -> InlineKeyboardMar
             ]
             for label, action in actions
         ]
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="🔄 Конвертировать",
+                callback_data=encode_text_export_callback(
+                    TextExportCallback(
+                        TextExportCallbackAction.MENU,
+                        TextExportSubject.TRANSCRIPT,
+                        transcript_id.value,
+                    )
+                ),
+            )
+        ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def text_export_keyboard(
+    subject: TextExportSubject,
+    subject_id: UUID,
+) -> InlineKeyboardMarkup:
+    formats = (
+        ("📄 PDF", TextExportCallbackAction.PDF),
+        ("📝 DOCX", TextExportCallbackAction.DOCX),
+        ("📃 TXT", TextExportCallbackAction.TXT),
+        ("⌨️ Markdown", TextExportCallbackAction.MARKDOWN),
+    )
+    buttons = [
+        InlineKeyboardButton(
+            text=label,
+            callback_data=encode_text_export_callback(
+                TextExportCallback(action, subject, subject_id)
+            ),
+        )
+        for label, action in formats
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=[buttons[:2], buttons[2:]])
 
 
 class TelegramTranscriptReadyNotifier:
@@ -90,13 +132,10 @@ class TelegramUrlContentReadyNotifier:
         if not self._comments_analysis_enabled:
             return
         actions = (
-            ("🧠 Анализ мнений", AdvancedTask.COMMENTS_ANALYZE),
-            ("📝 Суммировать обсуждение", AdvancedTask.COMMENTS_SUMMARIZE),
-            ("⭐ Популярные комментарии", AdvancedTask.COMMENTS_POPULAR),
-            ("❓ Задать свой вопрос", AdvancedTask.COMMENTS_ANSWER),
+            ("🧠 Проанализировать с AI", AdvancedTask.COMMENTS_ANALYZE),
+            ("❓ Задать вопрос", AdvancedTask.COMMENTS_ANSWER),
         )
-        keyboard = InlineKeyboardMarkup(
-            inline_keyboard=[
+        rows = [
                 [
                     InlineKeyboardButton(
                         text=label,
@@ -105,7 +144,21 @@ class TelegramUrlContentReadyNotifier:
                 ]
                 for label, task in actions
             ]
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🔄 Конвертировать",
+                    callback_data=encode_text_export_callback(
+                        TextExportCallback(
+                            TextExportCallbackAction.MENU,
+                            TextExportSubject.ARTIFACT,
+                            artifact_id.value,
+                        )
+                    ),
+                )
+            ]
         )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
         status = (
             "✅ Комментарии собраны и переведены на русский! 🇷🇺"
             if translated
@@ -114,10 +167,46 @@ class TelegramUrlContentReadyNotifier:
         await self._bot.send_message(
             chat_id,
             f"{status} Выберите, как я могу помочь с обсуждением 💬\n\n"
-            "Можно увидеть общую картину, кратко суммировать разговор, найти самые "
-            "популярные мнения или начать диалог со мной по этим комментариям 💜",
+            "Я могу проанализировать мнения, ответить на ваши вопросы по обсуждению "
+            "или сохранить комментарии в удобном формате 💜",
             reply_markup=keyboard,
         )
+
+
+async def handle_text_export_callback(
+    callback: CallbackQuery,
+    exports: TextExportGateway,
+    user_id: UserId,
+    chat_id: ChatId,
+) -> None:
+    if callback.data is None:
+        raise ValidationError("text export callback has no data")
+    payload = decode_text_export_callback(callback.data)
+    if payload.action is TextExportCallbackAction.MENU:
+        await callback.answer("Выберите формат ✨")
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                "🔄 В какой формат сохранить текст?",
+                reply_markup=text_export_keyboard(payload.subject, payload.subject_id),
+            )
+        return
+    output = TextExportFormat(payload.action.value)
+    subject_id: TranscriptId | ArtifactId
+    if payload.subject is TextExportSubject.TRANSCRIPT:
+        subject_id = TranscriptId(payload.subject_id)
+    else:
+        subject_id = ArtifactId(payload.subject_id)
+    result = await exports.execute(
+        payload.subject,
+        subject_id,
+        output,
+        owner_user_id=user_id,
+        chat_id=chat_id.value,
+        idempotency_key=f"telegram:{chat_id}:{callback.id}:text_export:{output.value}",
+    )
+    await callback.answer("Готовлю файл ✨")
+    if isinstance(callback.message, Message):
+        await callback.message.answer(accepted_message(duplicate=result.duplicate))
 
 
 async def handle_transcription_callback(
@@ -144,6 +233,7 @@ async def handle_transcription_callback(
 def build_transcription_router(
     transcriptions: TranscriptionGateway,
     presenter: RussianPresenter,
+    text_exports: TextExportGateway | None = None,
 ) -> Router:
     router = Router(name="transcription")
 
@@ -155,6 +245,15 @@ def build_transcription_router(
         await handle_transcription_callback(query, transcriptions, user_id, chat_id)
 
     router.callback_query.register(callback, F.data.startswith("t:"))
+    if text_exports is not None:
+        async def export_callback(
+            query: CallbackQuery,
+            user_id: UserId,
+            chat_id: ChatId,
+        ) -> None:
+            await handle_text_export_callback(query, text_exports, user_id, chat_id)
+
+        router.callback_query.register(export_callback, F.data.startswith("e:"))
     router.callback_query.outer_middleware(ErrorBoundaryMiddleware(presenter))
     router.callback_query.outer_middleware(CorrelationMiddleware())
     router.callback_query.outer_middleware(UserContextMiddleware())

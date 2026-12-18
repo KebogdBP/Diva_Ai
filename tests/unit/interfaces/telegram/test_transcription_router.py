@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001
 from __future__ import annotations
 
 import asyncio
@@ -10,10 +11,16 @@ import pytest
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, ChatId, OperationId, TranscriptId, UserId
 from diva.intelligence.durable import TranscriptionActionResult
+from diva.intelligence.durable_text_export import TextExportActionResult, TextExportSubject
 from diva.intelligence.exports import TranscriptExportFormat
+from diva.intelligence.text_exports import TextExportFormat
 from diva.interfaces.telegram import transcription_router
 from diva.interfaces.telegram.callback_codec import (
+    TextExportCallback,
+    TextExportCallbackAction,
     TranscriptionCallback,
+    decode_text_export_callback,
+    encode_text_export_callback,
     encode_transcription_callback,
 )
 from diva.interfaces.telegram.presenters import RussianPresenter
@@ -21,8 +28,10 @@ from diva.interfaces.telegram.transcription_router import (
     TelegramTranscriptReadyNotifier,
     TelegramUrlContentReadyNotifier,
     build_transcription_router,
+    handle_text_export_callback,
     handle_transcription_callback,
     knowledge_actions_keyboard,
+    text_export_keyboard,
 )
 
 
@@ -36,6 +45,19 @@ class Gateway:
         return TranscriptionActionResult(
             OperationId(UUID("30000000-0000-4000-8000-000000000001")),
             self.duplicate,
+            True,
+        )
+
+
+class ExportGateway:
+    def __init__(self) -> None:
+        self.calls = []
+
+    async def execute(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return TextExportActionResult(
+            OperationId(UUID("30000000-0000-4000-8000-000000000002")),
+            False,
             True,
         )
 
@@ -87,7 +109,12 @@ def test_transcript_ready_notifier_sends_knowledge_buttons() -> None:
     asyncio.run(TelegramTranscriptReadyNotifier(bot).notify(100, transcript_id))
 
     assert len(keyboard.inline_keyboard) == 3
-    assert all(row[0].callback_data.startswith("k:1:") for row in keyboard.inline_keyboard)
+    assert [row[0].text for row in keyboard.inline_keyboard] == [
+        "🧠 Проанализировать с AI",
+        "❓ Задать вопрос",
+        "🔄 Конвертировать",
+    ]
+    assert keyboard.inline_keyboard[-1][0].callback_data.startswith("e:1:m:t:")
     bot.send_message.assert_awaited_once()
     assert (
         bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard
@@ -113,10 +140,9 @@ def test_url_content_notifier_offers_transcript_and_comment_ai_actions() -> None
     comments_keyboard = bot.send_message.await_args_list[1].kwargs["reply_markup"]
     assert len(transcript_keyboard.inline_keyboard) == 3
     assert [row[0].text for row in comments_keyboard.inline_keyboard] == [
-        "🧠 Анализ мнений",
-        "📝 Суммировать обсуждение",
-        "⭐ Популярные комментарии",
-        "❓ Задать свой вопрос",
+        "🧠 Проанализировать с AI",
+        "❓ Задать вопрос",
+        "🔄 Конвертировать",
     ]
     assert comments_keyboard.inline_keyboard[0][0].callback_data.startswith("a:1:comments_analyze:")
     assert "переведены на русский" in bot.send_message.await_args_list[1].args[1]
@@ -145,3 +171,62 @@ def test_url_content_notifier_hides_disabled_ai_actions() -> None:
     )
 
     bot.send_message.assert_not_awaited()
+
+
+def test_text_export_menu_and_selection_are_friendly(monkeypatch) -> None:
+    monkeypatch.setattr(transcription_router, "Message", SimpleNamespace)
+    subject_id = UUID("50000000-0000-4000-8000-000000000001")
+    gateway = ExportGateway()
+    telegram_message = SimpleNamespace(answer=AsyncMock())
+
+    async def scenario() -> None:
+        menu = SimpleNamespace(
+            id="callback-menu",
+            data=encode_text_export_callback(
+                TextExportCallback(
+                    TextExportCallbackAction.MENU,
+                    TextExportSubject.TRANSCRIPT,
+                    subject_id,
+                )
+            ),
+            answer=AsyncMock(),
+            message=telegram_message,
+        )
+        pdf = SimpleNamespace(
+            id="callback-pdf",
+            data=encode_text_export_callback(
+                TextExportCallback(
+                    TextExportCallbackAction.PDF,
+                    TextExportSubject.TRANSCRIPT,
+                    subject_id,
+                )
+            ),
+            answer=AsyncMock(),
+            message=telegram_message,
+        )
+        await handle_text_export_callback(menu, gateway, UserId(42), ChatId(100))
+        await handle_text_export_callback(pdf, gateway, UserId(42), ChatId(100))
+
+    asyncio.run(scenario())
+
+    keyboard = text_export_keyboard(TextExportSubject.TRANSCRIPT, subject_id)
+    assert [[button.text for button in row] for row in keyboard.inline_keyboard] == [
+        ["📄 PDF", "📝 DOCX"],
+        ["📃 TXT", "⌨️ Markdown"],
+    ]
+    assert gateway.calls[0][0][0] is TextExportSubject.TRANSCRIPT
+    assert gateway.calls[0][0][2] is TextExportFormat.PDF
+    assert telegram_message.answer.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "payload",
+    (
+        "e:1:pdf:t:not-base64!",
+        "e:1:unknown:t:AAAAAAAAAAAAAAAAAAAAAA",
+        "e:2:pdf:t:AAAAAAAAAAAAAAAAAAAAAA",
+    ),
+)
+def test_text_export_callback_rejects_malformed_payload(payload: str) -> None:
+    with pytest.raises(ValidationError):
+        decode_text_export_callback(payload)

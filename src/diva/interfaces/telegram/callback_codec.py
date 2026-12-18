@@ -12,7 +12,9 @@ from diva.application.media_actions import MediaAction
 from diva.core.errors import ValidationError
 from diva.core.identifiers import ArtifactId, OperationId, TranscriptId
 from diva.intelligence.durable_advanced import AdvancedTask
+from diva.intelligence.durable_text_export import TextExportSubject
 from diva.intelligence.exports import TranscriptExportFormat
+from diva.intelligence.text_exports import TextExportFormat
 
 TELEGRAM_CALLBACK_LIMIT = 64
 _VERSION = "1"
@@ -57,6 +59,21 @@ class KnowledgeCallbackAction(StrEnum):
 class KnowledgeCallback:
     action: KnowledgeCallbackAction
     transcript_id: TranscriptId
+
+
+class TextExportCallbackAction(StrEnum):
+    MENU = "m"
+    TXT = TextExportFormat.TXT.value
+    MARKDOWN = TextExportFormat.MARKDOWN.value
+    DOCX = TextExportFormat.DOCX.value
+    PDF = TextExportFormat.PDF.value
+
+
+@dataclass(frozen=True, slots=True)
+class TextExportCallback:
+    action: TextExportCallbackAction
+    subject: TextExportSubject
+    subject_id: UUID
 
 
 def encode_callback(callback: OperationCallback) -> str:
@@ -174,3 +191,27 @@ def decode_knowledge_callback(payload: str) -> KnowledgeCallback:
     except (ValueError, binascii.Error) as error:
         raise ValidationError("knowledge callback data is invalid") from error
     return KnowledgeCallback(action, transcript_id)
+
+
+def encode_text_export_callback(callback: TextExportCallback) -> str:
+    token = base64.urlsafe_b64encode(callback.subject_id.bytes).rstrip(b"=").decode("ascii")
+    payload = f"e:{_VERSION}:{callback.action.value}:{callback.subject.value}:{token}"
+    if len(payload.encode("utf-8")) > TELEGRAM_CALLBACK_LIMIT:
+        raise ValidationError("callback data exceeds Telegram's limit")
+    return payload
+
+
+def decode_text_export_callback(payload: str) -> TextExportCallback:
+    if len(payload.encode("utf-8")) > TELEGRAM_CALLBACK_LIMIT:
+        raise ValidationError("callback data exceeds Telegram's limit")
+    parts = payload.split(":")
+    if len(parts) != 5 or parts[:2] != ["e", _VERSION]:
+        raise ValidationError("text export callback data has an unsupported format")
+    try:
+        action = TextExportCallbackAction(parts[2])
+        subject = TextExportSubject(parts[3])
+        raw_id = base64.b64decode(parts[4] + "==", altchars=b"-_", validate=True)
+        subject_id = UUID(bytes=raw_id)
+    except (ValueError, binascii.Error) as error:
+        raise ValidationError("text export callback data is invalid") from error
+    return TextExportCallback(action, subject, subject_id)
