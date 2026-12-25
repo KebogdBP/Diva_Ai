@@ -72,6 +72,16 @@ class PlaylistMetadata:
 type EmbeddedAudioResolver = Callable[[str], Awaitable[EmbeddedAudio | str | None]]
 
 
+def youtube_cookie_args(url: str, cookie_file: Path | None) -> tuple[str, ...]:
+    """Use account cookies only for YouTube hosts, never for arbitrary input URLs."""
+    if cookie_file is None:
+        return ()
+    host = urlsplit(url).hostname or ""
+    if host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com"):
+        return ("--cookies", str(cookie_file))
+    return ()
+
+
 class YtDlpAdapter:
     def __init__(
         self,
@@ -82,6 +92,7 @@ class YtDlpAdapter:
         max_playlist_items: int = 10,
         chunk_size: int = 64 * 1024,
         proxy_url: str | None = None,
+        youtube_cookies_file: Path | None = None,
         concurrent_fragments: int = 4,
         ffmpeg_executable: str = "ffmpeg",
         ffprobe_executable: str = "ffprobe",
@@ -104,6 +115,7 @@ class YtDlpAdapter:
         self._max_playlist_items = max_playlist_items
         self._chunk_size = chunk_size
         self._proxy_url = proxy_url
+        self._youtube_cookies_file = youtube_cookies_file
         self._concurrent_fragments = concurrent_fragments
         self._ffmpeg_executable = ffmpeg_executable
         self._ffprobe_executable = ffprobe_executable
@@ -130,6 +142,7 @@ class YtDlpAdapter:
             self._chunk_size,
             progress,
             self._proxy_url,
+            self._youtube_cookies_file,
             self._concurrent_fragments,
             self._ffmpeg_executable,
             self._ffprobe_executable,
@@ -150,6 +163,7 @@ class _YtDlpContentSource:
         chunk_size: int,
         progress: ProgressCallback | None,
         proxy_url: str | None,
+        youtube_cookies_file: Path | None,
         concurrent_fragments: int,
         ffmpeg_executable: str,
         ffprobe_executable: str,
@@ -165,6 +179,7 @@ class _YtDlpContentSource:
         self._chunk_size = chunk_size
         self._progress = progress
         self._proxy_url = proxy_url
+        self._youtube_cookies_file = youtube_cookies_file
         self._concurrent_fragments = concurrent_fragments
         self._ffmpeg_executable = ffmpeg_executable
         self._ffprobe_executable = ffprobe_executable
@@ -319,6 +334,7 @@ class _YtDlpContentSource:
             argv.append("--yes-playlist")
         if self._proxy_url is not None:
             argv.extend(("--proxy", self._proxy_url))
+        argv.extend(youtube_cookie_args(url, self._youtube_cookies_file))
         if self._external_downloader is not None:
             argv.extend(("--external-downloader", self._external_downloader))
         if referer is not None:
@@ -363,6 +379,7 @@ class _YtDlpContentSource:
         ]
         if self._proxy_url is not None:
             argv.extend(("--proxy", self._proxy_url))
+        argv.extend(youtube_cookie_args(url, self._youtube_cookies_file))
         argv.append(url)
         result = await self._runner.run(ProcessRequest(tuple(argv), self._job.timeout))
         if result.returncode != 0:

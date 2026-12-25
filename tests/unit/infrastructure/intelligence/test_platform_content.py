@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -142,6 +143,35 @@ def test_platform_comments_propagate_human_verification() -> None:
 
     with pytest.raises(MediaVerificationRequiredError):
         asyncio.run(provider.fetch_comments("https://www.youtube.com/watch?v=example"))
+
+
+def test_platform_content_uses_youtube_cookies_for_metadata_and_subtitles_only() -> None:
+    cookie_file = Path("/private/youtube-cookies.txt")
+    runner = Runner(
+        {"subtitles": {"ru": [{"ext": "vtt"}]}},
+        subtitle=b"1\n00:00:00,000 --> 00:00:01,000\nText\n",
+    )
+    provider = YtDlpPlatformContentProvider(
+        runner, resolver=Resolver(), youtube_cookies_file=cookie_file
+    )
+    asyncio.run(provider.find_subtitles("https://www.youtube.com/watch?v=abc"))
+    assert len(runner.calls) == 2
+    for call in runner.calls:
+        assert call.argv[call.argv.index("--cookies") + 1] == str(cookie_file)
+
+    other = Runner({"subtitles": {}})
+    provider = YtDlpPlatformContentProvider(
+        other, resolver=Resolver(), youtube_cookies_file=cookie_file
+    )
+    asyncio.run(provider.find_subtitles("https://example.com/video"))
+    assert "--cookies" not in other.calls[0].argv
+
+    comments = Runner({"comments": [{"author": "A", "text": "Hello"}]})
+    provider = YtDlpPlatformContentProvider(
+        comments, resolver=Resolver(), youtube_cookies_file=cookie_file
+    )
+    asyncio.run(provider.fetch_comments("https://m.youtube.com/watch?v=abc"))
+    assert "--cookies" in comments.calls[0].argv
 
 
 def test_subtitle_selection_rejects_invalid_track_maps_and_constructor_limits() -> None:

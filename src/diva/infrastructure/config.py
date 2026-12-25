@@ -34,6 +34,7 @@ class Settings:
     telegram_local_files_root: Path | None = None
     telegram_persona_sticker_id: str | None = None
     media_proxy_url: str | None = None
+    media_youtube_cookies_file: Path | None = None
     media_use_aria2c: bool = True
     openai_api_key: str | None = None
     openrouter_api_key: str | None = None
@@ -123,6 +124,8 @@ class Settings:
             "telegram_persona_sticker_id="
             f"<{('configured' if self.telegram_persona_sticker_id else 'not configured')}>, "
             f"media_proxy_url=<{('configured' if self.media_proxy_url else 'not configured')}>, "
+            "media_youtube_cookies_file="
+            f"<{('configured' if self.media_youtube_cookies_file else 'not configured')}>, "
             f"media_use_aria2c={self.media_use_aria2c!r}, "
             f"openai_api_key=<{openai_state}>, "
             f"openrouter_api_key=<{openrouter_state}>, "
@@ -248,6 +251,17 @@ def load_settings(
     raw_local_files_root = source.get("TELEGRAM_LOCAL_FILES_ROOT", "").strip()
     raw_persona_sticker_id = source.get("DIVA_PERSONA_STICKER_ID", "").strip()
     media_proxy_url = _parse_optional_proxy_url(source, "MEDIA_PROXY_URL")
+    raw_youtube_cookies_file = source.get("DIVA_YOUTUBE_COOKIES_FILE", "").strip()
+    media_youtube_cookies_file = (
+        Path(raw_youtube_cookies_file) if raw_youtube_cookies_file else None
+    )
+    if media_youtube_cookies_file is not None:
+        if not media_youtube_cookies_file.is_absolute():
+            raise ConfigurationError("DIVA_YOUTUBE_COOKIES_FILE must be an absolute path")
+        if not media_youtube_cookies_file.is_file() or not os.access(
+            media_youtube_cookies_file, os.R_OK | os.W_OK
+        ):
+            raise ConfigurationError("DIVA_YOUTUBE_COOKIES_FILE must be a readable, writable file")
     raw_openai_api_key = source.get("OPENAI_API_KEY", "").strip()
     raw_openrouter_api_key = source.get("OPENROUTER_API_KEY", "").strip()
     raw_groq_api_key = source.get("GROQ_API_KEY", "").strip()
@@ -466,6 +480,7 @@ def load_settings(
         telegram_local_files_root=Path(raw_local_files_root) if raw_local_files_root else None,
         telegram_persona_sticker_id=raw_persona_sticker_id or None,
         media_proxy_url=media_proxy_url,
+        media_youtube_cookies_file=media_youtube_cookies_file,
         media_use_aria2c=_parse_boolean(source, "DIVA_MEDIA_USE_ARIA2C", default=True),
         openai_api_key=raw_openai_api_key or None,
         openrouter_api_key=raw_openrouter_api_key or None,

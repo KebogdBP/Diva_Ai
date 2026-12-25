@@ -514,6 +514,56 @@ def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
     assert audio_argv[audio_argv.index("--audio-quality") + 1] == "320K"
 
 
+def test_ytdlp_sends_youtube_cookies_only_for_youtube_media() -> None:
+    async def consume(source) -> None:
+        async with source.open() as incoming:
+            _ = b"".join([part async for part in incoming.chunks])
+
+    cookie_file = Path("/private/youtube-cookies.txt")
+    for url, expected in (
+        ("https://m.youtube.com/watch?v=abc", True),
+        ("https://youtu.be/abc", True),
+        ("https://example.com/video", False),
+        ("https://youtube.com.evil.example/video", False),
+    ):
+        runner = DownloadRunner((("mp4", b"video"),))
+        source = YtDlpAdapter(
+            runner,
+            resolver=Resolver(),
+            youtube_cookies_file=cookie_file,
+        ).download(job(url=url))
+        asyncio.run(consume(source))
+        argv = runner.calls[0].argv
+        assert ("--cookies" in argv) is expected
+        if expected:
+            assert argv[argv.index("--cookies") + 1] == str(cookie_file)
+
+
+def test_ytdlp_sends_youtube_cookies_for_playlist_lookup_and_download() -> None:
+    runner = PlaylistDownloadRunner((("First", b"one"), ("Second", b"two")))
+    source = YtDlpAdapter(
+        runner,
+        resolver=Resolver(),
+        youtube_cookies_file=Path("/private/youtube-cookies.txt"),
+    ).download(
+        job(
+            url="https://www.youtube.com/playlist?list=example",
+            kind=MediaKind.AUDIO,
+            output_filename="playlist.zip",
+            max_items=10,
+            max_bytes=1_000,
+        )
+    )
+
+    async def consume() -> None:
+        async with source.open() as incoming:
+            _ = b"".join([part async for part in incoming.chunks])
+
+    asyncio.run(consume())
+    assert len(runner.calls) == 2
+    assert all("--cookies" in call.argv for call in runner.calls)
+
+
 def test_ytdlp_falls_back_to_embedded_page_audio() -> None:
     runner = EmbeddedAudioDownloadRunner()
 

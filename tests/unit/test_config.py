@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -20,6 +22,7 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_local_files_root is None
     assert settings.telegram_persona_sticker_id is None
     assert settings.media_proxy_url is None
+    assert settings.media_youtube_cookies_file is None
     assert settings.media_use_aria2c is True
     assert settings.openai_api_key is None
     assert settings.openrouter_api_key is None
@@ -66,6 +69,18 @@ def test_load_settings_uses_safe_defaults() -> None:
     assert settings.telegram_upload_max_bytes == 100 * 1024 * 1024
     assert settings.http_download_max_bytes == 500 * 1024 * 1024
     assert settings.minimum_free_disk_bytes == 5 * 1024 * 1024 * 1024
+
+
+def test_youtube_cookie_file_requires_an_existing_writable_absolute_path(tmp_path) -> None:
+    cookie_file = tmp_path / "youtube-cookies.txt"
+    cookie_file.write_text("# Netscape HTTP Cookie File\n")
+    settings = load_settings({"DIVA_YOUTUBE_COOKIES_FILE": f" {cookie_file} "})
+    assert settings.media_youtube_cookies_file == cookie_file
+
+    with pytest.raises(ConfigurationError, match="absolute path"):
+        load_settings({"DIVA_YOUTUBE_COOKIES_FILE": "cookies.txt"})
+    with pytest.raises(ConfigurationError, match="readable, writable file"):
+        load_settings({"DIVA_YOUTUBE_COOKIES_FILE": str(tmp_path / "missing.txt")})
 
 
 def test_load_settings_normalizes_values() -> None:
@@ -305,6 +320,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
         telegram_api_base_url="http://127.0.0.1:8081",
         telegram_persona_sticker_id="persona-file-id",
         media_proxy_url="http://media-proxy.internal:1080",
+        media_youtube_cookies_file=Path("/private/sensitive-youtube-cookie.txt"),
         openai_api_key="openai-secret",
         openrouter_api_key="openrouter-secret",
         openai_proxy_url="http://proxy.internal:1080",
@@ -327,6 +343,7 @@ def test_settings_repr_does_not_reveal_token() -> None:
     assert "media-proxy.internal" not in rendered
     assert "127.0.0.1" not in rendered
     assert "persona-file-id" not in rendered
+    assert "sensitive-youtube-cookie.txt" not in rendered
     assert "configured" in rendered
     assert "telegram_common_enabled=False" in rendered
     assert "telegram_file_intake_enabled=False" in rendered

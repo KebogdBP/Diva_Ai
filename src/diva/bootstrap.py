@@ -331,6 +331,7 @@ def build_telegram_application(
     downloader = YtDlpAdapter(
         process_runner,
         proxy_url=settings.media_proxy_url,
+        youtube_cookies_file=settings.media_youtube_cookies_file,
         external_downloader="aria2c" if settings.media_use_aria2c else None,
     )
     video_service = VideoService(probe, processor, downloader, processor)
@@ -855,6 +856,7 @@ def build_telegram_application(
         YtDlpPlatformContentProvider(
             process_runner,
             proxy_url=settings.media_proxy_url,
+            youtube_cookies_file=settings.media_youtube_cookies_file,
         ),
         workflow,
         media_policy,

@@ -39,6 +39,7 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 SystemCallArchitectures=native
 ReadWritePaths=/srv/apps/diva-ai/var
+ReadWritePaths=-/srv/secrets/diva-ai
 LimitNOFILE=4096
 TasksMax=256
 CPUQuota=300%

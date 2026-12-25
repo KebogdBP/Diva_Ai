@@ -11,7 +11,11 @@ from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.errors import NotFoundError, TemporaryUnavailableError, UnsupportedInputError
 from diva.infrastructure.intake.http import AddressResolver, SystemAddressResolver
 from diva.infrastructure.intelligence.subtitles import _parse_srt
-from diva.infrastructure.media.ytdlp import validate_public_media_url, ytdlp_failure
+from diva.infrastructure.media.ytdlp import (
+    validate_public_media_url,
+    youtube_cookie_args,
+    ytdlp_failure,
+)
 from diva.intelligence.contracts import TranscriptChunk
 from diva.intelligence.url_content import PlatformComments, PlatformSubtitle
 
@@ -24,6 +28,7 @@ class YtDlpPlatformContentProvider:
         resolver: AddressResolver | None = None,
         executable: str = "diva-ytdlp",
         proxy_url: str | None = None,
+        youtube_cookies_file: Path | None = None,
         max_comments: int = 100,
         max_output_bytes: int = 8 * 1024 * 1024,
         javascript_runtime: str = "deno",
@@ -34,6 +39,7 @@ class YtDlpPlatformContentProvider:
         self._resolver = resolver or SystemAddressResolver()
         self._executable = executable
         self._proxy_url = proxy_url
+        self._youtube_cookies_file = youtube_cookies_file
         self._max_comments = max_comments
         self._max_output_bytes = max_output_bytes
         self._javascript_runtime = javascript_runtime.strip()
@@ -53,6 +59,7 @@ class YtDlpPlatformContentProvider:
         with tempfile.TemporaryDirectory(prefix="diva-subtitles-") as directory:
             root = Path(directory)
             argv = self._base_argv()
+            argv.extend(youtube_cookie_args(url, self._youtube_cookies_file))
             argv.extend(
                 (
                     "--skip-download",
@@ -125,6 +132,7 @@ class YtDlpPlatformContentProvider:
 
     async def _metadata(self, url: str, *, comments: bool) -> dict[str, object]:
         argv = self._base_argv()
+        argv.extend(youtube_cookie_args(url, self._youtube_cookies_file))
         argv.extend(("--skip-download", "--no-playlist", "--dump-single-json"))
         if comments:
             argv.extend(
