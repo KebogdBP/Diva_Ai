@@ -16,6 +16,7 @@ from diva.core.errors import (
     ValidationError,
 )
 from diva.core.jobs import Job
+from diva.interfaces.telegram.presenters import RussianPresenter
 
 
 class TelegramJobFailureNotifier:
@@ -68,7 +69,7 @@ class TelegramJobFailureNotifier:
 
 def _diagnostic(error: BaseException) -> str:
     if isinstance(error, MediaVerificationRequiredError):
-        category = "YouTube запросил временную антибот-проверку"
+        category = "площадка запросила подтверждение, что запрос делает человек"
     elif isinstance(error, MediaRegionRestrictedError):
         category = "материал недоступен в текущем VPN-регионе"
     elif isinstance(error, MediaUnavailableError):
@@ -85,11 +86,7 @@ def _diagnostic(error: BaseException) -> str:
 def _user_message(job: Job, error: BaseException) -> str:
     subject = "ссылку" if job.payload.get("url", "").strip() else "информацию об ошибке"
     if isinstance(error, MediaVerificationRequiredError):
-        return (
-            "🥺 YouTube временно проверяет запросы от сервера.\n"
-            "Я повторила загрузку через VPN, но пока не получилось 💜\n"
-            "Попробуй скачать файл немного позже — я уже передала ссылку техподдержке 🌷"
-        )
+        return RussianPresenter().error(error)
     if isinstance(error, MediaRegionRestrictedError):
         return (
             "🥺 Этот материал недоступен в текущем VPN-регионе.\n"

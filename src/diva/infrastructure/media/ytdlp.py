@@ -22,6 +22,7 @@ from diva.application.ports.files import IncomingContent
 from diva.application.ports.media import DownloadJob, ProgressCallback
 from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.errors import (
+    DivaError,
     LimitExceededError,
     MediaRegionRestrictedError,
     MediaUnavailableError,
@@ -193,11 +194,7 @@ class _YtDlpContentSource:
                 else "%(title,fulltitle,id|media)"
             )
             template = (
-                root
-                / (
-                    f"%(playlist_index)03d - {title_template}.160B "
-                    "[%(id|source).40B].%(ext)s"
-                )
+                root / (f"%(playlist_index)03d - {title_template}.160B [%(id|source).40B].%(ext)s")
                 if playlist is not None
                 else root / f"{title_template}.180B [%(id|source).40B].%(ext)s"
             )
@@ -211,7 +208,14 @@ class _YtDlpContentSource:
                     stdout_line_handler=self._handle_progress,
                 )
             )
-            if result.returncode != 0 and self._job.kind is MediaKind.AUDIO and playlist is None:
+            failure = (
+                ytdlp_failure(result.stderr, "yt-dlp download failed")
+                if result.returncode != 0
+                else None
+            )
+            if isinstance(failure, MediaVerificationRequiredError):
+                raise failure
+            if failure is not None and self._job.kind is MediaKind.AUDIO and playlist is None:
                 embedded_audio = await self._embedded_audio_resolver(self._job.url)
                 if embedded_audio is not None:
                     if isinstance(embedded_audio, str):
@@ -238,8 +242,13 @@ class _YtDlpContentSource:
                             stdout_line_handler=self._handle_progress,
                         )
                     )
-            if result.returncode != 0:
-                _raise_ytdlp_failure(result.stderr, "yt-dlp download failed")
+                    failure = (
+                        ytdlp_failure(result.stderr, "yt-dlp download failed")
+                        if result.returncode != 0
+                        else None
+                    )
+            if failure is not None:
+                raise failure
             outputs = tuple(
                 path
                 for path in sorted(root.rglob("*"))
@@ -357,7 +366,7 @@ class _YtDlpContentSource:
         argv.append(url)
         result = await self._runner.run(ProcessRequest(tuple(argv), self._job.timeout))
         if result.returncode != 0:
-            _raise_ytdlp_failure(result.stderr, "yt-dlp playlist lookup failed")
+            raise ytdlp_failure(result.stderr, "yt-dlp playlist lookup failed")
         try:
             payload = json.loads(result.stdout)
             entries = payload["entries"]
@@ -648,11 +657,14 @@ def _url_filename_title(value: str) -> str | None:
 
 
 def _is_generic_track_title(value: str) -> bool:
-    return re.fullmatch(
-        r"(?:audio|song|track|аудио|дорожка)\s*[-_#№.]?\s*0*\d+",
-        value,
-        flags=re.IGNORECASE,
-    ) is not None
+    return (
+        re.fullmatch(
+            r"(?:audio|song|track|аудио|дорожка)\s*[-_#№.]?\s*0*\d+",
+            value,
+            flags=re.IGNORECASE,
+        )
+        is not None
+    )
 
 
 def _bounded_title(value: str, byte_limit: int) -> str:
@@ -683,20 +695,22 @@ def _playlist_archive_name(title: str) -> str:
     return f"{safe_title}{suffix}"
 
 
-def _raise_ytdlp_failure(stderr: bytes, temporary_detail: str) -> None:
-    message = stderr.decode("utf-8", errors="replace").casefold()
+def ytdlp_failure(stderr: bytes, temporary_detail: str) -> DivaError:
+    """Classify an extractor error without exposing raw output to users or logs."""
+    message = stderr.decode("utf-8", errors="replace").casefold().replace("\u2019", "'")
     verification_markers = (
-        "sign in to confirm",
         "confirm you're not a bot",
+        "confirm you're not a robot",
+        "verify that you are human",
     )
     if any(marker in message for marker in verification_markers):
-        raise MediaVerificationRequiredError("youtube anti-bot verification is required")
+        return MediaVerificationRequiredError()
     region_markers = (
         "not available in your country",
         "geo-restricted",
     )
     if any(marker in message for marker in region_markers):
-        raise MediaRegionRestrictedError("source is unavailable in the current region")
+        return MediaRegionRestrictedError("source is unavailable in the current region")
     permanent_markers = (
         "video unavailable",
         "private video",
@@ -707,8 +721,8 @@ def _raise_ytdlp_failure(stderr: bytes, temporary_detail: str) -> None:
         "account associated with this video has been terminated",
     )
     if any(marker in message for marker in permanent_markers):
-        raise MediaUnavailableError("source reports that media is unavailable")
-    raise TemporaryUnavailableError(temporary_detail)
+        return MediaUnavailableError("source reports that media is unavailable")
+    return TemporaryUnavailableError(temporary_detail)
 
 
 def _discard_partial_outputs(root: Path) -> None:

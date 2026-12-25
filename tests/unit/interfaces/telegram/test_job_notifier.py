@@ -86,9 +86,9 @@ def test_notifier_distinguishes_youtube_verification_from_region() -> None:
     )
     verification_user = bot.send_message.await_args_list[0].args[1]
     verification_support = bot.send_message.await_args_list[1].args[1]
-    assert "временно проверяет запросы" in verification_user
-    assert "повторила загрузку через VPN" in verification_user
-    assert "антибот-проверку" in verification_support
+    assert "запрос делает человек" in verification_user
+    assert "Пришли мне исходный файл" in verification_user
+    assert "запрос делает человек" in verification_support
     assert "private verification" not in verification_support
 
     bot.send_message.reset_mock()

@@ -6,7 +6,11 @@ import json
 import pytest
 
 from diva.application.ports.processes import ProcessResult
-from diva.core.errors import NotFoundError, TemporaryUnavailableError
+from diva.core.errors import (
+    MediaVerificationRequiredError,
+    NotFoundError,
+    TemporaryUnavailableError,
+)
 from diva.infrastructure.intelligence.platform_content import (
     YtDlpPlatformContentProvider,
     _select_subtitle,
@@ -125,6 +129,19 @@ def test_platform_content_reports_missing_comments_and_bad_metadata() -> None:
     broken = YtDlpPlatformContentProvider(Runner(b"not-json"), resolver=Resolver())
     with pytest.raises(TemporaryUnavailableError):
         asyncio.run(broken.find_subtitles("https://example.com/video"))
+
+
+def test_platform_comments_propagate_human_verification() -> None:
+    class VerificationRunner:
+        async def run(self, request):
+            return ProcessResult(
+                request.argv, 1, b"", b"ERROR: Sign in to confirm you're not a bot"
+            )
+
+    provider = YtDlpPlatformContentProvider(VerificationRunner(), resolver=Resolver())
+
+    with pytest.raises(MediaVerificationRequiredError):
+        asyncio.run(provider.fetch_comments("https://www.youtube.com/watch?v=example"))
 
 
 def test_subtitle_selection_rejects_invalid_track_maps_and_constructor_limits() -> None:

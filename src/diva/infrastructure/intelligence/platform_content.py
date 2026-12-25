@@ -11,7 +11,7 @@ from diva.application.ports.processes import ProcessRequest, ProcessRunner
 from diva.core.errors import NotFoundError, TemporaryUnavailableError, UnsupportedInputError
 from diva.infrastructure.intake.http import AddressResolver, SystemAddressResolver
 from diva.infrastructure.intelligence.subtitles import _parse_srt
-from diva.infrastructure.media.ytdlp import validate_public_media_url
+from diva.infrastructure.media.ytdlp import validate_public_media_url, ytdlp_failure
 from diva.intelligence.contracts import TranscriptChunk
 from diva.intelligence.url_content import PlatformComments, PlatformSubtitle
 
@@ -73,7 +73,7 @@ class YtDlpPlatformContentProvider:
                 ProcessRequest(tuple(argv), timedelta(minutes=3), cwd=root)
             )
             if result.returncode != 0:
-                raise TemporaryUnavailableError("platform subtitle download failed")
+                raise ytdlp_failure(result.stderr, "platform subtitle download failed")
             outputs = tuple(root.glob("*.srt"))
             if len(outputs) != 1:
                 raise TemporaryUnavailableError("platform subtitle output is unavailable")
@@ -151,7 +151,7 @@ class YtDlpPlatformContentProvider:
             )
         )
         if result.returncode != 0:
-            raise TemporaryUnavailableError("platform metadata extraction failed")
+            raise ytdlp_failure(result.stderr, "platform metadata extraction failed")
         try:
             metadata = json.loads(result.stdout)
         except json.JSONDecodeError as error:

@@ -17,6 +17,7 @@ class ErrorCode(StrEnum):
     CAPABILITY_NOT_FOUND = "capability_not_found"
     DUPLICATE_CAPABILITY = "duplicate_capability"
     TEMPORARY_UNAVAILABLE = "temporary_unavailable"
+    MEDIA_VERIFICATION_REQUIRED = "media_verification_required"
     UNSUPPORTED_INPUT = "unsupported_input"
     LIMIT_EXCEEDED = "limit_exceeded"
     CAPABILITY_DISABLED = "capability_disabled"
@@ -107,8 +108,11 @@ class MediaRegionRestrictedError(MediaUnavailableError):
     """The source media is unavailable from the configured network region."""
 
 
-class MediaVerificationRequiredError(TemporaryUnavailableError):
-    """The source temporarily requires an anti-bot or browser verification."""
+class MediaVerificationRequiredError(DivaError):
+    """The source requires verification that the bot cannot complete."""
+
+    code = ErrorCode.MEDIA_VERIFICATION_REQUIRED
+    public_message = "The source requires human verification."
 
 
 class LimitExceededError(ValidationError):

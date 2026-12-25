@@ -16,6 +16,7 @@ from diva.core.capabilities import ResourceClass
 from diva.core.errors import (
     ConflictError,
     LimitExceededError,
+    MediaVerificationRequiredError,
     NotFoundError,
     TemporaryUnavailableError,
     ValidationError,
@@ -166,6 +167,21 @@ def test_retryable_failure_exhaustion_enters_failed_state(tmp_path: Path) -> Non
     with SQLiteUnitOfWork(factory) as unit_of_work:
         failed = unit_of_work.jobs.get(queued.id)
     assert failed is not None and failed.status is JobStatus.FAILED
+
+
+def test_media_verification_is_saved_and_not_retried(tmp_path: Path) -> None:
+    service, factory, _ = setup_service(tmp_path)
+    queued = enqueue(service, factory)
+    lease = service.claim("default", "worker", policy())
+    assert lease is not None
+    assert service.fail(lease, MediaVerificationRequiredError()) is FailureDisposition.FAILED
+
+    with SQLiteUnitOfWork(factory) as unit_of_work:
+        failed = unit_of_work.jobs.get(queued.id)
+    assert failed is not None
+    assert failed.status is JobStatus.FAILED
+    assert failed.attempt == 1
+    assert failed.error_code == "media_verification_required"
 
 
 def test_unexpected_failure_is_internal_and_not_retried(tmp_path: Path) -> None:

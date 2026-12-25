@@ -52,6 +52,10 @@ _ERROR_MESSAGES: Mapping[ErrorCode, str] = MappingProxyType(
         ErrorCode.TEMPORARY_UNAVAILABLE: (
             "⏳ Сервис сейчас занят. Попробуйте чуть позже, пожалуйста."
         ),
+        ErrorCode.MEDIA_VERIFICATION_REQUIRED: (
+            "🔒 Площадка попросила подтвердить, что запрос делает человек. "
+            "Пришли мне исходный файл, и я помогу его обработать 💜"
+        ),
         ErrorCode.UNSUPPORTED_INPUT: "🙈 Такой формат или ссылку я пока не умею обрабатывать.",
         ErrorCode.LIMIT_EXCEEDED: "📦 Материал превышает допустимый лимит.",
         ErrorCode.CAPABILITY_DISABLED: "🛠 Эта возможность у меня временно отключена.",

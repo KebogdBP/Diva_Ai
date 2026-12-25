@@ -759,7 +759,7 @@ def test_ytdlp_treats_source_unavailable_as_permanent(stderr: bytes) -> None:
         ),
     ],
 )
-def test_ytdlp_distinguishes_youtube_verification_from_region(
+def test_ytdlp_distinguishes_verification_from_region(
     stderr: bytes,
     error: type[Exception],
 ) -> None:
@@ -774,6 +774,28 @@ def test_ytdlp_distinguishes_youtube_verification_from_region(
             pass
 
     with pytest.raises(error):
+        asyncio.run(open_source())
+
+
+def test_ytdlp_does_not_request_embedded_audio_after_verification() -> None:
+    async def resolve_embedded_audio(_url: str) -> None:
+        pytest.fail("A human verification response should end the download.")
+
+    source = YtDlpAdapter(
+        DownloadRunner(
+            (),
+            returncode=1,
+            stderr="ERROR: [Rutube] Sign in to confirm you\u2019re not a robot".encode(),
+        ),
+        resolver=Resolver(),
+        embedded_audio_resolver=resolve_embedded_audio,
+    ).download(job(kind=MediaKind.AUDIO, url="https://rutube.ru/video/example/"))
+
+    async def open_source() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(MediaVerificationRequiredError):
         asyncio.run(open_source())
 
 
