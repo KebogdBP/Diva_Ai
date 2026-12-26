@@ -123,6 +123,7 @@ from diva.interfaces.telegram.middleware import TelegramFloodProtectionMiddlewar
 from diva.interfaces.telegram.presenters import RussianPresenter
 from diva.interfaces.telegram.progress_notifier import TelegramMediaProgressNotifier
 from diva.interfaces.telegram.router_registry import RouterRegistry
+from diva.interfaces.telegram.support_reply_router import build_support_reply_router
 from diva.interfaces.telegram.transcription_router import (
     TelegramTranscriptReadyNotifier,
     TelegramUrlContentReadyNotifier,
@@ -247,6 +248,12 @@ def build_telegram_application(
     )
     presenter = RussianPresenter()
     registry = RouterRegistry()
+    if settings.telegram_support_chat_id is not None:
+        registry.register(
+            "support_reply",
+            build_support_reply_router(settings.telegram_support_chat_id),
+            enabled=True,
+        )
     direct_chat_routes = _direct_chat_routes(settings)
     direct_chat_enabled = bool(direct_chat_routes)
     registry.register(

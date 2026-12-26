@@ -18,6 +18,8 @@ from diva.core.errors import (
 from diva.core.jobs import Job
 from diva.interfaces.telegram.presenters import RussianPresenter
 
+SUPPORT_ALERT_PREFIX = "🚨 Не удалось скачать материал"
+
 
 class TelegramJobFailureNotifier:
     def __init__(self, bot: Bot, *, support_chat_id: int | None = None) -> None:
@@ -39,7 +41,7 @@ class TelegramJobFailureNotifier:
         diagnostic = _diagnostic(error)
         await self._send(
             self._support_chat_id,
-            "🚨 Не удалось скачать материал\n\n"
+            f"{SUPPORT_ALERT_PREFIX}\n\n"
             f"Ссылка: {_truncate(_one_line(url), 1800)}\n"
             f"Тип: {_truncate(_one_line(module), 80)}\n"
             f"Пользователь ID: {_truncate(_one_line(owner_user_id), 80)}\n"

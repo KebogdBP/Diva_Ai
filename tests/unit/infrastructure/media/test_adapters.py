@@ -514,6 +514,54 @@ def test_ytdlp_applies_selected_quality_retries_and_proxy() -> None:
     assert audio_argv[audio_argv.index("--audio-quality") + 1] == "320K"
 
 
+def test_tiktok_10231_retries_download_directly_only_once() -> None:
+    class ProxyFailureRunner:
+        def __init__(self) -> None:
+            self.calls = []
+
+        async def run(self, request):
+            self.calls.append(request)
+            if len(self.calls) == 1:
+                template = Path(request.argv[request.argv.index("--output") + 1])
+                template.with_name("partial.part").write_bytes(b"partial")
+                return ProcessResult(
+                    request.argv, 1, b"", b"Video not available, status code 10231"
+                )
+            template = Path(request.argv[request.argv.index("--output") + 1])
+            template.with_name("Track [source].mp4").write_bytes(b"video")
+            return ProcessResult(request.argv, 0, b"", b"")
+
+    runner = ProxyFailureRunner()
+    source = YtDlpAdapter(runner, resolver=Resolver(), proxy_url="http://proxy:1080").download(
+        job(url="https://vt.tiktok.com/ZSt8rqemc/")
+    )
+
+    async def consume() -> bytes:
+        async with source.open() as incoming:
+            return b"".join([part async for part in incoming.chunks])
+
+    assert asyncio.run(consume()) == b"video"
+    assert len(runner.calls) == 2
+    assert "--proxy" in runner.calls[0].argv
+    assert "--proxy" not in runner.calls[1].argv
+
+
+@pytest.mark.parametrize("url", ["https://example.com/video", "https://tiktok.com.evil.example/v"])
+def test_tiktok_proxy_fallback_does_not_apply_to_other_hosts(url: str) -> None:
+    runner = DownloadRunner((), returncode=1, stderr=b"status code 10231")
+    source = YtDlpAdapter(runner, resolver=Resolver(), proxy_url="http://proxy:1080").download(
+        job(url=url)
+    )
+
+    async def consume() -> None:
+        async with source.open():
+            pass
+
+    with pytest.raises(TemporaryUnavailableError):
+        asyncio.run(consume())
+    assert len(runner.calls) == 1
+
+
 def test_ytdlp_sends_youtube_cookies_only_for_youtube_media() -> None:
     async def consume(source) -> None:
         async with source.open() as incoming:

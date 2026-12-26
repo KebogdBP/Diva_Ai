@@ -51,6 +51,23 @@ _MIME_TYPES = {
 }
 _AUDIO_SUFFIXES = (".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav")
 _ALLOWED_PUBLIC_PORTS = frozenset({80, 443})
+_TIKTOK_PROXY_ERROR = b"status code 10231"
+
+
+def _retry_tiktok_without_proxy(url: str, stderr: bytes, proxy_url: str | None) -> bool:
+    host = urlsplit(url).hostname or ""
+    return (
+        proxy_url is not None
+        and (host == "tiktok.com" or host.endswith(".tiktok.com"))
+        and _TIKTOK_PROXY_ERROR in stderr.lower()
+    )
+
+
+def _remove_proxy(argv: list[str]) -> tuple[str, ...]:
+    direct = list(argv)
+    index = direct.index("--proxy")
+    del direct[index : index + 2]
+    return tuple(direct)
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +240,18 @@ class _YtDlpContentSource:
                     stdout_line_handler=self._handle_progress,
                 )
             )
+            if result.returncode != 0 and _retry_tiktok_without_proxy(
+                self._job.url, result.stderr, self._proxy_url
+            ):
+                _discard_partial_outputs(root)
+                result = await self._runner.run(
+                    ProcessRequest(
+                        _remove_proxy(argv),
+                        self._job.timeout,
+                        cwd=root,
+                        stdout_line_handler=self._handle_progress,
+                    )
+                )
             failure = (
                 ytdlp_failure(result.stderr, "yt-dlp download failed")
                 if result.returncode != 0
@@ -382,6 +411,10 @@ class _YtDlpContentSource:
         argv.extend(youtube_cookie_args(url, self._youtube_cookies_file))
         argv.append(url)
         result = await self._runner.run(ProcessRequest(tuple(argv), self._job.timeout))
+        if result.returncode != 0 and _retry_tiktok_without_proxy(
+            url, result.stderr, self._proxy_url
+        ):
+            result = await self._runner.run(ProcessRequest(_remove_proxy(argv), self._job.timeout))
         if result.returncode != 0:
             raise ytdlp_failure(result.stderr, "yt-dlp playlist lookup failed")
         try:
